@@ -212,10 +212,11 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		book = loadDirections(dir, unit.ID)
 	}
 	closed := closedDirectionsBlock(e2eClosedDirections(tree, unit.ID, book))
+	rateProgs := maskedRatePrograms(r.requirements(unit).RatePrograms, newRefMask(refMaskIdent, r.repo).Replace)
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
 		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas) +
-		prevPartFilesBlock(tree, unit.ID, book, parseIntegrationModelIn(prev, ms, perUnit, treeHas))
+		prevPartFilesBlock(tree, unit.ID, book, parseIntegrationModelIn(prev, ms, perUnit, treeHas), rateProgs)
 	out, fresh := askIntegrationModel(r.pid, r.repo, r.plan, data, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes)
 	if !takes(out) && prev != "" {
 		// a new answer the kernel reads nothing of leaves the last one standing
@@ -260,6 +261,12 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	for _, line := range copiedPartFiles(tree, unit.ID, p.PartFiles) {
 		p.Facts = append(p.Facts, line)
 		log.Printf(integrationPlanFactLogFmt, unit.ID, line)
+	}
+	if len(p.PartFiles) > 0 {
+		for _, line := range rateCounterpartFacts(tree, rateProgs, p.PartFiles) {
+			p.Facts = append(p.Facts, line)
+			log.Printf(integrationPlanFactLogFmt, unit.ID, line)
+		}
 	}
 	log.Printf(integrationModelLogFmt, r.repo, unit.ID, p.counts(), len(ms.TensorGroups()), len(perUnit))
 	integrationAnswersMu.Lock()
@@ -1143,7 +1150,7 @@ const prevPartFilesHead = "## the previous answer's partfile lines, measured fro
 // with pytools/e2e_infer.py and pytools/e2e_weights.py, src/ix_gdn.cu and src/ix_moe_combine.cu,
 // and none of e2e.sh and tests/k39_integration/e2e_all_check.cu; the kernel measured each of
 // these at 13:04:43 and at 17:15:23, after the answer, and told the planner none of them.
-func prevPartFilesBlock(tree, unitID string, book *DirectionBook, prev IntegrationModelPlan) string {
+func prevPartFilesBlock(tree, unitID string, book *DirectionBook, prev IntegrationModelPlan, rateProgs []RateProgram) string {
 	if len(prev.PartFiles) == 0 {
 		return ""
 	}
@@ -1157,6 +1164,7 @@ func prevPartFilesBlock(tree, unitID string, book *DirectionBook, prev Integrati
 		lines = append(lines, l)
 	}
 	lines = append(lines, copiedPartFiles(tree, unitID, prev.PartFiles)...)
+	lines = append(lines, rateCounterpartFacts(tree, rateProgs, prev.PartFiles)...)
 	if len(lines) == 0 {
 		return ""
 	}
@@ -1281,4 +1289,64 @@ func runCallsRemovedSince(tip, mirror, unitID, baseRef string) string {
 	}
 	sort.Strings(lines)
 	return fmt.Sprintf(runCallsRemovedHeadFmt, against) + strings.Join(lines, "")
+}
+
+// maskedRatePrograms: the reference's rate programs under the names the port's tree uses.
+func maskedRatePrograms(ps []RateProgram, mask func(string) string) []RateProgram {
+	var out []RateProgram
+	for _, p := range ps {
+		out = append(out, RateProgram{Target: mask(p.Target), File: mask(p.File), Lines: p.Lines})
+	}
+	return out
+}
+
+const (
+	// %[1]s the counterpart, %[2]s the reference's program, %[3]s its source, %[4]s its lines
+	rateCounterpartNoPartFmt = "no part's files are %[1]s, the port's counterpart of the reference's program %[2]s (%[3]s), which prints its rate in tok/s at line(s) %[4]s"
+	// %[1]s the reference's program, %[2]s its source, %[3]s its lines
+	rateCounterpartNoneFmt = "no port map gives a counterpart of %[2]s main, the source of the reference's program %[1]s, which prints its rate in tok/s at line(s) %[3]s"
+)
+
+// rateCounterpartFacts: for each program of the reference that prints its rate, the port's
+// counterpart of its source's main (from the port maps) when no part's files hold it, or that no
+// port map gives one. 11/28 17:15:23 the planner's parts were given the kernels' files and none
+// was src/driver/generate_cli.cpp, the port's counterpart of src/program/generate.cpp main — the
+// program strata, whose decode and prefill rates are the reference's tok/s.
+func rateCounterpartFacts(tree string, progs []RateProgram, files map[string][]string) []string {
+	if len(progs) == 0 {
+		return nil
+	}
+	held := map[string]bool{}
+	for _, list := range files {
+		for _, f := range list {
+			held[f] = true
+		}
+	}
+	counterparts := map[string][]string{} // reference source -> port files
+	maps, _ := filepath.Glob(filepath.Join(tree, ".einsteinOS", "port", "*.tsv"))
+	for _, m := range maps {
+		for _, e := range readPortMap(tree, strings.TrimSuffix(filepath.Base(m), ".tsv")) {
+			if e.refName == "main" {
+				counterparts[e.refFile] = append(counterparts[e.refFile], e.file)
+			}
+		}
+	}
+	var out []string
+	for _, p := range progs {
+		cs := counterparts[p.File]
+		if len(cs) == 0 {
+			out = append(out, fmt.Sprintf(rateCounterpartNoneFmt, p.Target, p.File, lineList(p.Lines)))
+			continue
+		}
+		sort.Strings(cs)
+		for i, c := range cs {
+			if i > 0 && c == cs[i-1] {
+				continue
+			}
+			if !held[c] {
+				out = append(out, fmt.Sprintf(rateCounterpartNoPartFmt, c, p.Target, p.File, lineList(p.Lines)))
+			}
+		}
+	}
+	return out
 }

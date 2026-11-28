@@ -575,7 +575,7 @@ func TestThePreviousAnswersPartFilesAreMeasuredForThePlanner(t *testing.T) {
 	})
 	book := &DirectionBook{Dirs: map[string]*DirectionStat{"python3.10 pytools/e2e_infer.py [port]": {ClosedAt: time.Date(2026, 11, 22, 18, 11, 0, 0, time.UTC)}}}
 	prev := IntegrationModelPlan{PartFiles: map[string][]string{"embed": {"pytools/e2e_infer.py"}, "gdn": {"src/ix_gdn.cu"}}}
-	got := prevPartFilesBlock(ws, "uint", book, prev)
+	got := prevPartFilesBlock(ws, "uint", book, prev, nil)
 	for _, w := range []string{"## the previous answer's partfile lines, measured from the tree\n",
 		"embed pytools/e2e_infer.py — the one program of the direction python3.10 pytools/e2e_infer.py [port], closed at 11/22 18:11",
 		"no part's files are " + devE2EScript("uint"), "gdn src/ix_gdn.cu: every __global__ kernel"} {
@@ -617,6 +617,29 @@ func TestACallGoneSinceTheLastEvaluatedTreeIsSaid(t *testing.T) {
 	got := runCallsRemovedSince(clone, mirror, "uint", "wip")
 	if !strings.Contains(got, "measured against the last tree of the branch the unit started from whose run reached the evaluation on the model, ") ||
 		!strings.Contains(got, "gate=integration_direction_closed)]\n"+src+" no longer names rms_norm_bf16w_inplace; pcd027bc02f ports rms_norm_bf16w_inplace_kernel\n") {
+		t.Fatalf("%q", got)
+	}
+}
+
+// 11/28 17:15:23 none of the parts' files was src/driver/generate_cli.cpp, the port's counterpart
+// of the reference's src/program/generate.cpp main, which prints the reference's tok/s: said, and
+// a program no port map has a counterpart of is said as that
+func TestTheCounterpartOfTheReferencesRateProgramNoPartWritesIsSaid(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+		".einsteinOS/port/u32f71e85a9.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+	})
+	progs := []RateProgram{{Target: "ref", File: "src/program/generate.cpp", Lines: []int{2671, 2674}}, {Target: "ref-concurrent", File: "src/core/concurrent_main.cpp", Lines: []int{188}}}
+	got := rateCounterpartFacts(ws, progs, map[string][]string{"gdn": {"src/ix_gdn.cu"}})
+	want := []string{
+		"no part's files are src/driver/generate_cli.cpp, the port's counterpart of the reference's program ref (src/program/generate.cpp), which prints its rate in tok/s at line(s) 2671, 2674",
+		"no port map gives a counterpart of src/core/concurrent_main.cpp main, the source of the reference's program ref-concurrent, which prints its rate in tok/s at line(s) 188",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("%q", got)
+	}
+	if got := rateCounterpartFacts(ws, progs[:1], map[string][]string{"runner": {"src/driver/generate_cli.cpp"}}); len(got) != 0 {
 		t.Fatalf("%q", got)
 	}
 }
