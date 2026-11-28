@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,5 +106,42 @@ func TestWhyTheReferenceHasNoBenchmarkIsRecorded(t *testing.T) {
 	if strings.Contains(why, " 0 target(s)") || !strings.Contains(why, "target(s) its CMakeLists declare whose sources are not in the tree") ||
 		!strings.Contains(why, "1 result file(s)") || !strings.Contains(why, "matrix.md") {
 		t.Fatalf("why: %s", why)
+	}
+}
+
+// 11/28 12:57:44 the integration unit had 0 benchmarks of the reference while its generate prints
+// its rates in tok/s: a program the reference builds whose source prints tok/s is measured, with
+// its lines; a commented one and a target with a missing source are not
+func TestTheReferencesProgramsPrintingARateAreMeasured(t *testing.T) {
+	files := map[string]string{
+		"CMakeLists.txt":           "add_executable(generate src/program/generate.cpp src/core/x.cpp)\nadd_executable(gone bench/micro/gone.cpp)\nadd_executable(quiet src/q.cpp)\nadd_executable(pool_test src/program/generate.cpp)\nadd_test(NAME pool_test COMMAND pool_test)\n",
+		"src/program/generate.cpp": "int main() {\n  // printf(\"%d tok/s\")\n  std::printf(\"decode  %d tokens in %.1f ms  ->  %.2f tok/s\\n\", n, ms, r);\n}\n",
+		"src/core/x.cpp":           "int x;\n",
+		"src/q.cpp":                "int main() { return 0; }\n",
+	}
+	old := refGitFn
+	defer func() { refGitFn = old }()
+	refGitFn = func(dir string, args ...string) (string, error) {
+		if args[0] == "ls-tree" {
+			var ks []string
+			for k := range files {
+				ks = append(ks, k)
+			}
+			return strings.Join(ks, "\n"), nil
+		}
+		if args[0] == "show" {
+			if t, ok := files[strings.SplitN(args[1], ":", 2)[1]]; ok {
+				return t, nil
+			}
+		}
+		return "", fmt.Errorf("no")
+	}
+	got := refRatePrograms("bare", "sha")
+	if len(got) != 1 || got[0].Target != "generate" || got[0].File != "src/program/generate.cpp" || lineList(got[0].Lines) != "3" || len(got[0].Sources) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	req := UnitRequirements{Sources: []string{"src/x.cpp"}, RatePrograms: got}
+	if b := req.Block("r", "sha"); !strings.Contains(b, "the reference's program generate prints its rate in tok/s: src/program/generate.cpp, line(s) 3\n") {
+		t.Fatalf("%s", b)
 	}
 }

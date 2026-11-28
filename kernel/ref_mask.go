@@ -181,6 +181,14 @@ func maskRequirements(req UnitRequirements, m *refMasker) UnitRequirements {
 		}
 		out.Benches = append(out.Benches, mb)
 	}
+	out.RatePrograms = nil
+	for _, rp := range req.RatePrograms {
+		mp := RateProgram{Target: m.Replace(rp.Target), File: m.Replace(rp.File), Lines: rp.Lines}
+		for _, f := range rp.Sources {
+			mp.Sources = append(mp.Sources, m.Replace(f))
+		}
+		out.RatePrograms = append(out.RatePrograms, mp)
+	}
 	out.Repo = "(reference)"
 	return out
 }

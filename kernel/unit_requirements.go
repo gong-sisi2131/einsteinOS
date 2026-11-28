@@ -181,9 +181,12 @@ type UnitRequirements struct {
 	Tests []RefTest
 	// Benches: the reference's own benchmarks at the commit (eval_bench.go), for the
 	// integration unit: the port has to build and run their counterparts (eval_port.go)
-	Benches    []EvalBench
-	RequireGPU bool
-	Repo, SHA  string
+	Benches []EvalBench
+	// RatePrograms: the reference's programs whose sources print a rate in tok/s
+	// (refRatePrograms), for the integration unit
+	RatePrograms []RateProgram
+	RequireGPU   bool
+	Repo, SHA    string
 	// RefRead: the reference commit could be read here, so an empty measurement means the
 	// reference really holds nothing for the unit (not that it was not looked at)
 	RefRead bool
@@ -281,9 +284,15 @@ func (u UnitRequirements) Block(repo, sha string) string {
 	if len(u.Unmeasured) > 0 {
 		b.WriteString(fmt.Sprintf(reqUnmeasFmt, strings.Join(u.Unmeasured, ", ")))
 	}
+	for _, p := range u.RatePrograms {
+		b.WriteString(fmt.Sprintf(reqRateProgramFmt, p.Target, p.File, lineList(p.Lines)))
+	}
 	b.WriteString("\n")
 	return b.String()
 }
+
+// %[1]s the target, %[2]s its source, %[3]s the lines
+const reqRateProgramFmt = "the reference's program %[1]s prints its rate in tok/s: %[2]s, line(s) %[3]s\n"
 
 // Status is what the reviewer reads next to the kernel's measurements.
 func (u UnitRequirements) Status() map[string]string {

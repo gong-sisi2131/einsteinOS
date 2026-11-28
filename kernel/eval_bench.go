@@ -209,3 +209,100 @@ func truncList(xs []string, n int) string {
 	}
 	return strings.Join(xs[:n], ", ") + fmt.Sprintf(", … %d more", len(xs)-n)
 }
+
+// RateProgram: a program the reference's CMake builds whose sources print a rate in tok/s.
+type RateProgram struct {
+	Target  string   // its add_executable name
+	File    string   // the source that prints it
+	Lines   []int    // the lines of that source with a string literal holding tok/s
+	Sources []string // the files the reference builds it from
+}
+
+// tokSLiteralRe: a string literal holding tok/s
+var tokSLiteralRe = regexp.MustCompile(`"[^"\n]*tok/s[^"\n]*"`)
+
+// refRatePrograms: the add_executable targets of the reference at sha that no registered test
+// runs, whose sources are all in the tree and hold a string literal with tok/s (comments aside),
+// each with that source and its lines. 11/28 12:57:44 the integration unit had "0 benchmark(s) of the reference to run here":
+// src/program/generate.cpp prints its decode and prefill rates (… N tokens in T ms -> R tok/s,
+// lines 2694 and 2697, which eval_metrics reads since 35680c2a), and its target is named for
+// neither bench nor perf.
+func refRatePrograms(bare, sha string) []RateProgram {
+	ls, err := refGitFn(bare, "ls-tree", "-r", "--name-only", sha)
+	if err != nil {
+		return nil
+	}
+	tree := map[string]bool{}
+	for _, f := range strings.Split(ls, "\n") {
+		tree[strings.TrimSpace(f)] = true
+	}
+	var out []RateProgram
+	seen := map[string]bool{}
+	lists := map[string]string{}
+	tested := map[string]bool{} // targets a registered test runs: tests, not programs
+	for f := range tree {
+		if path.Base(f) != "CMakeLists.txt" {
+			continue
+		}
+		text, err := refGitFn(bare, "show", sha+":"+f)
+		if err != nil {
+			continue
+		}
+		lists[f] = expandCMakeForeach(text)
+		for _, m := range cmakeAddTestRe.FindAllStringSubmatch(lists[f], -1) {
+			if c := strings.Fields(m[2]); len(c) > 0 {
+				tested[path.Base(c[0])] = true
+			}
+		}
+	}
+	for f, text := range lists {
+		for _, m := range cmakeAddExeRe.FindAllStringSubmatch(text, -1) {
+			if tested[m[1]] {
+				continue
+			}
+			srcs := cmakeSources(f, m[2])
+			all := len(srcs) > 0
+			for _, s := range srcs {
+				all = all && tree[s]
+			}
+			if !all || seen[m[1]] {
+				continue
+			}
+			for _, s := range srcs {
+				body, err := refGitFn(bare, "show", sha+":"+s)
+				if err != nil {
+					continue
+				}
+				var lines []int
+				for i, l := range strings.Split(body, "\n") {
+					if j := strings.Index(l, "//"); j >= 0 && !strings.Contains(l[:j], "\"") {
+						l = l[:j]
+					}
+					if tokSLiteralRe.MatchString(l) {
+						lines = append(lines, i+1)
+					}
+				}
+				if len(lines) > 0 {
+					seen[m[1]] = true
+					out = append(out, RateProgram{Target: m[1], File: s, Lines: lines, Sources: srcs})
+					break
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Target < out[j].Target })
+	return out
+}
+
+// lineList: "2694, 2697" (at most eight).
+func lineList(ls []int) string {
+	var s []string
+	for i, l := range ls {
+		if i == 8 {
+			s = append(s, fmt.Sprintf("+%d more", len(ls)-8))
+			break
+		}
+		s = append(s, fmt.Sprint(l))
+	}
+	return strings.Join(s, ", ")
+}
