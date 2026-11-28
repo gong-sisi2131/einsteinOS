@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -186,11 +187,12 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		if dir, err := evalStateDir(devRepo); err == nil {
 			book = loadDirections(dir, unitID)
 		}
+		rateRan := e2eRateCounterpartText(ws, integrationRatePrograms(unitID), rec.E2E)
 		key := directionKey(ws, rec.E2E, e2eUsedPortKernels(ws, unitID))
 		if book != nil && book.Dirs[key].Closed() {
 			// a closed direction is rejected as measured, its gates not run again
 			k, t := directionClosedGate(rec.E2E.Bench.File, book.Dirs[key])
-			t += book.summary(rec.E2E.ModelBytes)
+			t += rateRan + book.summary(rec.E2E.ModelBytes)
 			log.Printf(evalE2EFirstFmt, repo, shortSHA(sha), devE2EScript(unitID), k)
 			log.Printf(evalE2EGateTextFmt, repo, shortSHA(sha), truncStr(t, evalE2EGateTextMax))
 			return k, t
@@ -209,6 +211,7 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 			}
 		}
 		if k != "" {
+			t += rateRan
 			log.Printf(evalE2EFirstFmt, repo, shortSHA(sha), devE2EScript(unitID), k)
 			// what the conversation is told, here too: the run's record is not stored, and the
 			// gate's name alone does not say which process or file it is about
@@ -363,4 +366,74 @@ func evalNothingComparedText(rec EvalRecord, prev *EvalRecord) string {
 func evalSearchFacts(cond EvalConditions) string {
 	cj, _ := json.Marshal(cond)
 	return string(cj)
+}
+
+var (
+	integrationRateMu    sync.Mutex
+	integrationRateProgs = map[string][]RateProgram{}
+)
+
+// RegisterIntegrationRatePrograms: the reference's rate programs, under the port's names, for the
+// evaluation of unitID's end-to-end run.
+func RegisterIntegrationRatePrograms(unitID string, ps []RateProgram) {
+	integrationRateMu.Lock()
+	defer integrationRateMu.Unlock()
+	integrationRateProgs[unitID] = ps
+}
+
+func integrationRatePrograms(unitID string) []RateProgram {
+	integrationRateMu.Lock()
+	defer integrationRateMu.Unlock()
+	return integrationRateProgs[unitID]
+}
+
+// %[1]s the counterpart, %[2]s the reference's program, %[3]s its lines, %[4]s the programs that ran
+const e2eRateCounterpartNotRunFmt = "\n%[1]s, the port's counterpart of the reference's program %[2]s, which prints its rate in tok/s at line(s) %[3]s, ran as no executable of the run's processes; the workspace's executables they ran: %[4]s"
+
+// e2eRateCounterpartText: for each rate program of the reference whose source's main has a
+// counterpart in the port, that no executable the run's processes ran is built from it (named as
+// it, its extension aside), with the executables they did run; "" when one ran. 11/28 05:24 e2e.sh
+// ran build/e2e_all_check and three Python scripts, and src/driver/generate_cli.cpp — the
+// counterpart of src/program/generate.cpp, whose program strata prints the reference's tok/s —
+// ran in none, which no gate text said.
+func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) string {
+	if len(progs) == 0 {
+		return ""
+	}
+	ran := map[string]bool{}
+	var names []string
+	for p := range br.Programs {
+		b := filepath.Base(p)
+		ran[b] = true
+		names = append(names, b)
+	}
+	sort.Strings(names)
+	shown := strings.Join(names, " ")
+	if shown == "" {
+		shown = "none"
+	}
+	var out strings.Builder
+	counterparts := map[string][]string{}
+	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
+	for _, m := range maps {
+		for _, e := range readPortMap(ws, strings.TrimSuffix(filepath.Base(m), ".tsv")) {
+			if e.refName == "main" {
+				counterparts[e.refFile] = append(counterparts[e.refFile], e.file)
+			}
+		}
+	}
+	for _, p := range progs {
+		seen := map[string]bool{}
+		for _, c := range counterparts[p.File] {
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			if ran[strings.TrimSuffix(filepath.Base(c), filepath.Ext(c))] {
+				continue
+			}
+			fmt.Fprintf(&out, e2eRateCounterpartNotRunFmt, c, p.Target, lineList(p.Lines), shown)
+		}
+	}
+	return out.String()
 }

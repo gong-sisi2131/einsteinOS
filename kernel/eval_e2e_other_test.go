@@ -213,3 +213,22 @@ func TestTheGroupsAreMeasuredOnThePortsBuiltProgramThatTookTheModel(t *testing.T
 		t.Fatalf("%s", txt)
 	}
 }
+
+// 11/28 05:24 e2e.sh ran build/e2e_all_check and Python scripts, and src/driver/generate_cli.cpp,
+// the counterpart of the reference's tok/s program, ran in none: said with what did run, and
+// nothing when it ran
+func TestTheRateProgramsCounterpartNotRunIsSaid(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n"})
+	progs := []RateProgram{{Target: "ref", File: "src/program/generate.cpp", Lines: []int{2671, 2674}}}
+	br := EvalBenchRun{Programs: map[string]string{ws + "/build/e2e_all_check": "x", ws + "/build/gr_parity": "y"}}
+	got := e2eRateCounterpartText(ws, progs, br)
+	want := "\nsrc/driver/generate_cli.cpp, the port's counterpart of the reference's program ref, which prints its rate in tok/s at line(s) 2671, 2674, ran as no executable of the run's processes; the workspace's executables they ran: e2e_all_check gr_parity"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+	br.Programs[ws+"/build/generate_cli"] = "z"
+	if got := e2eRateCounterpartText(ws, progs, br); got != "" {
+		t.Fatalf("%q", got)
+	}
+}
