@@ -290,14 +290,6 @@ func (r *devRun) rawRequirements(unit DevPlanNode) UnitRequirements {
 			req.Sources, req.Symbols = withBenchSources(refBareDir(r.repo), sha, req.Sources, req.Symbols, b)
 		}
 		log.Printf("dev_requirements: %s integration unit %s: %d benchmark(s) of the reference to run here", r.repo, unit.ID, len(req.Benches))
-		req.RatePrograms = refRatePrograms(refBareDir(r.repo), sha)
-		req.ModelFiles = refModelFiles(refBareDir(r.repo), sha)
-		for _, f := range req.ModelFiles {
-			log.Printf("dev_requirements: %s integration unit %s: the reference's C++ reads %s (%s), which its tools write (%s)", r.repo, unit.ID, f.Name, strings.Join(f.Readers, " "), strings.Join(f.Writers, " "))
-		}
-		for _, p := range req.RatePrograms {
-			log.Printf("dev_requirements: %s integration unit %s: the reference's program %s prints its rate in tok/s (%s, line(s) %s)", r.repo, unit.ID, p.Target, p.File, lineList(p.Lines))
-		}
 		log.Printf("dev_requirements: %s integration unit %s: %d registered test(s) of the reference required, %d not (they need what the reference does not contain); GPU required=%v", r.repo, unit.ID, len(tests), len(excluded), cuda)
 		for name, why := range excluded {
 			log.Printf("dev_requirements:   %s not required: %s", name, why)
@@ -545,7 +537,6 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 
 	if unit.Integration {
 		raw := r.rawRequirements(unit)
-		RegisterIntegrationRatePrograms(unit.ID, maskedRatePrograms(raw.RatePrograms, newRefMask(refMaskIdent, r.repo).Replace))
 		RegisterIntegrationEval(unit.ID, evalIntegration(r.pid, r.repo, raw.SHA, r.devRepo, unit.ID, raw.Benches, newRefMask(refMaskIdent, r.repo).Replace))
 		defer UnregisterIntegrationEval(unit.ID)
 	}
