@@ -358,7 +358,7 @@ func TestMoreThanSixPartsStartOneAfterAnother(t *testing.T) {
 // answer it gives is the one the next question carries
 func TestThePlannerIsToldTheLastVerificationAndItsPreviousAnswer(t *testing.T) {
 	fb := integrationFeedback(DevFailure{Kind: "integration_direction_closed", Text: "the processes of e2e.sh are the direction python3.10 pytools/e2e_infer.py [port], closed"}, "op: a u k\npart: loader: reads the shards")
-	for _, w := range []string{"## the integration unit's last verification", "gate: integration_direction_closed", "pytools/e2e_infer.py [port], closed", "## the previous answer to this question", "part: loader: reads the shards"} {
+	for _, w := range []string{"## the integration unit's last verification", "gate: integration_direction_closed", "pytools/e2e_infer.py [port], closed", "## the previous answer to this question", "op: a u k"} {
 		if !strings.Contains(fb, w) {
 			t.Fatalf("missing %q in\n%s", w, fb)
 		}
@@ -562,32 +562,6 @@ func TestACallTheProgramRunOnTheModelNoLongerMakesIsSaid(t *testing.T) {
 	}
 }
 
-// 11/28 17:15:05 the planner gave the previous answer line for line, the kernel having measured
-// its partfile lines only after: the planner is given them beside the previous answer
-func TestThePreviousAnswersPartFilesAreMeasuredForThePlanner(t *testing.T) {
-	ws := t.TempDir()
-	putTree(t, ws, map[string]string{
-		devE2EScript("uint"):                     "\"$BUILD/e2e_all_check\" \"$MODEL_REAL\"\n",
-		"tests/k39_integration/e2e_all_check.cu": "int main() {}\n",
-		".einsteinOS/port/pcd027bc02f.tsv":       "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
-		"src/kernels/gpu/gdn_core.cu":            "__global__ void gdn_step_kernel(float* s, int n) {}\n",
-		"src/ix_gdn.cu":                          "__global__ void gdn_step_kernel(float* state, int cols) {}\n",
-	})
-	book := &DirectionBook{Dirs: map[string]*DirectionStat{"python3.10 pytools/e2e_infer.py [port]": {ClosedAt: time.Date(2026, 11, 22, 18, 11, 0, 0, time.UTC)}}}
-	prev := IntegrationModelPlan{PartFiles: map[string][]string{"embed": {"pytools/e2e_infer.py"}, "gdn": {"src/ix_gdn.cu"}}}
-	got := prevPartFilesBlock(ws, "uint", book, prev, nil)
-	for _, w := range []string{"## the previous answer's partfile lines, measured from the tree\n",
-		"embed pytools/e2e_infer.py — the one program of the direction python3.10 pytools/e2e_infer.py [port], closed at 11/22 18:11",
-		"no part's files are " + devE2EScript("uint"), "gdn src/ix_gdn.cu: every __global__ kernel"} {
-		if !strings.Contains(got, w) {
-			t.Fatalf("%q lacks %q", got, w)
-		}
-	}
-	if len(prev.PartFiles["embed"]) != 1 {
-		t.Fatal("the previous answer was changed")
-	}
-}
-
 // 11/28 17:35:47 the call of rms_norm_bf16w_inplace had left e2e_all_check.cu in an earlier
 // attempt, so the tree this one started from lacked it too: the names are measured against the
 // last tree of the branch whose run reached the evaluation on the model
@@ -641,5 +615,18 @@ func TestTheCounterpartOfTheReferencesRateProgramNoPartWritesIsSaid(t *testing.T
 	}
 	if got := rateCounterpartFacts(ws, progs[:1], map[string][]string{"runner": {"src/driver/generate_cli.cpp"}}); len(got) != 0 {
 		t.Fatalf("%q", got)
+	}
+}
+
+// 11/29 12:05:31 the planner gave the previous answer's 8 parts and 54 partfile lines again,
+// "read from the data": the previous answer it is given has no part or partfile line
+func TestThePreviousAnswerIsGivenWithoutItsParts(t *testing.T) {
+	prev := "op: a u1 k\nmissing: b x\npart: loader: reads\npartfile: loader src/x.cu\n  partfile: gdn src/ix_gdn.cu\nunused: u9\nEINSTEINOS_DONE"
+	got := integrationFeedback(DevFailure{}, prev)
+	if strings.Contains(got, "part:") || strings.Contains(got, "partfile") || !strings.Contains(got, "op: a u1 k\nmissing: b x\nunused: u9") {
+		t.Fatalf("%s", got)
+	}
+	if integrationFeedback(DevFailure{}, "part: a: b\npartfile: a x") != "" {
+		t.Fatal("an answer of parts alone was given")
 	}
 }
