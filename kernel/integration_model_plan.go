@@ -203,7 +203,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 			sources[l.ID] = r.shown(l).Sources
 		}
 	}
-	theory, _ := os.ReadFile(filepath.Join(tree, ".einsteinOS", "theory.md"))
+	theory := devBranchTheory(tree, r.branch)
 	treeFiles, treeHas := integrationTreeFiles(tree)
 	// what other units ported is read as the dev branch holds it, not as this unit's tree has it
 	defer withVerifiedMaps(tree, r.branch, tree, unit.ID)()
@@ -1686,4 +1686,19 @@ func moduleReadsBlock(lines []string) string {
 		return ""
 	}
 	return moduleReadsHead + "  " + strings.Join(lines, "\n  ") + "\n"
+}
+
+// devBranchTheory: the theory as the dev branch holds it (origin/<branch> in the clone), where the
+// kernel stores it with its program facts, else the tree's copy. 11/29 15:12:33 the planner was
+// given the theory of the tree the integration unit continued from (268992 bytes), not the dev
+// branch's of 14:51:30 (269288 bytes, with the facts theory conversation fa9e36de answered), and
+// none of the facts reached the plan.
+func devBranchTheory(tree, branch string) []byte {
+	if branch != "" {
+		if out, err := gitIn(tree, "show", "origin/"+branch+":.einsteinOS/theory.md"); err == nil && out != "" {
+			return []byte(out)
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(tree, ".einsteinOS", "theory.md"))
+	return b
 }
