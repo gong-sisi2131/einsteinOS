@@ -1466,8 +1466,8 @@ var (
 
 const (
 	theoryConstantsHead = "## the reference's model as the theory's program modules state it, beside this machine's model as its config.json says\n"
-	// %[1]s the module, %[2]s its sources, %[3]s its constants
-	theoryConstantsFmt = "  %[1]s (%[2]s): %[3]s\n"
+	// %[1]s the module, %[2]s its constants
+	theoryConstantsFmt = "  %[1]s: %[2]s\n"
 	// %[1]s the config's entries
 	machineConfigFmt = "  this machine's model, config.json: %[1]s\n"
 )
@@ -1508,7 +1508,7 @@ func theoryModelConstants(theory string, ms ModelShape) string {
 			}
 		}
 		if len(cs) > 0 {
-			fmt.Fprintf(&b, theoryConstantsFmt, m[1], strings.TrimSpace(src[1]), strings.Join(cs, "; "))
+			fmt.Fprintf(&b, theoryConstantsFmt, m[1], strings.Join(cs, "; "))
 		}
 	}
 	if b.Len() == 0 {

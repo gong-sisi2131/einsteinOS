@@ -688,7 +688,7 @@ func TestTheTheorysConstantsAreGivenBesideTheModelsConfig(t *testing.T) {
 	ms := ModelShape{Config: map[string]any{"text_config": map[string]any{"num_hidden_layers": float64(40), "hidden_size": float64(2048), "rope_theta": float64(1e7)}}, Tensors: []ModelTensor{{Dtype: "BF16"}}}
 	got := theoryModelConstants(theory, ms)
 	want := "## the reference's model as the theory's program modules state it, beside this machine's model as its config.json says\n" +
-		"  session_graphs (src/core/session.cpp): SLOTS = 4096; l < 48; gdnIndex l < 36\n" +
+		"  session_graphs: SLOTS = 4096; l < 48; gdnIndex l < 36\n" +
 		"  this machine's model, config.json: hidden_size 2048, num_hidden_layers 40, dtypes BF16 ×1\n"
 	if got != want {
 		t.Fatalf("%q", got)
