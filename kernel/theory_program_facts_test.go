@@ -47,3 +47,19 @@ func TestATheoryWithItsProgramFactsIsNotAskedAgain(t *testing.T) {
 		t.Fatalf("asked %d", asked)
 	}
 }
+
+// 11/29 14:51:30 the facts written into generate_driver's section changed its hash and two units
+// passed on it ran again: a module's hash and size are those of its text without the facts
+func TestProgramFactsLeaveAModulesHashAsItWas(t *testing.T) {
+	with, _ := insertTheoryFacts(factsTheory, "c0", []string{"generate_driver"}, [][2]string{{"weight_loader", "canonical_quant_pack"}})
+	a := devModulesFromSections(dev_extract_file_sections(factsTheory))
+	b := devModulesFromSections(dev_extract_file_sections(with))
+	if len(a) == 0 || len(a) != len(b) {
+		t.Fatalf("%d %d", len(a), len(b))
+	}
+	for i := range a {
+		if a[i].Hash != b[i].Hash || a[i].Bytes != b[i].Bytes {
+			t.Fatalf("%s changed: %+v %+v", a[i].Name, a[i], b[i])
+		}
+	}
+}

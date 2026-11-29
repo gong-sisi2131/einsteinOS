@@ -235,3 +235,15 @@ func withTheoryProgramFacts(pid int64, repo, sha, theory, devRepo string) string
 	log.Printf("theory_facts: %s %s: %d program fact(s) written into the theory from theory conversation %s (rate: %s; reads: %d)", repo, shortSHA12(sha), n, conv, strings.Join(rate, " "), len(reads))
 	return out
 }
+
+// withoutProgramFacts: a module's text less the program-fact lines the kernel wrote into it. 11/29
+// 14:51:30 the facts written into generate_driver's section changed its hash, and units
+// ub25e8eba7f and u3a5d6ac51e, passed on it, were run again (14:52:50-15:11:24).
+func withoutProgramFacts(text string) string {
+	if !strings.Contains(text, "PROGRAM FACT (") {
+		return text
+	}
+	return theoryFactLineRe.ReplaceAllString(text, "")
+}
+
+var theoryFactLineRe = regexp.MustCompile(`(?m)^PROGRAM FACT \(the kernel read it from theory conversation \S+\): [^\n]*\n`)

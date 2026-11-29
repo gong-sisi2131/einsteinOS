@@ -192,7 +192,10 @@ func devModulesFromSections(sections []devFileSection) []DevModule {
 			continue
 		}
 		seen[name] = true
-		out = append(out, DevModule{Name: name, Hash: shortHash(s.content), Bytes: len(s.content)})
+		// the kernel's program facts are not the module's theory: a module is the same module with
+		// or without them (theory_program_facts.go)
+		c := withoutProgramFacts(s.content)
+		out = append(out, DevModule{Name: name, Hash: shortHash(c), Bytes: len(c)})
 	}
 	return out
 }
