@@ -150,19 +150,19 @@ func theoryProgramFactsIn(theory string) (rate []string, reads [][2]string) {
 }
 
 // theoryFactsRunner asks a theory conversation; a variable for tests. It returns the answer and
-// the conversation's id.
+// the conversation's id, "" when no conversation could be forked.
 var theoryFactsRunner = func(pid int64, repo, prompt string) (string, string) {
 	child, err := ForkWithRole(prompt, ".", "theory_planner")
 	if err != nil {
 		return "", ""
 	}
-	conv := ""
+	conv := "(no id)" // forked: a conversation ran, though its id was not recorded
 	if m := getMeta(child); m != nil && m.ConvID != "" {
 		conv = m.ConvID
 		RegisterConv(pid, conv, repo, "theory_planner", 0)
 	}
 	Wait(child)
-	if conv != "" {
+	if conv != "(no id)" {
 		ConvDone(conv, "done")
 	}
 	return GetResult(child), conv
@@ -192,13 +192,14 @@ func withTheoryProgramFacts(pid int64, repo, sha, theory, devRepo string) string
 	}
 	key := theoryFactsKey(sha, mods)
 	dir, derr := evalStateDir(devRepo)
-	answer, conv := "", ""
+	answer, conv, stored := "", "", false
 	if derr == nil {
 		if b, err := os.ReadFile(filepath.Join(dir, key)); err == nil {
 			conv, answer, _ = strings.Cut(string(b), "\n")
+			stored = true // asked once for these modules, even when the answer held no fact
 		}
 	}
-	if answer == "" {
+	if !stored {
 		var list strings.Builder
 		for _, m := range mods {
 			fmt.Fprintf(&list, "  %s: %s\n", m.Name, strings.Join(m.Sources, " "))
@@ -206,7 +207,8 @@ func withTheoryProgramFacts(pid int64, repo, sha, theory, devRepo string) string
 		prompt := Plain(fmt.Sprintf(theoryFactsWhereFmt, repo, short_sha(sha)), fmt.Sprintf(theoryFactsWhatFmt, len(mods)),
 			fmt.Sprintf(theoryFactsContentFmt, refBareDir(repo), short_sha(sha), list.String())+DoneInstruction())
 		answer, conv = theoryFactsRunner(pid, repo, prompt)
-		if conv == "" {
+		ran := conv != "" // a fork that never became a conversation is asked again next run
+		if !ran {
 			conv = "unknown"
 		}
 		rate, reads := parseTheoryFacts(answer, mods)
@@ -218,7 +220,7 @@ func withTheoryProgramFacts(pid int64, repo, sha, theory, devRepo string) string
 			keep = append(keep, "reads: "+r[0]+" "+r[1])
 		}
 		answer = strings.Join(keep, "\n")
-		if derr == nil && answer != "" {
+		if derr == nil && ran {
 			p := filepath.Join(dir, key)
 			if os.MkdirAll(filepath.Dir(p), 0o755) == nil && os.WriteFile(p, []byte(conv+"\n"+answer), 0o644) == nil {
 				GitCommit(dir, fmt.Sprintf("theory: program facts of %s", shortSHA12(sha)))
