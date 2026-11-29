@@ -630,3 +630,25 @@ func TestThePreviousAnswerIsGivenWithoutItsParts(t *testing.T) {
 		t.Fatal("an answer of parts alone was given")
 	}
 }
+
+// 11/29 12:05:53 none of the parts' files was the counterpart of the reference's tok/s program and
+// the plan was taken: such an answer is asked again once, with that measured, and the second
+// answer is taken when the kernel reads it
+func TestAnAnswerNoPartOfWhichWritesTheRateCounterpartIsAskedAgain(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+		"src/driver/generate_cli.cpp":      "int main() {}\n",
+	})
+	progs := []RateProgram{{Target: "ref", File: "src/program/generate.cpp", Lines: []int{2671}}}
+	got := rateCounterpartAbsent(ws, progs, map[string][]string{"gdn": {"src/ix_gdn.cu"}})
+	if len(got) != 1 || !strings.HasPrefix(got[0], "no part's files are src/driver/generate_cli.cpp") {
+		t.Fatalf("%q", got)
+	}
+	if got := rateCounterpartAbsent(ws, progs, map[string][]string{"runner": {"src/driver/generate_cli.cpp"}}); got != nil {
+		t.Fatalf("%q", got)
+	}
+	if got := rateCounterpartAbsent(ws, nil, map[string][]string{"gdn": {"x"}}); got != nil {
+		t.Fatalf("%q", got)
+	}
+}

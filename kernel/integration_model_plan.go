@@ -217,6 +217,15 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
 		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas)
 	out, fresh := askIntegrationModel(r.pid, r.repo, r.plan, data, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes)
+	if facts := rateCounterpartAbsent(tree, rateProgs, parseIntegrationModelIn(out, ms, perUnit, treeHas).PartFiles); takes(out) && facts != nil {
+		// an answer none of whose parts writes the port's counterpart of the reference's
+		// program that prints its rate is asked again once, with that measured
+		log.Printf(integrationRateAbsentLogFmt, unit.ID, strings.Join(facts, "; "))
+		again := data + fmt.Sprintf(integrationRateAbsentDataFmt, strings.Join(facts, "\n  "))
+		if out2, fresh2 := askIntegrationModel(r.pid, r.repo, r.plan, again, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes); takes(out2) {
+			out, fresh = out2, fresh || fresh2
+		}
+	}
 	if !takes(out) && prev != "" {
 		// a new answer the kernel reads nothing of leaves the last one standing
 		out = prev
@@ -1334,4 +1343,41 @@ func rateCounterpartFacts(tree string, progs []RateProgram, files map[string][]s
 		}
 	}
 	return out
+}
+
+const (
+	// %[1]s unit, %[2]s the facts
+	integrationRateAbsentLogFmt = "dev_from_theorems: integration unit %[1]s: the planner's answer is asked again — none of its parts' files is the port's counterpart of a program of the reference that prints its rate: %[2]s"
+	// %[1]s the facts
+	integrationRateAbsentDataFmt = "## the answer just given to this question, measured from the tree\n  %[1]s\n"
+)
+
+// rateCounterpartAbsent: when the reference has programs that print their rate whose sources'
+// main have counterparts in the port and no part's files are any of those counterparts, the
+// measured lines saying so (rateCounterpartFacts); nil otherwise. 11/29 12:05:53 none of the six
+// parts' files was src/driver/generate_cli.cpp, the counterpart of src/program/generate.cpp, nor
+// src/rt/concurrent_main.cpp, the counterpart of src/core/concurrent_main.cpp, and the plan was
+// taken as it stood.
+func rateCounterpartAbsent(tree string, progs []RateProgram, files map[string][]string) []string {
+	if len(progs) == 0 || len(files) == 0 {
+		return nil
+	}
+	all := rateCounterpartFacts(tree, progs, nil)
+	held := rateCounterpartFacts(tree, progs, files)
+	var absent int
+	for _, l := range all {
+		if strings.HasPrefix(l, "no part's files are ") {
+			absent++
+		}
+	}
+	notHeld := 0
+	for _, l := range held {
+		if strings.HasPrefix(l, "no part's files are ") {
+			notHeld++
+		}
+	}
+	if absent == 0 || notHeld < absent {
+		return nil // no counterpart in the port, or a part writes one
+	}
+	return held
 }
