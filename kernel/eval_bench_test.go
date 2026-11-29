@@ -145,3 +145,42 @@ func TestTheReferencesProgramsPrintingARateAreMeasured(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// 11/29 src/core/weights.cpp reads index.txt and experts.bin, tools/iq_pack.py writes them, and no
+// one was told: each such file is measured with its readers and writers; a name only C++ has, or
+// a tool that names it but writes nothing, is not
+func TestWhereTheReferencesProgramsReadTheModelFromIsMeasured(t *testing.T) {
+	files := map[string]string{
+		"src/core/weights.cpp":  "err = \"index.txt has no rows\";\ncase 2: return \"experts.bin\";\nlog(\"cache.bin\");\n",
+		"tools/iq_pack.py":      "with open(out / \"index.txt\", \"w\") as fo:\n    path = out / \"experts.bin\"\n",
+		"tools/read_only.py":    "print(open('cache.bin').read())\n",
+		"tools/xcheck.py":       "x = 'experts.bin'\nopen(p, 'wb')\n",
+		"src/kernels/cuda/k.cu": "// \"index.txt\"\n",
+	}
+	old := refGitFn
+	defer func() { refGitFn = old }()
+	refGitFn = func(dir string, args ...string) (string, error) {
+		if args[0] == "ls-tree" {
+			var ks []string
+			for k := range files {
+				ks = append(ks, k)
+			}
+			return strings.Join(ks, "\n"), nil
+		}
+		if t, ok := files[strings.SplitN(args[1], ":", 2)[1]]; ok {
+			return t, nil
+		}
+		return "", fmt.Errorf("no")
+	}
+	got := refModelFiles("bare", "sha")
+	if len(got) != 2 || got[0].Name != "experts.bin" || strings.Join(got[0].Writers, " ") != "tools/iq_pack.py tools/xcheck.py" ||
+		got[1].Name != "index.txt" || strings.Join(got[1].Readers, " ") != "src/core/weights.cpp" {
+		t.Fatalf("%+v", got)
+	}
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{".einsteinOS/port/p1.tsv": "src/core/weights.cpp\tload\tsrc/core/weights.cpp\tload\ntools/iq_pack.py\tmain\tpytools/iq_index.py\tmain\n"})
+	facts := modelFileFacts(ws, got[1:])
+	if len(facts) != 1 || facts[0] != "index.txt: read by src/core/weights.cpp (in the port: src/core/weights.cpp); written by tools/iq_pack.py (in the port: pytools/iq_index.py)" {
+		t.Fatalf("%q", facts)
+	}
+}

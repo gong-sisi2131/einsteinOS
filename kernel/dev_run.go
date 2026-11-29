@@ -291,6 +291,10 @@ func (r *devRun) rawRequirements(unit DevPlanNode) UnitRequirements {
 		}
 		log.Printf("dev_requirements: %s integration unit %s: %d benchmark(s) of the reference to run here", r.repo, unit.ID, len(req.Benches))
 		req.RatePrograms = refRatePrograms(refBareDir(r.repo), sha)
+		req.ModelFiles = refModelFiles(refBareDir(r.repo), sha)
+		for _, f := range req.ModelFiles {
+			log.Printf("dev_requirements: %s integration unit %s: the reference's C++ reads %s (%s), which its tools write (%s)", r.repo, unit.ID, f.Name, strings.Join(f.Readers, " "), strings.Join(f.Writers, " "))
+		}
 		for _, p := range req.RatePrograms {
 			log.Printf("dev_requirements: %s integration unit %s: the reference's program %s prints its rate in tok/s (%s, line(s) %s)", r.repo, unit.ID, p.Target, p.File, lineList(p.Lines))
 		}

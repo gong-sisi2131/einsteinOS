@@ -306,3 +306,85 @@ func lineList(ls []int) string {
 	}
 	return strings.Join(s, ", ")
 }
+
+// ModelFile: a file the reference's C++ reads its model from, and the reference's Python tools
+// that write it.
+type ModelFile struct {
+	Name    string
+	Readers []string // C++ sources naming it
+	Writers []string // Python tools naming it and opening a file to write
+}
+
+var (
+	modelFileLitRe = regexp.MustCompile(`"([A-Za-z0-9_]+\.(?:txt|bin))\b`)
+	pyOpenWriteRe  = regexp.MustCompile(`open\([^)]*["'][wa]b?["']`)
+)
+
+// refModelFiles: the .txt and .bin names string literals of the reference's C++ sources (src/,
+// include/) begin with that a Python tool of it (tools/) names too and opens a file to write —
+// where the reference's programs read their model from and what writes it. 11/29 the theory's
+// weight_loader reads index.txt and streams the pack in 8 MiB chunks: src/core/weights.cpp names
+// index.txt and experts.bin, tools/iq_pack.py and tools/mtp_rt.py write them, and the model on
+// this machine is safetensors, neither the integration unit nor its planner told so.
+func refModelFiles(bare, sha string) []ModelFile {
+	ls, err := refGitFn(bare, "ls-tree", "-r", "--name-only", sha)
+	if err != nil {
+		return nil
+	}
+	readers := map[string]map[string]bool{}
+	var pys []string
+	for _, f := range strings.Split(ls, "\n") {
+		f = strings.TrimSpace(f)
+		switch {
+		case (strings.HasPrefix(f, "src/") || strings.HasPrefix(f, "include/")) && evalCppExtRe.MatchString(f):
+			text, err := refGitFn(bare, "show", sha+":"+f)
+			if err != nil {
+				continue
+			}
+			for _, l := range strings.Split(text, "\n") {
+				if t := strings.TrimSpace(l); strings.HasPrefix(t, "//") || strings.HasPrefix(t, "*") {
+					continue // a comment's name is read by nothing
+				}
+				for _, m := range modelFileLitRe.FindAllStringSubmatch(l, -1) {
+					if readers[m[1]] == nil {
+						readers[m[1]] = map[string]bool{}
+					}
+					readers[m[1]][f] = true
+				}
+			}
+		case strings.HasPrefix(f, "tools/") && strings.HasSuffix(f, ".py"):
+			pys = append(pys, f)
+		}
+	}
+	writers := map[string]map[string]bool{}
+	for _, f := range pys {
+		text, err := refGitFn(bare, "show", sha+":"+f)
+		if err != nil || !pyOpenWriteRe.MatchString(text) {
+			continue
+		}
+		for name := range readers {
+			if strings.Contains(text, "\""+name+"\"") || strings.Contains(text, "'"+name+"'") {
+				if writers[name] == nil {
+					writers[name] = map[string]bool{}
+				}
+				writers[name][f] = true
+			}
+		}
+	}
+	keys := func(m map[string]bool) []string {
+		var out []string
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	var out []ModelFile
+	for name, w := range writers {
+		out = append(out, ModelFile{Name: name, Readers: keys(readers[name]), Writers: keys(w)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+var evalCppExtRe = regexp.MustCompile(`\.(cpp|cc|cu|hpp|h|cuh)$`)

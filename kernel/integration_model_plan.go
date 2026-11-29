@@ -216,10 +216,11 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	}
 	closed := closedDirectionsBlock(e2eClosedDirections(tree, unit.ID, book))
 	rateProgs := maskedRatePrograms(r.requirements(unit).RatePrograms, newRefMask(refMaskIdent, r.repo).Replace)
+	modelFiles := modelFileFacts(tree, maskedModelFiles(r.requirements(unit).ModelFiles, newRefMask(refMaskIdent, r.repo).Replace))
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
 		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas) +
-		theoryModelConstants(string(theory), ms)
+		theoryModelConstants(string(theory), ms) + modelFilesBlock(modelFiles)
 	out, fresh := askIntegrationModel(r.pid, r.repo, r.plan, data, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes)
 	if facts := rateCounterpartAbsent(tree, rateProgs, parseIntegrationModelIn(out, ms, perUnit, treeHas).PartFiles); takes(out) && facts != nil {
 		// an answer none of whose parts writes the port's counterpart of the reference's
@@ -257,7 +258,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		}
 	}
 	// where the port's tree stands is the unit's to know too, not the planner's alone
-	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed + theoryModelConstants(string(theory), ms)
+	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed + theoryModelConstants(string(theory), ms) + modelFilesBlock(modelFiles)
 	// the text path's groups no part started names (model_path.go)
 	if u := unclaimedPathGroups(ms, p.Parts); len(u) > 0 && len(p.Parts) > 0 {
 		log.Printf(integrationUnclaimedLogFmt, unit.ID, len(u), len(p.Parts), strings.Join(u, " "))
@@ -1544,4 +1545,77 @@ func modelDtypes(ms ModelShape) string {
 	}
 	sort.Strings(ds)
 	return strings.Join(ds, " ")
+}
+
+// maskedModelFiles: the reference's model files under the names the port's tree uses.
+func maskedModelFiles(fs []ModelFile, mask func(string) string) []ModelFile {
+	var out []ModelFile
+	for _, f := range fs {
+		mf := ModelFile{Name: mask(f.Name)}
+		for _, x := range f.Readers {
+			mf.Readers = append(mf.Readers, mask(x))
+		}
+		for _, x := range f.Writers {
+			mf.Writers = append(mf.Writers, mask(x))
+		}
+		out = append(out, mf)
+	}
+	return out
+}
+
+const (
+	modelFilesHead = "## where the reference's programs read the model from, and the port's counterparts\n"
+	// %[1]s the file, %[2]s its readers with their counterparts, %[3]s its writers with theirs
+	modelFileFactFmt = "%[1]s: read by %[2]s; written by %[3]s"
+	// %[1]s the reference's file, %[2]s its counterparts in the port
+	modelFileSideFmt  = "%[1]s (in the port: %[2]s)"
+	modelFileNoPortAs = "no port map gives a counterpart"
+)
+
+// modelFileFacts: for each file the reference's C++ reads its model from, its readers and writers
+// each with the files the port maps give as their counterparts. 11/29 src/core/weights.cpp reads
+// index.txt, dense.bin, embd.bin, experts.bin and extra.bin, tools/iq_pack.py and the pack tools
+// write them, and the port's counterparts of both sides were named to no one.
+func modelFileFacts(tree string, fs []ModelFile) []string {
+	if len(fs) == 0 {
+		return nil
+	}
+	cps := map[string]map[string]bool{}
+	maps, _ := filepath.Glob(filepath.Join(tree, ".einsteinOS", "port", "*.tsv"))
+	for _, m := range maps {
+		for _, e := range readPortMap(tree, strings.TrimSuffix(filepath.Base(m), ".tsv")) {
+			if cps[e.refFile] == nil {
+				cps[e.refFile] = map[string]bool{}
+			}
+			cps[e.refFile][e.file] = true
+		}
+	}
+	side := func(files []string) string {
+		var parts []string
+		for _, f := range files {
+			var c []string
+			for x := range cps[f] {
+				c = append(c, x)
+			}
+			sort.Strings(c)
+			shown := strings.Join(c, " ")
+			if shown == "" {
+				shown = modelFileNoPortAs
+			}
+			parts = append(parts, fmt.Sprintf(modelFileSideFmt, f, shown))
+		}
+		return strings.Join(parts, ", ")
+	}
+	var out []string
+	for _, f := range fs {
+		out = append(out, fmt.Sprintf(modelFileFactFmt, f.Name, side(f.Readers), side(f.Writers)))
+	}
+	return out
+}
+
+func modelFilesBlock(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return modelFilesHead + "  " + strings.Join(lines, "\n  ") + "\n"
 }
