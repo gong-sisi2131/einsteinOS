@@ -604,11 +604,11 @@ func TestTheCounterpartOfTheReferencesRateProgramNoPartWritesIsSaid(t *testing.T
 		".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
 		".einsteinOS/port/u32f71e85a9.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
 	})
-	progs := []RateProgram{{Target: "ref", File: "src/program/generate.cpp", Lines: []int{2671, 2674}}, {Target: "ref-concurrent", File: "src/core/concurrent_main.cpp", Lines: []int{188}}}
+	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}, {Target: "device_runtime", Sources: []string{"src/core/concurrent_main.cpp"}}}
 	got := rateCounterpartFacts(ws, progs, map[string][]string{"gdn": {"src/ix_gdn.cu"}})
 	want := []string{
-		"no part's files are src/driver/generate_cli.cpp, the port's counterpart of the reference's program ref (src/program/generate.cpp), which prints its rate in tok/s at line(s) 2671, 2674",
-		"no port map gives a counterpart of src/core/concurrent_main.cpp main, the source of the reference's program ref-concurrent, which prints its rate in tok/s at line(s) 188",
+		"no part's files are src/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module generate_driver, which prints the rate it generates tokens at",
+		"no port map gives a counterpart of the program of the theory's module device_runtime, which prints the rate it generates tokens at",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("%q", got)
@@ -640,7 +640,7 @@ func TestAnAnswerNoPartOfWhichWritesTheRateCounterpartIsAskedAgain(t *testing.T)
 		".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
 		"src/driver/generate_cli.cpp":      "int main() {}\n",
 	})
-	progs := []RateProgram{{Target: "ref", File: "src/program/generate.cpp", Lines: []int{2671}}}
+	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}
 	got := rateCounterpartAbsent(ws, progs, map[string][]string{"gdn": {"src/ix_gdn.cu"}})
 	if len(got) != 1 || !strings.HasPrefix(got[0], "no part's files are src/driver/generate_cli.cpp") {
 		t.Fatalf("%q", got)
@@ -711,5 +711,33 @@ func TestAnOpGivingA16BitGroupToAKernelOf8BitDataIsSaid(t *testing.T) {
 	got := opWeightFormatFacts(ws, ms, ops)
 	if len(got) != 1 || got[0] != "op m.layers.{i}.experts.down_proj (BF16) u12 down_grouped_kernel: src/cu/s2.cu down_grouped_kernel takes (const uint8_t*, uint64_t, float*) — a pointer to 8-bit data and none to 16-bit" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// 11/29 the dev stage read the reference's source for these facts; now it reads the theory's program
+// facts alone: the rate module's counterpart is found through its SOURCES and the port maps, and a
+// reads fact is given with both modules' counterparts, no reference path or line in either
+func TestTheDevStageReadsTheProgramFactsFromTheTheory(t *testing.T) {
+	theory, _ := insertTheoryFacts(factsTheory, "c0", []string{"generate_driver"}, [][2]string{{"weight_loader", "canonical_quant_pack"}})
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+		".einsteinOS/port/uf7.tsv":         "src/core/weights.cpp\tload\tsrc/core/weights.cpp\tload\n",
+		".einsteinOS/port/p17.tsv":         "tools/ref_pack.py\tmain\tpytools/ref_packer.py\tmain\n",
+	})
+	progs := theoryRatePrograms(theory)
+	if len(progs) != 1 || progs[0].Target != "generate_driver" {
+		t.Fatalf("%+v", progs)
+	}
+	if got := rateCounterpartFacts(ws, progs, map[string][]string{"gdn": {"x"}}); len(got) != 1 || !strings.Contains(got[0], "src/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module generate_driver") {
+		t.Fatalf("%q", got)
+	}
+	got := moduleReadsFacts(ws, theory)
+	want := "the theory's module weight_loader reads the model from files the programs of module canonical_quant_pack write; in the port, weight_loader is src/core/weights.cpp and canonical_quant_pack is pytools/ref_packer.py"
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%q", got)
+	}
+	if theoryRatePrograms(factsTheory) != nil || moduleReadsFacts(ws, factsTheory) != nil {
+		t.Fatal("facts said of a theory that holds none")
 	}
 }

@@ -215,11 +215,13 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		book = loadDirections(dir, unit.ID)
 	}
 	closed := closedDirectionsBlock(e2eClosedDirections(tree, unit.ID, book))
-	var rateProgs []RateProgram
+	rateProgs := theoryRatePrograms(string(theory))
+	RegisterIntegrationRatePrograms(unit.ID, rateProgs)
+	modReads := moduleReadsFacts(tree, string(theory))
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
 		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas) +
-		theoryModelConstants(string(theory), ms)
+		theoryModelConstants(string(theory), ms) + moduleReadsBlock(modReads)
 	out, fresh := askIntegrationModel(r.pid, r.repo, r.plan, data, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes)
 	if facts := rateCounterpartAbsent(tree, rateProgs, parseIntegrationModelIn(out, ms, perUnit, treeHas).PartFiles); takes(out) && facts != nil {
 		// an answer none of whose parts writes the port's counterpart of the reference's
@@ -257,7 +259,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		}
 	}
 	// where the port's tree stands is the unit's to know too, not the planner's alone
-	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed + theoryModelConstants(string(theory), ms)
+	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed + theoryModelConstants(string(theory), ms) + moduleReadsBlock(modReads)
 	// the text path's groups no part started names (model_path.go)
 	if u := unclaimedPathGroups(ms, p.Parts); len(u) > 0 && len(p.Parts) > 0 {
 		log.Printf(integrationUnclaimedLogFmt, unit.ID, len(u), len(p.Parts), strings.Join(u, " "))
@@ -1295,9 +1297,11 @@ func runCallsRemovedSince(tip, mirror, unitID, baseRef string) string {
 
 const (
 	// %[1]s the counterpart, %[2]s the reference's program, %[3]s its source, %[4]s its lines
-	rateCounterpartNoPartFmt = "no part's files are %[1]s, the port's counterpart of the reference's program %[2]s (%[3]s), which prints its rate in tok/s at line(s) %[4]s"
+	// %[1]s the counterpart, %[2]s the theory's module
+	rateCounterpartNoPartFmt = "no part's files are %[1]s, in the port the counterpart of the program of the theory's module %[2]s, which prints the rate it generates tokens at"
 	// %[1]s the reference's program, %[2]s its source, %[3]s its lines
-	rateCounterpartNoneFmt = "no port map gives a counterpart of %[2]s main, the source of the reference's program %[1]s, which prints its rate in tok/s at line(s) %[3]s"
+	// %[1]s the theory's module
+	rateCounterpartNoneFmt = "no port map gives a counterpart of the program of the theory's module %[1]s, which prints the rate it generates tokens at"
 )
 
 // rateCounterpartFacts: for each program of the reference that prints its rate, the port's
@@ -1326,9 +1330,12 @@ func rateCounterpartFacts(tree string, progs []RateProgram, files map[string][]s
 	}
 	var out []string
 	for _, p := range progs {
-		cs := counterparts[p.File]
+		var cs []string
+		for _, f := range rateSources(p) {
+			cs = append(cs, counterparts[f]...)
+		}
 		if len(cs) == 0 {
-			out = append(out, fmt.Sprintf(rateCounterpartNoneFmt, p.Target, p.File, lineList(p.Lines)))
+			out = append(out, fmt.Sprintf(rateCounterpartNoneFmt, p.Target))
 			continue
 		}
 		sort.Strings(cs)
@@ -1337,7 +1344,7 @@ func rateCounterpartFacts(tree string, progs []RateProgram, files map[string][]s
 				continue
 			}
 			if !held[c] {
-				out = append(out, fmt.Sprintf(rateCounterpartNoPartFmt, c, p.Target, p.File, lineList(p.Lines)))
+				out = append(out, fmt.Sprintf(rateCounterpartNoPartFmt, c, p.Target))
 			}
 		}
 	}
@@ -1594,4 +1601,89 @@ func opWeightFormatFacts(tree string, ms ModelShape, ops []IntegrationOp) []stri
 		out = append(out, fmt.Sprintf(opWeightFormatFmt, op.Group, d, op.Unit, op.Kernel, f, all))
 	}
 	return out
+}
+
+// rateSources: the reference files a rate program's counterpart is looked up by — its module's
+// sources, else its one file.
+func rateSources(p RateProgram) []string {
+	if len(p.Sources) > 0 {
+		return p.Sources
+	}
+	return []string{p.File}
+}
+
+// theoryRatePrograms: the modules the theory's program facts say print the rate tokens are
+// generated at (theory_program_facts.go), each with its module's sources.
+func theoryRatePrograms(theory string) []RateProgram {
+	rate, _ := theoryProgramFactsIn(theory)
+	srcs := map[string][]string{}
+	for _, m := range theoryModules(theory) {
+		srcs[m.Name] = m.Sources
+	}
+	var out []RateProgram
+	for _, m := range rate {
+		out = append(out, RateProgram{Target: m, Sources: srcs[m]})
+	}
+	return out
+}
+
+const (
+	moduleReadsHead = "## the theory's program facts on where the model is read from, and the port's counterparts\n"
+	// %[1]s the reading module, %[2]s the writing module, %[3]s the first's counterparts, %[4]s the second's
+	moduleReadsFmt = "the theory's module %[1]s reads the model from files the programs of module %[2]s write; in the port, %[1]s is %[3]s and %[2]s is %[4]s"
+)
+
+// moduleReadsFacts: for each reads fact the theory holds, the two modules with the files the port
+// maps give as counterparts of each module's sources. 11/29 the theory's weight_loader reads a pack
+// canonical_quant_pack's tools write, and the port's counterparts of both were named to no one.
+func moduleReadsFacts(tree, theory string) []string {
+	_, reads := theoryProgramFactsIn(theory)
+	if len(reads) == 0 {
+		return nil
+	}
+	srcs := map[string][]string{}
+	for _, m := range theoryModules(theory) {
+		srcs[m.Name] = m.Sources
+	}
+	cps := map[string]map[string]bool{}
+	maps, _ := filepath.Glob(filepath.Join(tree, ".einsteinOS", "port", "*.tsv"))
+	for _, m := range maps {
+		for _, e := range readPortMap(tree, strings.TrimSuffix(filepath.Base(m), ".tsv")) {
+			if cps[e.refFile] == nil {
+				cps[e.refFile] = map[string]bool{}
+			}
+			cps[e.refFile][e.file] = true
+		}
+	}
+	port := func(mod string) string {
+		set := map[string]bool{}
+		for _, f := range srcs[mod] {
+			for c := range cps[f] {
+				set[c] = true
+			}
+		}
+		var out []string
+		for c := range set {
+			out = append(out, c)
+		}
+		sort.Strings(out)
+		if len(out) == 0 {
+			return modelFileNoPortAs
+		}
+		return strings.Join(out, " ")
+	}
+	var out []string
+	for _, r := range reads {
+		out = append(out, fmt.Sprintf(moduleReadsFmt, r[0], r[1], port(r[0]), port(r[1])))
+	}
+	return out
+}
+
+const modelFileNoPortAs = "not given by any port map"
+
+func moduleReadsBlock(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return moduleReadsHead + "  " + strings.Join(lines, "\n  ") + "\n"
 }

@@ -387,8 +387,8 @@ func integrationRatePrograms(unitID string) []RateProgram {
 	return integrationRateProgs[unitID]
 }
 
-// %[1]s the counterpart, %[2]s the reference's program, %[3]s its lines, %[4]s the programs that ran
-const e2eRateCounterpartNotRunFmt = "\n%[1]s, the port's counterpart of the reference's program %[2]s, which prints its rate in tok/s at line(s) %[3]s, ran as no executable of the run's processes; the workspace's executables they ran: %[4]s"
+// %[1]s the counterpart, %[2]s the theory's module, %[3]s the programs that ran
+const e2eRateCounterpartNotRunFmt = "\n%[1]s, in the port the counterpart of the program of the theory's module %[2]s, which prints the rate it generates tokens at, ran as no executable of the run's processes; the workspace's executables they ran: %[3]s"
 
 // e2eRateCounterpartText: for each rate program of the reference whose source's main has a
 // counterpart in the port, that no executable the run's processes ran is built from it (named as
@@ -424,7 +424,11 @@ func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) str
 	}
 	for _, p := range progs {
 		seen := map[string]bool{}
-		for _, c := range counterparts[p.File] {
+		var cs []string
+		for _, f := range rateSources(p) {
+			cs = append(cs, counterparts[f]...)
+		}
+		for _, c := range cs {
 			if seen[c] {
 				continue
 			}
@@ -432,7 +436,7 @@ func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) str
 			if ran[strings.TrimSuffix(filepath.Base(c), filepath.Ext(c))] {
 				continue
 			}
-			fmt.Fprintf(&out, e2eRateCounterpartNotRunFmt, c, p.Target, lineList(p.Lines), shown)
+			fmt.Fprintf(&out, e2eRateCounterpartNotRunFmt, c, p.Target, shown)
 		}
 	}
 	return out.String()
