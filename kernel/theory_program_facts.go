@@ -156,13 +156,13 @@ var theoryFactsRunner = func(pid int64, repo, prompt string) (string, string) {
 	if err != nil {
 		return "", ""
 	}
-	conv := "(no id)" // forked: a conversation ran, though its id was not recorded
+	Wait(child)
+	// the conversation's id is known once it ran: 11/29 14:51:09 read before, it was "(no id)" for
+	// fa9e36de
+	conv := "(no id)"
 	if m := getMeta(child); m != nil && m.ConvID != "" {
 		conv = m.ConvID
 		RegisterConv(pid, conv, repo, "theory_planner", 0)
-	}
-	Wait(child)
-	if conv != "(no id)" {
 		ConvDone(conv, "done")
 	}
 	return GetResult(child), conv
