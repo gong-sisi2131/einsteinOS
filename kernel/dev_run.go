@@ -353,6 +353,8 @@ func dev_from_theorems(pid int64, step *Step) (string, error) {
 		return "", perr
 	}
 	theory = patchedTheory
+	// what the modules are as one program, read in the theory stage and written into the theory
+	theory = withTheoryProgramFacts(pid, repo, refSHA, theory, devRepo)
 	if serr := dev_store_theory(theory, repo, branch); serr != nil {
 		PRFeedbackAdd(pid, "- "+serr.Error())
 		return "", serr
