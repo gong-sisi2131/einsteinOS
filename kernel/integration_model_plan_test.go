@@ -652,3 +652,29 @@ func TestAnAnswerNoPartOfWhichWritesTheRateCounterpartIsAskedAgain(t *testing.T)
 		t.Fatalf("%q", got)
 	}
 }
+
+// 11/29 e2e.sh ran pytools/e2e_gen.py on the model and no longer build/e2e_all_check, which the
+// last tree evaluated on the model ran: said, with what it runs now
+func TestWhatE2EShNoLongerRunsOnTheModelIsSaid(t *testing.T) {
+	clone, mirror := t.TempDir(), t.TempDir()
+	e2e := devE2EScript("uint")
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", clone, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	putTree(t, clone, map[string]string{e2e: "\"$BUILD/e2e_all_check\" \"$MODEL_REAL\" || true\npython3.10 \"$ROOT/pytools/e2e_infer.py\" \"$MODEL_REAL\"\n\"$BUILD/gr_parity\"\n"})
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-qm", "parked [compile=pass smoke=pass gate=integration_direction_closed]")
+	git("update-ref", "refs/remotes/origin/wip", "HEAD")
+	putTree(t, mirror, map[string]string{e2e: "# \"$BUILD/e2e_all_check\" \"$MODEL_REAL\"\npython3.10 \"$ROOT/pytools/e2e_gen.py\" \"$MODEL_REAL\" || true\n"})
+	got := e2eModelRunsDropped(clone, mirror, "uint", "wip")
+	if !strings.Contains(got, "gate=integration_direction_closed), the last tree") ||
+		!strings.Contains(got, "it ran build/e2e_all_check pytools/e2e_infer.py and runs none of them now; it runs on the model now: pytools/e2e_gen.py\n") {
+		t.Fatalf("%q", got)
+	}
+	if e2eModelRunsDropped(clone, mirror, "uint", "") != "" {
+		t.Fatal("said without a branch")
+	}
+}

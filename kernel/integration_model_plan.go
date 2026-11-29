@@ -1383,3 +1383,68 @@ func rateCounterpartAbsent(tree string, progs []RateProgram, files map[string][]
 	}
 	return held
 }
+
+var e2eScriptRunRe = regexp.MustCompile(`(?:ROOT|ROOT_DIR|REPO)\}?"?/([A-Za-z0-9_./-]+\.(?:py|sh))`)
+
+// e2eModelRuns: what an e2e.sh's text runs on the model — the lines naming the model's directory
+// (a variable named MODEL…), comments aside — as build/<program> and the workspace scripts it
+// starts (<path>.py, <path>.sh).
+func e2eModelRuns(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "#") || !strings.Contains(l, "MODEL") {
+			continue
+		}
+		for _, m := range e2eProgramRe.FindAllStringSubmatch(l, -1) {
+			out["build/"+m[1]] = true
+		}
+		for _, m := range e2eScriptRunRe.FindAllStringSubmatch(l, -1) {
+			out[m[1]] = true
+		}
+	}
+	return out
+}
+
+const (
+	// %[1]s e2e.sh, %[2]s the commit, %[3]s its date, %[4]s its gate
+	e2eRunsDroppedHeadFmt = "\n[WHAT %[1]s NO LONGER RUNS ON THE MODEL — measured against %[2]s (%[3]s, gate=%[4]s), the last tree of the branch the unit started from whose run reached the evaluation on the model]\n"
+	// %[1]s what it ran then, %[2]s what it runs now
+	e2eRunsDroppedFmt = "it ran %[1]s and runs none of them now; it runs on the model now: %[2]s\n"
+)
+
+// e2eModelRunsDropped: what the unit's e2e.sh ran on the model in the last tree of origin/<baseRef>
+// whose run reached the evaluation (lastEvaluatedCommit) and runs no longer, with what it runs
+// now; "" when nothing was dropped or no such tree is on the branch. 11/29 the e2e.sh of the tree
+// uintegration01529aaa82b9 continued from ran pytools/e2e_gen.py on the model and no longer
+// build/e2e_all_check, which d6a1a01 (11/28 05:29, gate=integration_direction_closed) ran on it.
+func e2eModelRunsDropped(clone, mirror, unitID, baseRef string) string {
+	sha, date, gate := lastEvaluatedCommit(clone, baseRef)
+	if sha == "" {
+		return ""
+	}
+	then, err := gitIn(clone, "show", sha+":"+devE2EScript(unitID))
+	if err != nil {
+		return ""
+	}
+	nowB, _ := os.ReadFile(filepath.Join(mirror, filepath.FromSlash(devE2EScript(unitID))))
+	now := e2eModelRuns(string(nowB))
+	var gone, kept []string
+	for r := range e2eModelRuns(then) {
+		if !now[r] {
+			gone = append(gone, r)
+		}
+	}
+	if len(gone) == 0 {
+		return ""
+	}
+	for r := range now {
+		kept = append(kept, r)
+	}
+	sort.Strings(gone)
+	sort.Strings(kept)
+	shown := strings.Join(kept, " ")
+	if shown == "" {
+		shown = "nothing"
+	}
+	return fmt.Sprintf(e2eRunsDroppedHeadFmt, devE2EScript(unitID), sha[:8], date, gate) + fmt.Sprintf(e2eRunsDroppedFmt, strings.Join(gone, " "), shown)
+}
