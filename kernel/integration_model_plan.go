@@ -275,6 +275,10 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		p.Facts = append(p.Facts, line)
 		log.Printf(integrationPlanFactLogFmt, unit.ID, line)
 	}
+	for _, line := range opWeightFormatFacts(tree, ms, p.Ops) {
+		p.Facts = append(p.Facts, line)
+		log.Printf(integrationPlanFactLogFmt, unit.ID, line)
+	}
 	if len(p.PartFiles) > 0 {
 		for _, line := range rateCounterpartFacts(tree, rateProgs, p.PartFiles) {
 			p.Facts = append(p.Facts, line)
@@ -1618,4 +1622,59 @@ func modelFilesBlock(lines []string) string {
 		return ""
 	}
 	return modelFilesHead + "  " + strings.Join(lines, "\n  ") + "\n"
+}
+
+var (
+	ptr16Re = regexp.MustCompile(`(?i)(uint16_t|int16_t|bfloat16|bf16|half|__half)\s*\*`)
+	ptr8Re  = regexp.MustCompile(`(?i)(uint8_t|int8_t|\bchar|block_\w+)\s*\*`)
+)
+
+// %[1]s the group, %[2]s its dtype, %[3]s the unit, %[4]s the kernel, %[5]s its file, %[6]s its parameters' types
+const opWeightFormatFmt = "op %[1]s (%[2]s) %[3]s %[4]s: %[5]s %[4]s takes (%[6]s) — a pointer to 8-bit data and none to 16-bit"
+
+// opWeightFormatFacts: each op line whose tensor group is 16-bit (BF16, F16) in this machine's
+// model and whose kernel, in the file its unit's port map gives, takes a pointer to 8-bit data
+// (codes, blocks) and none to 16-bit data, with the kernel's parameter types. 11/29 the planner
+// gave model.language_model.layers.{i}.mlp.experts.down_proj (BF16) to u12d8dd5102's
+// down_grouped_kernel, a kernel of 2-bit expert blobs in the theory's s2_expert_layout and
+// dot_product_algebra, and nothing said so.
+func opWeightFormatFacts(tree string, ms ModelShape, ops []IntegrationOp) []string {
+	dtype := map[string]string{}
+	for _, g := range ms.TensorGroups() {
+		dtype[g.Pattern] = g.Dtype
+	}
+	files := map[string]map[string]string{} // unit -> kernel -> file
+	var out []string
+	seen := map[string]bool{}
+	for _, op := range ops {
+		d := strings.ToUpper(dtype[op.Group])
+		if d != "BF16" && d != "F16" {
+			continue
+		}
+		if files[op.Unit] == nil {
+			files[op.Unit] = map[string]string{}
+			for _, e := range readPortMap(tree, op.Unit) {
+				files[op.Unit][symbolBase(e.name)] = e.file
+			}
+		}
+		f := files[op.Unit][op.Kernel]
+		if f == "" {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(f)))
+		if err != nil {
+			continue
+		}
+		ps, ok := kernelParamTypes(string(b), op.Kernel)
+		if !ok {
+			continue
+		}
+		all := strings.Join(ps, ", ")
+		if ptr16Re.MatchString(all) || !ptr8Re.MatchString(all) || seen[op.Group+op.Kernel] {
+			continue
+		}
+		seen[op.Group+op.Kernel] = true
+		out = append(out, fmt.Sprintf(opWeightFormatFmt, op.Group, d, op.Unit, op.Kernel, f, all))
+	}
+	return out
 }

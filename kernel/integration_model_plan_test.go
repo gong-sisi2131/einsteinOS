@@ -694,3 +694,22 @@ func TestTheTheorysConstantsAreGivenBesideTheModelsConfig(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 11/29 the planner gave the BF16 expert tensors to u12d8dd5102's down_grouped_kernel, which takes
+// 2-bit blobs: an op line whose 16-bit group goes to a kernel taking 8-bit data and no 16-bit data
+// is said with its types; a BF16 kernel is not
+func TestAnOpGivingA16BitGroupToAKernelOf8BitDataIsSaid(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/u12.tsv": "src/kernels/cuda/s2.cu\tdown_grouped_kernel\tsrc/cu/s2.cu\tdown_grouped_kernel\n",
+		".einsteinOS/port/pcd.tsv": "src/kernels/cuda/bf16.cu\tbf16_gemv_warp_kernel\tsrc/gpu/bf16.cu\tbf16_gemv_warp_kernel\n",
+		"src/cu/s2.cu":             "__global__ void down_grouped_kernel(const uint8_t* __restrict__ blobs, uint64_t stride, float* out) {}\n",
+		"src/gpu/bf16.cu":          "__global__ void bf16_gemv_warp_kernel(const uint16_t* w, const uint8_t* mask, float* y) {}\n",
+	})
+	ms := ModelShape{Tensors: []ModelTensor{{Name: "m.layers.0.experts.down_proj", Dtype: "BF16"}, {Name: "m.layers.0.q_proj.weight", Dtype: "BF16"}, {Name: "m.layers.0.scales", Dtype: "U8"}}}
+	ops := []IntegrationOp{{Group: "m.layers.{i}.experts.down_proj", Unit: "u12", Kernel: "down_grouped_kernel"}, {Group: "m.layers.{i}.q_proj.weight", Unit: "pcd", Kernel: "bf16_gemv_warp_kernel"}, {Group: "m.layers.{i}.scales", Unit: "u12", Kernel: "down_grouped_kernel"}}
+	got := opWeightFormatFacts(ws, ms, ops)
+	if len(got) != 1 || got[0] != "op m.layers.{i}.experts.down_proj (BF16) u12 down_grouped_kernel: src/cu/s2.cu down_grouped_kernel takes (const uint8_t*, uint64_t, float*) — a pointer to 8-bit data and none to 16-bit" {
+		t.Fatalf("%q", got)
+	}
+}
