@@ -678,3 +678,19 @@ func TestWhatE2EShNoLongerRunsOnTheModelIsSaid(t *testing.T) {
 		t.Fatal("said without a branch")
 	}
 }
+
+// 11/29 the theory's program modules bound layers by 48 and the model here has 40, and neither
+// the planner nor the integration unit was given the one beside the other: both sides are given,
+// a kernel module's and a numeral-only bound are not
+func TestTheTheorysConstantsAreGivenBesideTheModelsConfig(t *testing.T) {
+	theory := "## FILE: /o/SessionGraphs.lean\n/-!\n# MODULE: session_graphs\nSOURCES: src/core/session.cpp\n-/\ndef SLOTS : Nat := 4096\ntheorem gdnIndex_lt : ∀ l, l < 48 → l % 4 ≠ 3 → gdnIndex l < 36 := by\ntheorem x : 2560 < 2561 := by\n" +
+		"## FILE: /o/Gdn.lean\n/-!\n# MODULE: gdn_recurrence\nSOURCES: src/kernels/cuda/gdn.cu\n-/\ntheorem y : ∀ h, h < 32 := by\n"
+	ms := ModelShape{Config: map[string]any{"text_config": map[string]any{"num_hidden_layers": float64(40), "hidden_size": float64(2048), "rope_theta": float64(1e7)}}, Tensors: []ModelTensor{{Dtype: "BF16"}}}
+	got := theoryModelConstants(theory, ms)
+	want := "## the reference's model as the theory's program modules state it, beside this machine's model as its config.json says\n" +
+		"  session_graphs (src/core/session.cpp): SLOTS = 4096; l < 48; gdnIndex l < 36\n" +
+		"  this machine's model, config.json: hidden_size 2048, num_hidden_layers 40, dtypes BF16 ×1\n"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+}

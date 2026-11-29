@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -217,7 +218,8 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	rateProgs := maskedRatePrograms(r.requirements(unit).RatePrograms, newRefMask(refMaskIdent, r.repo).Replace)
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
-		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas)
+		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas) +
+		theoryModelConstants(string(theory), ms)
 	out, fresh := askIntegrationModel(r.pid, r.repo, r.plan, data, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes)
 	if facts := rateCounterpartAbsent(tree, rateProgs, parseIntegrationModelIn(out, ms, perUnit, treeHas).PartFiles); takes(out) && facts != nil {
 		// an answer none of whose parts writes the port's counterpart of the reference's
@@ -255,7 +257,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		}
 	}
 	// where the port's tree stands is the unit's to know too, not the planner's alone
-	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed
+	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed + theoryModelConstants(string(theory), ms)
 	// the text path's groups no part started names (model_path.go)
 	if u := unclaimedPathGroups(ms, p.Parts); len(u) > 0 && len(p.Parts) > 0 {
 		log.Printf(integrationUnclaimedLogFmt, unit.ID, len(u), len(p.Parts), strings.Join(u, " "))
@@ -1447,4 +1449,99 @@ func e2eModelRunsDropped(clone, mirror, unitID, baseRef string) string {
 		shown = "nothing"
 	}
 	return fmt.Sprintf(e2eRunsDroppedHeadFmt, devE2EScript(unitID), sha[:8], date, gate) + fmt.Sprintf(e2eRunsDroppedFmt, strings.Join(gone, " "), shown)
+}
+
+var (
+	theoryFileRe    = regexp.MustCompile(`(?m)^## FILE: `)
+	theoryModuleRe  = regexp.MustCompile(`# MODULE: (\S+)`)
+	theorySourcesRe = regexp.MustCompile(`SOURCES: ([^\n]*)`)
+	theoryNatDefRe  = regexp.MustCompile(`(?m)^\s*def (\w+)\s*:\s*Nat\s*:=\s*(\d+)\s*$`)
+	theoryBoundRe   = regexp.MustCompile(`(\w+(?: \w+)?)\s*<\s*(\d{2,})\b`)
+	// the program's own modules, not the kernels': where the model's geometry is the program's
+	theoryProgramSrcRe = regexp.MustCompile(`(^|[ ,])src/(core|program|prefill|spec)/`)
+	configGeometryRe   = regexp.MustCompile(`layers|hidden|expert|head|intermediate|vocab|interval`)
+)
+
+const (
+	theoryConstantsHead = "## the reference's model as the theory's program modules state it, beside this machine's model as its config.json says\n"
+	// %[1]s the module, %[2]s its sources, %[3]s its constants
+	theoryConstantsFmt = "  %[1]s (%[2]s): %[3]s\n"
+	// %[1]s the config's entries
+	machineConfigFmt = "  this machine's model, config.json: %[1]s\n"
+)
+
+// theoryModelConstants: per theory module whose sources are the reference's program (src/core,
+// src/program, src/prefill, src/spec), the numerals its Nat definitions are and its theorems bound
+// a value by (two digits or more), and this machine's model's geometry entries of config.json —
+// the two sides as measured, neither written in. 11/29 the theory's session_graphs bounds layers by
+// 48 with 36 GDN and 12 QSA states and expert_source counts 24576 blobs of 1,382,400 bytes, the
+// model on this machine has 40 layers of width 2048 in BF16 safetensors, and neither the planner
+// nor the integration unit was given the one beside the other.
+func theoryModelConstants(theory string, ms ModelShape) string {
+	var b strings.Builder
+	for _, part := range theoryFileRe.Split(theory, -1) {
+		m, src := theoryModuleRe.FindStringSubmatch(part), theorySourcesRe.FindStringSubmatch(part)
+		if m == nil || src == nil || !theoryProgramSrcRe.MatchString(src[1]) {
+			continue
+		}
+		seen := map[string]bool{}
+		var cs []string
+		add := func(c string) {
+			if !seen[c] {
+				seen[c] = true
+				cs = append(cs, c)
+			}
+		}
+		for _, d := range theoryNatDefRe.FindAllStringSubmatch(part, -1) {
+			add(d[1] + " = " + d[2])
+		}
+		for _, l := range strings.Split(part, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(l), "theorem") {
+				continue
+			}
+			for _, d := range theoryBoundRe.FindAllStringSubmatch(l, -1) {
+				if strings.IndexFunc(d[1], unicode.IsLetter) >= 0 {
+					add(d[1] + " < " + d[2])
+				}
+			}
+		}
+		if len(cs) > 0 {
+			fmt.Fprintf(&b, theoryConstantsFmt, m[1], strings.TrimSpace(src[1]), strings.Join(cs, "; "))
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	cfg := ms.Config
+	if tc, ok := cfg["text_config"].(map[string]any); ok {
+		cfg = tc
+	}
+	var es []string
+	for k, v := range cfg {
+		switch v.(type) {
+		case float64, int, int64:
+			if configGeometryRe.MatchString(k) {
+				es = append(es, fmt.Sprintf("%s %v", k, v))
+			}
+		}
+	}
+	sort.Strings(es)
+	if dts := modelDtypes(ms); dts != "" {
+		es = append(es, "dtypes "+dts)
+	}
+	return theoryConstantsHead + b.String() + fmt.Sprintf(machineConfigFmt, strings.Join(es, ", "))
+}
+
+// modelDtypes: the dtypes of the model's tensors with how many tensors are each.
+func modelDtypes(ms ModelShape) string {
+	n := map[string]int{}
+	for _, t := range ms.Tensors {
+		n[t.Dtype]++
+	}
+	var ds []string
+	for d, c := range n {
+		ds = append(ds, fmt.Sprintf("%s ×%d", d, c))
+	}
+	sort.Strings(ds)
+	return strings.Join(ds, " ")
 }
