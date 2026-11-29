@@ -204,6 +204,8 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	}
 	theory, _ := os.ReadFile(filepath.Join(tree, ".einsteinOS", "theory.md"))
 	treeFiles, treeHas := integrationTreeFiles(tree)
+	// what other units ported is read as the dev branch holds it, not as this unit's tree has it
+	defer withVerifiedMaps(tree, r.branch, tree, unit.ID)()
 	takes := func(a string) bool { return parseIntegrationModelIn(a, ms, perUnit, treeHas).taken() > 0 }
 	planHad := len(r.plan.IntegrationModel)
 	prev := r.plan.IntegrationModel[r.plan.IntegrationModelLast]

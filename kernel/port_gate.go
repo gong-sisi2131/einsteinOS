@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // portMapPathFmt: the map a unit writes, one line per reference definition:
@@ -1245,6 +1246,14 @@ const verifiedMapsDir = ".einsteinOS/verified/port"
 // portMapFile: the file unitID's port map is read from in ws — the dev branch's copy written
 // beside the workspace when there is one, else the workspace's.
 func portMapFile(ws, unitID string) string {
+	verifiedRootsMu.Lock()
+	dir, ok := verifiedRoots[ws]
+	verifiedRootsMu.Unlock()
+	if ok {
+		if v := filepath.Join(dir, unitID+".tsv"); fileExists(v) {
+			return v
+		}
+	}
 	v := filepath.Join(ws, filepath.FromSlash(verifiedMapsDir), unitID+".tsv")
 	if _, err := os.Stat(v); err == nil {
 		return v
@@ -1261,6 +1270,43 @@ func portMapFile(ws, unitID string) string {
 // (line 83); the map read last-wins took ix_gdn.cu for pcd027bc02f's port, and at 12:05:53 the
 // copies in src/ix_gdn.cu were no longer measured as copies.
 func writeVerifiedMaps(clone, branch, ws, unitID string) int {
+	return writeVerifiedMapsTo(clone, branch, ws, filepath.Join(ws, filepath.FromSlash(verifiedMapsDir)), unitID)
+}
+
+var (
+	verifiedRootsMu sync.Mutex
+	verifiedRoots   = map[string]string{} // a tree -> the dir its other units' verified maps are in
+)
+
+// withVerifiedMaps has the port maps of other units read, under root, as origin/<branch> in clone
+// holds them — written to a directory of their own, outside the tree, until the returned func
+// is called. 11/29 12:05:53 the plan's measurement of the parts' files read
+// .einsteinOS/port/pcd027bc02f.tsv as the integration unit's tree had it, its rows sending
+// gdn.cu's kernels to src/ix_gdn.cu, and src/ix_gdn.cu was not said to be copies (7f9cc69d read
+// the dev branch's maps in the verification alone).
+func withVerifiedMaps(clone, branch, root, unitID string) func() {
+	dir, err := os.MkdirTemp("", "einsteinos_verified_maps_")
+	if err != nil {
+		return func() {}
+	}
+	if writeVerifiedMapsTo(clone, branch, root, dir, unitID) == 0 {
+		os.RemoveAll(dir)
+		return func() {}
+	}
+	verifiedRootsMu.Lock()
+	verifiedRoots[root] = dir
+	verifiedRootsMu.Unlock()
+	return func() {
+		verifiedRootsMu.Lock()
+		delete(verifiedRoots, root)
+		verifiedRootsMu.Unlock()
+		os.RemoveAll(dir)
+	}
+}
+
+// writeVerifiedMapsTo writes into dir every port map of origin/<branch> other than unitID's, and
+// an empty one for each other map ws holds that the branch does not.
+func writeVerifiedMapsTo(clone, branch, ws, dir, unitID string) int {
 	if branch == "" {
 		return 0
 	}
@@ -1268,7 +1314,6 @@ func writeVerifiedMaps(clone, branch, ws, unitID string) int {
 	if err != nil {
 		return 0
 	}
-	dir := filepath.Join(ws, filepath.FromSlash(verifiedMapsDir))
 	if os.MkdirAll(dir, 0o755) != nil {
 		return 0
 	}

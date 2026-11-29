@@ -922,3 +922,34 @@ func TestOtherUnitsMapsAreReadAsTheDevBranchHoldsThem(t *testing.T) {
 		t.Fatal("the unit's own map was replaced, or a map the branch lacks was read")
 	}
 }
+
+// 11/29 12:05:53 the plan's measurement read the tree's forged rows in pcd027bc02f's map and did
+// not say src/ix_gdn.cu was copies: under withVerifiedMaps the tree's other maps are read as the
+// dev branch holds them, until it ends
+func TestThePlansMeasurementReadsTheDevBranchsMaps(t *testing.T) {
+	tree := t.TempDir()
+	verified := "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_l2_kernel\n"
+	putTree(t, tree, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv": verified,
+		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_l2_kernel(float* x, int cols, float eps) {}\n",
+		"src/ix_gdn.cu":                    "__global__ void gdn_l2_kernel(float* x, int cols, float eps) {}\n",
+	})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "dev"}, {"update-ref", "refs/remotes/origin/dev", "HEAD"}} {
+		if out, err := exec.Command("git", append([]string{"-C", tree}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	putTree(t, tree, map[string]string{".einsteinOS/port/pcd027bc02f.tsv": verified + "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/ix_gdn.cu\tgdn_l2_kernel\n"})
+	files := map[string][]string{"gdn": {"src/ix_gdn.cu"}}
+	if got := copiedPartFiles(tree, "uint", files); len(got) != 0 {
+		t.Fatalf("the tree's forged row read: %q", got)
+	}
+	done := withVerifiedMaps(tree, "dev", tree, "uint")
+	if got := copiedPartFiles(tree, "uint", files); len(got) != 1 {
+		t.Fatalf("%q", got)
+	}
+	done()
+	if got := copiedPartFiles(tree, "uint", files); len(got) != 0 {
+		t.Fatalf("still read after it ended: %q", got)
+	}
+}
