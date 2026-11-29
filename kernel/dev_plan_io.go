@@ -40,12 +40,67 @@ var (
 			RegisterConv(pid, m.ConvID, repo, role, 0)
 		}
 		Wait(child)
+		if convID == "" {
+			if m := getMeta(child); m != nil {
+				convID = m.ConvID
+			}
+		}
 		if convID != "" {
 			ConvDone(convID, "done")
 		}
-		return GetResult(child)
+		out := GetResult(child)
+		if !HasDoneMarker(out) && convID != "" {
+			if t, err := DownloadConv(convID); err == nil {
+				if a := answerWithDoneMarker(t); a != "" {
+					log.Printf(plannerAnswerFromConvFmt, repo, role, convID, len(out), len(a))
+					out = a
+				}
+			}
+		}
+		return out
 	}
 )
+
+// %[1]s repo, %[2]s the role, %[3]s the conversation, %[4]d the last message's bytes, %[5]d the answer's
+const plannerAnswerFromConvFmt = "dev_plan: %[1]s %[2]s: its last message (%[4]d bytes) carries no done marker — the answer is read from conversation %[3]s, where a message ended with it (%[5]d bytes)"
+
+// answerWithDoneMarker: in a downloaded conversation, the text of the answer that ended with the
+// done marker last — the fenced block just before it when the marker follows a closing fence,
+// else the 200 lines before it — with the marker; "" when no line is the marker. 11/29 15:22:30
+// the integration planner 94452155 gave its answer and EINSTEINOS_DONE in a round whose stream
+// broke; the kernel recovered the round's tools, sent two more rounds, took the last message,
+// "受到。…" (192 bytes), and the answer — five parts, generate_driver's src/driver/generate_cli.cpp
+// among them — was not read.
+func answerWithDoneMarker(transcript string) string {
+	lines := strings.Split(transcript, "\n")
+	end := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == DoneMarker {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return ""
+	}
+	j := end - 1
+	for j >= 0 && strings.TrimSpace(lines[j]) == "" {
+		j--
+	}
+	start := end - 200
+	if j >= 0 && strings.HasPrefix(strings.TrimSpace(lines[j]), "```") {
+		for k := j - 1; k >= 0; k-- {
+			if strings.HasPrefix(strings.TrimSpace(lines[k]), "```") {
+				start = k
+				break
+			}
+		}
+	}
+	if start < 0 {
+		start = 0
+	}
+	return strings.Join(lines[start:end+1], "\n")
+}
 
 // devUnitBudget returns the per-unit limits, overridable per run.
 func devUnitBudget() (maxBytes, maxModules int) {

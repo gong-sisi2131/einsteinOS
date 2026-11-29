@@ -63,3 +63,18 @@ func TestProgramFactsLeaveAModulesHashAsItWas(t *testing.T) {
 		}
 	}
 }
+
+// 11/29 15:22:30 the planner's answer and done marker came in a round whose stream broke, two more
+// rounds followed, and the last message, "受到。…", was taken: the answer is read from the
+// conversation's last message ending with the marker — its fenced block — and not from what the
+// tools showed before it
+func TestAnAnswerIsReadFromTheMessageThatEndedWithTheDoneMarker(t *testing.T) {
+	transcript := "[DATA] ...\n## the previous answer to this question\n```\nop: old u k\n```\nI have read both files.\n```\nop: lm_head.weight pcd bf16_f32_mmvf_kernel\npart: generate_driver: runs the decode loop\npartfile: generate_driver src/driver/generate_cli.cpp\n```\n\nEINSTEINOS_DONE\n\n受到。上一轮内核输出已完成\n受到。无工具调用\n"
+	got := answerWithDoneMarker(transcript)
+	if !strings.Contains(got, "partfile: generate_driver src/driver/generate_cli.cpp") || strings.Contains(got, "op: old u k") || !strings.HasSuffix(got, "EINSTEINOS_DONE") || strings.Contains(got, "受到") {
+		t.Fatalf("%q", got)
+	}
+	if answerWithDoneMarker("no marker here\n") != "" {
+		t.Fatal("an answer without a marker")
+	}
+}
