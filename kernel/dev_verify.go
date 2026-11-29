@@ -922,6 +922,9 @@ func devVerifyOnly(cloneDir, mirror, branch, baseRef, unitID, gpuUsable string, 
 		out.Err = fmt.Errorf("assemble workspace: %w", err)
 		return out
 	}
+	if len(req.Tests) > 0 {
+		writeVerifiedMaps(cloneDir, branch, ws, unitID)
+	}
 	files := unitFiles(changed, removed, devUnitPriorFiles(cloneDir, baseRef, unitID))
 	log.Printf("dev_verify: unit %s: %d file(s) changed%s, %d removed; verifying %s on the real machine%s",
 		unitID, len(changed), changedFilesText(changed), len(removed), ws, map[bool]string{true: " (on the build directory of its last verification)", false: ""}[seeded])
@@ -937,6 +940,9 @@ func devVerifyOnly(cloneDir, mirror, branch, baseRef, unitID, gpuUsable string, 
 			return out
 		}
 		defer os.RemoveAll(fresh)
+		if len(req.Tests) > 0 {
+			writeVerifiedMaps(cloneDir, branch, fresh, unitID)
+		}
 		out.Result = runUnitVerifyWith(fresh, unitID, gpuUsable, req, files, 60*time.Minute, 60*time.Minute)
 	}
 	out.Status = out.Result.Status()
@@ -1015,6 +1021,9 @@ func devVerifyExisting(cloneDir, mirror, branch, baseRef, unitID, gpuUsable stri
 		return out
 	}
 	defer os.RemoveAll(ws)
+	if len(req.Tests) > 0 {
+		writeVerifiedMaps(cloneDir, branch, ws, unitID)
+	}
 	log.Printf("dev_verify: unit %s wrote nothing; verifying the branch's existing code for it (%d file(s) from its earlier verified commits) on the real machine",
 		unitID, len(prior))
 	out.Result = runUnitVerifyWith(ws, unitID, gpuUsable, req, prior, 60*time.Minute, 60*time.Minute)

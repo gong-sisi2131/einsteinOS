@@ -887,3 +887,38 @@ func TestAWeakDefinitionTheIntegrationWritesIsAGate(t *testing.T) {
 		t.Fatalf("%v %q", kinds, texts)
 	}
 }
+
+// 11/29 the integration unit's tree held rows of its own in pcd027bc02f's map, after that unit's,
+// sending its kernels to src/ix_gdn.cu, and the copies there were no longer measured as copies:
+// the verification reads other units' maps as the dev branch holds them
+func TestOtherUnitsMapsAreReadAsTheDevBranchHoldsThem(t *testing.T) {
+	clone, ws := t.TempDir(), t.TempDir()
+	verified := "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_l2_kernel\n"
+	putTree(t, clone, map[string]string{".einsteinOS/port/pcd027bc02f.tsv": verified})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "dev"}, {"update-ref", "refs/remotes/origin/dev", "HEAD"}} {
+		if out, err := exec.Command("git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv": verified + "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/ix_gdn.cu\tgdn_l2_kernel\n",
+		".einsteinOS/port/ufake.tsv":       "a\tb\tsrc/ix_gdn.cu\tgdn_l2_kernel\n",
+		".einsteinOS/port/uint.tsv":        "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/ix_gdn.cu\tgdn_l2_kernel\n",
+		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_l2_kernel(float* x, int cols, float eps) {}\n",
+		"src/ix_gdn.cu":                    "__global__ void gdn_l2_kernel(float* x, int cols, float eps) {}\n",
+	})
+	ks := unitKernels(ws, []string{"src/ix_gdn.cu"})
+	if got := integrationCopiedKernels(ws, "uint", ks); len(got) != 0 {
+		t.Fatalf("with the tree's maps the forged row hides the copy: %q", got)
+	}
+	if n := writeVerifiedMaps(clone, "dev", ws, "uint"); n != 2 {
+		t.Fatalf("%d", n)
+	}
+	got := integrationCopiedKernels(ws, "uint", ks)
+	if len(got) != 1 || !strings.Contains(got[0], "pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu") {
+		t.Fatalf("%q", got)
+	}
+	if len(readPortMap(ws, "uint")) != 1 || len(readPortMap(ws, "ufake")) != 0 {
+		t.Fatal("the unit's own map was replaced, or a map the branch lacks was read")
+	}
+}

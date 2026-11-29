@@ -50,7 +50,7 @@ type portEntry struct{ refFile, refName, file, name string }
 
 func readPortMap(ws, unitID string) map[string]portEntry {
 	m := map[string]portEntry{}
-	b, err := os.ReadFile(filepath.Join(ws, PortMapPath(unitID)))
+	b, err := os.ReadFile(portMapFile(ws, unitID))
 	if err != nil {
 		return m
 	}
@@ -199,7 +199,7 @@ const (
 
 // readPortLines: the port map's lines in order, with their line numbers.
 func readPortLines(ws, unitID string) (lines []portEntry, nums []int) {
-	b, err := os.ReadFile(filepath.Join(ws, PortMapPath(unitID)))
+	b, err := os.ReadFile(portMapFile(ws, unitID))
 	if err != nil {
 		return nil, nil
 	}
@@ -1236,4 +1236,60 @@ func weakDefinitions(ws string, changed []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// verifiedMapsDir: under a verification's workspace, the other units' port maps as the dev
+// branch holds them (writeVerifiedMaps) — read in place of the workspace's own copies.
+const verifiedMapsDir = ".einsteinOS/verified/port"
+
+// portMapFile: the file unitID's port map is read from in ws — the dev branch's copy written
+// beside the workspace when there is one, else the workspace's.
+func portMapFile(ws, unitID string) string {
+	v := filepath.Join(ws, filepath.FromSlash(verifiedMapsDir), unitID+".tsv")
+	if _, err := os.Stat(v); err == nil {
+		return v
+	}
+	return filepath.Join(ws, PortMapPath(unitID))
+}
+
+// writeVerifiedMaps writes, under ws, every port map of the dev branch (origin/<branch> in clone)
+// other than unitID's, and an empty one for each other map the workspace holds that the branch
+// does not, so that what other units ported is read as they were verified, not as the integration
+// unit's tree has them. 11/29 the tree uintegration01529aaa82b9 continued from held, in
+// .einsteinOS/port/pcd027bc02f.tsv, rows src/kernels/cuda/gdn.cu gdn_l2_kernel → src/ix_gdn.cu
+// (lines 339-347, not on the dev branch) after pcd027bc02f's own → src/kernels/gpu/gdn_core.cu
+// (line 83); the map read last-wins took ix_gdn.cu for pcd027bc02f's port, and at 12:05:53 the
+// copies in src/ix_gdn.cu were no longer measured as copies.
+func writeVerifiedMaps(clone, branch, ws, unitID string) int {
+	if branch == "" {
+		return 0
+	}
+	out, err := gitIn(clone, "ls-tree", "--name-only", "origin/"+branch, ".einsteinOS/port/")
+	if err != nil {
+		return 0
+	}
+	dir := filepath.Join(ws, filepath.FromSlash(verifiedMapsDir))
+	if os.MkdirAll(dir, 0o755) != nil {
+		return 0
+	}
+	n := 0
+	on := map[string]bool{}
+	for _, f := range strings.Fields(out) {
+		u := strings.TrimSuffix(filepath.Base(f), ".tsv")
+		if !strings.HasSuffix(f, ".tsv") || u == unitID {
+			continue
+		}
+		on[u] = true
+		if text, err := gitIn(clone, "show", "origin/"+branch+":"+f); err == nil && os.WriteFile(filepath.Join(dir, u+".tsv"), []byte(text), 0o644) == nil {
+			n++
+		}
+	}
+	mine, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
+	for _, m := range mine {
+		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
+		if u != unitID && !on[u] && os.WriteFile(filepath.Join(dir, u+".tsv"), nil, 0o644) == nil {
+			n++
+		}
+	}
+	return n
 }
