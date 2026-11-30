@@ -672,3 +672,101 @@ func portIncompleteGrew(prev *preVerifyResult, now UnitVerifyOutcome, mapNow, ma
 	}
 	return fmt.Sprintf(portIncompleteGrewFmt, was, of, prev.at.Format("15:04:05"), is, mapPath, len(lost), strings.Join(shown, "\n"))
 }
+
+// %[1]d kernels then held, %[2]s when that verification started, %[3]d held now, %[4]s the kernels
+// held now and not then, each with its file, %[5]s the map, %[6]d lines, %[7]s them
+const kernelUnportedGrewFmt = "\n[KERNEL_UNPORTED HOLDS KERNELS IT DID NOT HOLD AT THE LAST VERIFICATION — measured from the mirror as each verification started]\nkernel_unported held %[1]d kernel(s) at the verification that started at %[2]s, %[3]d now; held now and not then: %[4]s; %[5]s held then %[6]d line(s) writing into these kernels that it does not hold now:\n%[7]s\n"
+
+var (
+	kernelUnportedLineRe = regexp.MustCompile(`(?m)^kernel_unported: \d+ file\(s\) [^\n]*`)
+	// a held file with its kernels, as gateKernelUnportedFileFmt writes it
+	kernelUnportedFileRe = regexp.MustCompile(`([\w./+-]+\.\w+) \(([\w: ]+)\)`)
+)
+
+// kernelUnportedHeld: the kernels kernel_unported held at a verification, per file, read from the
+// list its text opens with — gateKernelUnportedFileFmt entries joined by "; " (ok false when the
+// gate did not fail).
+func kernelUnportedHeld(o UnitVerifyOutcome) (map[string]map[string]bool, bool) {
+	line := kernelUnportedLineRe.FindString(o.Result.GateText)
+	if line == "" {
+		return nil, false
+	}
+	held := map[string]map[string]bool{}
+	end := -1
+	for _, m := range kernelUnportedFileRe.FindAllStringSubmatchIndex(line, -1) {
+		if end >= 0 && line[end:m[0]] != "; " {
+			break // the list ended: what follows is the rows, the groups, the op lines
+		}
+		f := line[m[2]:m[3]]
+		if held[f] == nil {
+			held[f] = map[string]bool{}
+		}
+		for _, k := range strings.Fields(line[m[4]:m[5]]) {
+			held[f][symbolBase(k)] = true
+		}
+		end = m[1]
+	}
+	return held, len(held) > 0
+}
+
+// kernelUnportedGrew: when kernel_unported failed at the last verification and holds now kernels it
+// did not hold then, the lines of the port map that verification saw writing into those kernels
+// (column 3 the file, column 4 the kernel) and this one does not. gatesRegressed gives the lines
+// only for a gate going from pass to fail: 11/30 11:50:08 the map held missing: rows for
+// moe_bf16_layer.cu's bf16_moe_gu_kernel and its three like it and for shared_expert_k.cu
+// rows_dot_kernel, the verification of 12:04:11 found them gone and kernel_unported from 11 files
+// to 13, and the lost lines were given only beside port_ref_file_unknown, port_extra and
+// port_incomplete; at 14:50:17, two runs later, the map held no missing: row and the same files
+// were held.
+func kernelUnportedGrew(prev *preVerifyResult, now UnitVerifyOutcome, mapNow, mapPath string) string {
+	if prev == nil {
+		return ""
+	}
+	was, ok1 := kernelUnportedHeld(prev.out)
+	is, ok2 := kernelUnportedHeld(now)
+	if !ok1 || !ok2 {
+		return ""
+	}
+	count := func(h map[string]map[string]bool) (n int) {
+		for _, ks := range h {
+			n += len(ks)
+		}
+		return n
+	}
+	newly := map[string]map[string]bool{}
+	var names []string
+	for f, ks := range is {
+		for k := range ks {
+			if !was[f][k] {
+				if newly[f] == nil {
+					newly[f] = map[string]bool{}
+				}
+				newly[f][k] = true
+				names = append(names, f+" "+k)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	holds := map[string]bool{}
+	for _, l := range strings.Split(mapNow, "\n") {
+		holds[l] = true
+	}
+	var lost []string
+	for _, l := range strings.Split(prev.portMap, "\n") {
+		c := strings.Split(l, "\t")
+		if len(c) >= 4 && newly[strings.TrimSpace(c[2])][symbolBase(strings.TrimSpace(c[3]))] && !holds[l] {
+			lost = append(lost, l)
+		}
+	}
+	if len(lost) == 0 {
+		return ""
+	}
+	shown := lost
+	if len(shown) > gatesRegressedMax {
+		shown = append(append([]string(nil), shown[:gatesRegressedMax]...), fmt.Sprintf("(+%d more)", len(lost)-gatesRegressedMax))
+	}
+	return fmt.Sprintf(kernelUnportedGrewFmt, count(was), prev.at.Format("15:04:05"), count(is), strings.Join(names, ", "), mapPath, len(lost), strings.Join(shown, "\n"))
+}
