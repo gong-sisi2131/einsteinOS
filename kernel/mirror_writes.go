@@ -1073,17 +1073,26 @@ func (u *mirrorUnit) takesOutOnlyAttemptLines(f, conv string) bool {
 	// definition mapped. 11/30 07:55:30 to 08:29:48 port_extra went from 16 to 52 such rows, the
 	// parts' commands could take out none the branch held nor any another part had put in, and
 	// the rows only grew
+	// The row a definition's first is the one port_extra keeps ("a second line for a definition
+	// line N already maps"): only a later one is a second row, so a part cannot keep a row whose
+	// counterpart port_incomplete refuses in place of the first.
 	still := map[string]bool{}
+	first := map[string]string{}
 	if f == PortMapPath(u.unit) {
 		for _, l := range strings.Split(string(now), "\n") {
 			if k := portRowKey(l); k != "" {
 				still[k] = true
 			}
 		}
+		for _, l := range strings.Split(string(was), "\n") {
+			if k := portRowKey(l); k != "" && first[k] == "" {
+				first[k] = l
+			}
+		}
 	}
 	out, _ := lineChanges(string(was), string(now))
 	for _, l := range out {
-		if k := portRowKey(l); k != "" && still[k] {
+		if k := portRowKey(l); k != "" && still[k] && first[k] != l {
 			continue
 		}
 		if nowN[l] < baseN[l] {

@@ -919,7 +919,7 @@ func TestAPartTakesOutASecondRowForADefinitionAnotherRowMaps(t *testing.T) {
 		}
 	}
 	pm := ".einsteinOS/port/uint.tsv"
-	two := "src/k.cpp\tc\ttests/k.cpp\tmain\nsrc/k.cpp\tc\ttests/k.cpp\tc\n"
+	two := "src/k.cpp\tc\ttests/k.cpp\tc\nsrc/k.cpp\tc\ttests/k.cpp\tmain\n"
 	git("init", "-q", "-b", "dev")
 	putTree(t, clone, map[string]string{pm: two})
 	git("add", ".")
@@ -940,6 +940,43 @@ func TestAPartTakesOutASecondRowForADefinitionAnotherRowMaps(t *testing.T) {
 	write("specconv1", "")
 	if got := read(); !strings.Contains(got, "tests/k.cpp\tc") {
 		t.Fatalf("the definition's last row was taken out: %q", got)
+	}
+}
+
+// a part keeps the first row of a definition: taking it out and leaving the second, which
+// port_extra names, is written back
+func TestAPartDoesNotTakeOutTheFirstRowForADefinition(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer func() {
+		mirrorBranchMu.Lock()
+		delete(mirrorBranch, "uint")
+		delete(mirrorBranchAt, "uint")
+		mirrorBranchMu.Unlock()
+	}()
+	clone := t.TempDir()
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	pm := ".einsteinOS/port/uint.tsv"
+	two := "src/k.cpp\tc\ttests/k.cpp\tc\nsrc/k.cpp\tc\ttests/k.cpp\tmain\n"
+	git("init", "-q", "-b", "dev")
+	putTree(t, clone, map[string]string{pm: two})
+	git("add", ".")
+	git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "dev")
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{pm: two})
+	noteMirrorBranch("uint", clone, "dev")
+	noteMirrorConv("uint", dir, "unitconv1", "")
+	noteMirrorConv("uint", dir, "specconv1", "spec: the controller")
+	MirrorCommand("specconv1", func() string {
+		os.WriteFile(filepath.Join(dir, pm), []byte("src/k.cpp\tc\ttests/k.cpp\tmain\n"), 0o644)
+		return ""
+	})
+	if b, _ := os.ReadFile(filepath.Join(dir, pm)); !strings.Contains(string(b), "tests/k.cpp\tc\n") {
+		t.Fatalf("the first row was taken out: %q", b)
 	}
 }
 
