@@ -9,6 +9,7 @@ package kernel
 // unit): see rebalanceGroups, dev_node_needs_split.
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -50,11 +51,21 @@ var (
 		}
 		out := GetResult(child)
 		if !HasDoneMarker(out) && convID != "" {
-			if t, err := DownloadConv(convID); err == nil {
-				if a := answerWithDoneMarker(t); a != "" {
-					log.Printf(plannerAnswerFromConvFmt, repo, role, convID, len(out), len(a))
-					out = a
+			// the assistant's own text of the message that ended with the marker first; the
+			// rendered transcript, where tool output and that text run together, when the
+			// raw conversation is not to be had
+			a := ""
+			if raw, err := DownloadConvRaw(convID); err == nil {
+				a = answerWithDoneMarkerRaw(raw)
+			}
+			if a == "" {
+				if t, err := DownloadConv(convID); err == nil {
+					a = answerWithDoneMarker(t)
 				}
+			}
+			if a != "" {
+				log.Printf(plannerAnswerFromConvFmt, repo, role, convID, len(out), len(a))
+				out = a
 			}
 		}
 		return out
@@ -100,6 +111,64 @@ func answerWithDoneMarker(transcript string) string {
 		start = 0
 	}
 	return strings.Join(lines[start:end+1], "\n")
+}
+
+// answerWithDoneMarkerRaw: in a conversation's raw JSON, the text the assistant wrote in the
+// last message where a line of its text is the done marker — that message's text blocks up to
+// the marker, joined, with the marker; its tool calls and their output are not part of it.
+// "" when no assistant text has the marker, or the JSON is not a conversation. 11/30 04:16:20
+// the integration planner 520d27d9's last message (23630 bytes) carried no done marker; the
+// transcript's fenced block just before the marker was read as the answer — 83 bytes,
+// beginning "```" — the kernel read no line of it, and the previous answer stood: 5 parts,
+// 23 tensor groups on the model's text path named by none of them.
+func answerWithDoneMarkerRaw(raw []byte) string {
+	var conv struct {
+		ChatMessages []struct {
+			Sender  string            `json:"sender"`
+			Content []json.RawMessage `json:"content"`
+		} `json:"chat_messages"`
+	}
+	if json.Unmarshal(raw, &conv) != nil {
+		return ""
+	}
+	for m := len(conv.ChatMessages) - 1; m >= 0; m-- {
+		msg := conv.ChatMessages[m]
+		if msg.Sender != "assistant" {
+			continue
+		}
+		var texts []string
+		last := -1
+		for _, c := range msg.Content {
+			var b struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(c, &b) != nil || b.Type != "text" || strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			texts = append(texts, b.Text)
+			if markerLineIndex(b.Text) >= 0 {
+				last = len(texts) - 1
+			}
+		}
+		if last < 0 {
+			continue
+		}
+		lines := strings.Split(strings.Join(texts[:last+1], "\n\n"), "\n")
+		return strings.TrimSpace(strings.Join(lines[:markerLineIndex(strings.Join(lines, "\n"))+1], "\n"))
+	}
+	return ""
+}
+
+// markerLineIndex: the index of the last line of text that is the done marker, -1 if none.
+func markerLineIndex(text string) int {
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) == DoneMarker {
+			return i
+		}
+	}
+	return -1
 }
 
 // devUnitBudget returns the per-unit limits, overridable per run.

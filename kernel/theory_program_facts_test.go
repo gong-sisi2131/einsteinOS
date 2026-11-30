@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -75,6 +76,34 @@ func TestAnAnswerIsReadFromTheMessageThatEndedWithTheDoneMarker(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	if answerWithDoneMarker("no marker here\n") != "" {
+		t.Fatal("an answer without a marker")
+	}
+}
+
+// 11/30 04:16:20 the planner 520d27d9 wrote its answer and, after it, a short fenced block
+// and the done marker; the transcript's fenced block was read, 83 bytes with no line the
+// kernel reads. The answer is the assistant's text of that message, its tool output left out.
+func TestAnAnswerIsTheAssistantTextOfTheMessageThatEndedWithTheDoneMarker(t *testing.T) {
+	text := func(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
+	raw, _ := json.Marshal(map[string]any{"chat_messages": []any{
+		map[string]any{"sender": "human", "content": []any{text("op: asked u k")}},
+		map[string]any{"sender": "assistant", "content": []any{
+			text("I read the data."),
+			map[string]any{"type": "tool_use", "name": "bash_tool", "input": map[string]any{"command": "cat data.md"}},
+			map[string]any{"type": "tool_result", "content": []any{text("## the previous answer to this question\nop: old u k")}},
+			text("op: lm_head.weight pcd bf16_f32_mmvf_kernel\npart: generate_driver: runs the decode loop\n\n```\n5 parts\n```\n\nEINSTEINOS_DONE\n"),
+		}},
+		map[string]any{"sender": "human", "content": []any{text("Continue")}},
+		map[string]any{"sender": "assistant", "content": []any{text("受到。上一轮内核输出已完成")}},
+	}})
+	got := answerWithDoneMarkerRaw(raw)
+	if !strings.Contains(got, "part: generate_driver: runs the decode loop") || !strings.Contains(got, "op: lm_head.weight") ||
+		strings.Contains(got, "op: old u k") || strings.Contains(got, "op: asked u k") || strings.Contains(got, "受到") ||
+		!strings.HasSuffix(got, "EINSTEINOS_DONE") {
+		t.Fatalf("%q", got)
+	}
+	if answerWithDoneMarkerRaw([]byte(`{"chat_messages":[{"sender":"assistant","content":[{"type":"text","text":"no marker"}]}]}`)) != "" ||
+		answerWithDoneMarkerRaw([]byte("not json")) != "" {
 		t.Fatal("an answer without a marker")
 	}
 }
