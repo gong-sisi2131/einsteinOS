@@ -828,9 +828,12 @@ func startIntegrationParts(unitID, parent string, parts []string, body string, f
 				if why := conversationError(out); why != "" {
 					if strings.Contains(why, concurrentLimitCode) {
 						// the account's concurrency, not the part: started again once a place is free,
-						// its one retry kept (conv_room.go waits for the place)
+						// its one retry kept (conv_room.go waits for the place), and first — it was
+						// started before every part still queued. 11/30 08:10:27 layer_compose was
+						// refused, put behind the four queued, and gdn_recurrence (08:20:27) and
+						// native_flash_attn (08:24:42) took the places it waited for
 						forgetSpawn(parent, "work", prompts[addr])
-						queue = append(queue, part)
+						queue = append([]string{part}, queue...)
 						log.Printf(integrationPartsRoomFmt, unitID, shortID(addr), partName(part))
 					} else if !retried[part] {
 						retried[part] = true

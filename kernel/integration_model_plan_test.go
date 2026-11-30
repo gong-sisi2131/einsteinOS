@@ -803,3 +803,48 @@ func TestAMissingRowCountsForAGroupWhoseOpKernelCannotRead16Bit(t *testing.T) {
 		t.Fatalf("%v %q", files, refused)
 	}
 }
+
+// 11/30 08:10:27 layer_compose was refused for the account's concurrency and queued behind the
+// four parts never started; the places freed at 08:20:27 and 08:24:42 went to them: a part
+// refused for the account's concurrency is the next started
+func TestAPartRefusedForConcurrencyIsStartedBeforeTheQueuedOnes(t *testing.T) {
+	oldFork, oldID, oldWait, oldFinal, oldAt, oldPoll := spawnForkFn, spawnConvID, spawnWaitFn, spawnFinal, integrationPartsAtOnce, integrationPartsPoll
+	defer func() {
+		spawnForkFn, spawnConvID, spawnWaitFn, spawnFinal, integrationPartsAtOnce, integrationPartsPoll = oldFork, oldID, oldWait, oldFinal, oldAt, oldPoll
+	}()
+	integrationPartsAtOnce = func() int { return 1 }
+	integrationPartsPoll = 10 * time.Millisecond
+	var mu sync.Mutex
+	var started []string
+	next := int64(9400)
+	spawnForkFn = func(role, prompt string) (int64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		next++
+		for _, p := range []string{"compose", "gdn", "attn"} {
+			if strings.Contains(prompt, "[SCOPE] "+p+":") {
+				started = append(started, p)
+			}
+		}
+		return next, nil
+	}
+	spawnConvID = func(pid int64) string { return fmt.Sprintf("%08d-0000-0000-0000-00000000000c", pid) }
+	spawnWaitFn = func(int64) {}
+	spawnFinal = func(pid int64) string {
+		if pid == 9401 {
+			return "[Error] {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"code\":\"concurrent_limit_reached\"}}"
+		}
+		return "done"
+	}
+	parent := "aaaabbbb-0000-0000-0000-0000000000c1"
+	RegisterConv(0, parent, "r", "dev_fix_13_uintegration_s", 44)
+	startIntegrationParts("uintegration_s", parent, []string{"compose: a", "gdn: b", "attn: c"}, "body\n", nil)
+	snapshot := func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(started, " ") }
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && len(strings.Fields(snapshot())) < 4 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := snapshot(); s != "compose compose gdn attn" {
+		t.Fatalf("the refused part was not the next started: %s", s)
+	}
+}
