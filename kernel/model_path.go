@@ -148,10 +148,19 @@ func offPathParts(ms ModelShape, parts []string) (keep []string, off []string) {
 			}
 		}
 	}
-	names := func(text string, set, not map[string]bool) []string {
+	// a piece of a name on the path (attn of self_attn and linear_attn) written alone may be the
+	// path's: 11/30 14:04:39 the part prefill_kernels, which named attn, was not started, attn
+	// being a whole name only in model.visual's blocks and mtp
+	pieces := map[string]bool{}
+	for t := range on {
+		for _, s := range strings.Split(t, "_") {
+			pieces[s] = true
+		}
+	}
+	names := func(text string, set, not, skip map[string]bool) []string {
 		var out []string
 		for t := range set {
-			if not[t] {
+			if not[t] || skip[t] {
 				continue
 			}
 			if regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(t) + `([^A-Za-z0-9_]|$)`).MatchString(text) {
@@ -162,7 +171,7 @@ func offPathParts(ms ModelShape, parts []string) (keep []string, off []string) {
 		return out
 	}
 	for _, part := range parts {
-		offN, onN := names(part, offs, on), names(part, on, offs)
+		offN, onN := names(part, offs, on, pieces), names(part, on, offs, nil)
 		if len(offN) > 0 && len(onN) == 0 {
 			name, _, _ := strings.Cut(part, ":")
 			off = append(off, fmt.Sprintf("%s (names %s, only in tensors under %s)", strings.TrimSpace(name), strings.Join(offN, " "), strings.Join(p.OffRoots, ", ")))

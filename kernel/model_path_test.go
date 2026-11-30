@@ -62,6 +62,11 @@ func TestPartsNamingOnlyTensorsOffTheTextPathAreNotStarted(t *testing.T) {
 	if strings.Join(kept, " ") != "loader embed layer_norm moe" || len(off) != 2 || !strings.HasPrefix(off[0], "visual (names ") || !strings.HasPrefix(off[1], "mtp (names ") {
 		t.Fatalf("kept %v off %v", kept, off)
 	}
+	// attn, a whole name only in model.visual's blocks, is a piece of self_attn and linear_attn
+	// on the path: a part writing it is started (11/30 14:04:39 prefill_kernels was not)
+	if keep, off := offPathParts(ms, []string{"prefill_kernels: runs the prompt's attn kernels over all its positions at once"}); len(keep) != 1 || off != nil {
+		t.Fatalf("%v %v", keep, off)
+	}
 	// a model whose config counts no layered root has no path measured: every part stays
 	ms.Config = map[string]any{}
 	if keep, off := offPathParts(ms, parts); len(keep) != len(parts) || off != nil {
