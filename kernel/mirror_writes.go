@@ -249,7 +249,11 @@ func MirrorCommand(conv string, run func() string) string {
 			}
 		}
 	}
-	out += mirrorVerifyNews(u.unit, conv)
+	if part := u.part[conv]; part != "" {
+		out += mirrorVerifyPartNews(u.unit, conv, u.partFiles(conv))
+	} else {
+		out += mirrorVerifyNews(u.unit, conv)
+	}
 	out += u.sinceHeard(conv)
 	if len(others) > 0 {
 		log.Printf(mirrorOthersLogFmt, shortID(conv), partName(u.part[conv]), len(others), strings.Join(others, "; "))
@@ -505,6 +509,25 @@ func (u *mirrorUnit) sinceHeard(conv string) string {
 }
 
 // noteMirrorPartFiles: the files the planner's partfile lines give each part of unit.
+// partFiles: the files of conv's part — those the planner's partfile lines give its part and
+// those conv was first to write in this attempt — sorted; the caller holds u.mu.
+func (u *mirrorUnit) partFiles(conv string) []string {
+	mine := partName(u.part[conv])
+	var out []string
+	for f, p := range u.named {
+		if p == mine {
+			out = append(out, f)
+		}
+	}
+	for f, c := range u.owner {
+		if c == conv && u.named[f] == "" {
+			out = append(out, f)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func noteMirrorPartFiles(unitID string, files map[string][]string) {
 	mirrorUnitsMu.Lock()
 	u := mirrorUnits[unitID]

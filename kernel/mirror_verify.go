@@ -13,6 +13,7 @@ package kernel
 import (
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,9 @@ type mirrorVerifier struct {
 	report  string
 	seq     int
 	heard   map[string]int // conv -> the report it was given
+	// kinds: the gates that failed at the verification report is of, and pending those of the
+	// verification running, noted by the check (noteMirrorVerifyGates)
+	kinds, pending []string
 }
 
 var (
@@ -107,6 +111,7 @@ func mirrorChanged(unitID string, wrote ...string) {
 				}
 				v.seq++
 				v.report = fmt.Sprintf(mirrorVerifyReportFmt, at, report)
+				v.kinds, v.pending = v.pending, nil
 			}
 			v.during = nil
 			again := v.dirty
@@ -134,6 +139,76 @@ func mirrorVerifyNews(unitID, conv string) string {
 	}
 	v.heard[conv] = v.seq
 	return v.report
+}
+
+// noteMirrorVerifyGates: the gates that failed at the verification unitID's check has just run,
+// for the report that verification gives (a part's share of it, mirrorVerifyPartNews).
+func noteMirrorVerifyGates(unitID string, kinds []string) {
+	v := mirrorVerifierOf(unitID)
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	v.pending = append([]string(nil), kinds...)
+	v.mu.Unlock()
+}
+
+// %[1]d how many, %[2]s their kinds
+const mirrorVerifyElsewhereFmt = "%[1]d failed gate(s) whose text names none of this part's files, given to the unit's own conversation: %[2]s\n"
+
+// mirrorVerifyTailRe: where what follows the gates' text in a report begins — the files it ran
+// on, or that there were none, or what was written while it ran.
+var mirrorVerifyTailRe = regexp.MustCompile(`(?m)^(the \d+ file\(s\) this was run on|you have changed no file the kernel can see|\[WRITTEN AFTER THIS VERIFICATION BEGAN)`)
+
+// mirrorVerifyPartNews: mirrorVerifyNews for a part's conversation — the report with the text of
+// each failed gate that names none of the part's files left out, their kinds said in its place.
+// 11/29 20:14 to 11/30 00:48 every report, 25151 bytes of kernel_unported, port_map_of_other_unit
+// and port_extra on the unit's port map, went to each of the five parts with its next command's
+// result, and of the files their commands changed the parts generate_driver, prefill_kernels,
+// session_graphs and spec_controller changed only .einsteinOS/port/*.tsv — generate_driver 22
+// times, src/driver/generate_cli.cpp never.
+func mirrorVerifyPartNews(unitID, conv string, files []string) string {
+	v := mirrorVerifierOf(unitID)
+	if v == nil {
+		return ""
+	}
+	v.mu.Lock()
+	kinds := v.kinds
+	v.mu.Unlock()
+	report := mirrorVerifyNews(unitID, conv)
+	if report == "" || len(kinds) == 0 {
+		return report
+	}
+	tail := ""
+	if loc := mirrorVerifyTailRe.FindStringIndex(report); loc != nil {
+		report, tail = report[:loc[0]], report[loc[0]:]
+	}
+	parts := gatesParts(report, kinds)
+	if len(parts) < 2 {
+		return report + tail
+	}
+	keep := []string{parts[0]}
+	var left []string
+	for _, p := range parts[1:] {
+		named := false
+		for _, f := range files {
+			if strings.Contains(p, f) {
+				named = true
+				break
+			}
+		}
+		if named {
+			keep = append(keep, p)
+			continue
+		}
+		k, _, _ := strings.Cut(p, ": ")
+		left = append(left, k)
+	}
+	out := strings.Join(keep, "\n")
+	if len(left) > 0 {
+		out = strings.TrimRight(out, "\n") + "\n" + fmt.Sprintf(mirrorVerifyElsewhereFmt, len(left), strings.Join(left, ", "))
+	}
+	return out + tail
 }
 
 // %[1]s repo, %[2]s unit, %[3]s the last gate — 11/24 09:11:01 a change of the mirror that left its
@@ -171,6 +246,7 @@ func mirrorVerifyShare(unitID, report string) {
 	defer v.mu.Unlock()
 	v.seq++
 	v.report = fmt.Sprintf(mirrorVerifyDoneReportFmt, time.Now().UTC().Format("15:04:05"), report)
+	v.kinds, v.pending = v.pending, nil
 	for _, c := range own {
 		v.heard[c] = v.seq
 	}

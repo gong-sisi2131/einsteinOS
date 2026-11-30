@@ -574,12 +574,14 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				if unchanged > 1 {
 					return false, UnchangedReport(mirror, unchanged)
 				}
+				noteMirrorVerifyGates(unit.ID, pre.out.Result.Gates)
 				return false, preVerifyReport(pre.out)
 			}
 			unchanged = 0
 			startedAt := time.Now()
 			mapThen, _ := os.ReadFile(filepath.Join(mirror, PortMapPath(unit.ID)))
 			o := devVerifyOnly(cloneDir, mirror, r.branch, baseRef, unit.ID, r.gpuUsable(), base, r.shown(unit))
+			noteMirrorVerifyGates(unit.ID, o.Result.Gates)
 			if errors.Is(o.Err, errBranchMoved) {
 				endWhy = mirrorEndBranchMovedFmt
 				return true, "" // nothing it writes now can be verified: the unit runs again, alone

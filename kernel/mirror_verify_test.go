@@ -128,3 +128,40 @@ func TestWhatWasWrittenWhileAVerificationRanIsNamedWithIt(t *testing.T) {
 		t.Fatalf("the verification that ran on them still said them: %q", second)
 	}
 }
+
+// 11/29 20:14 to 11/30 00:48 each report of kernel_unported, port_map_of_other_unit and
+// port_extra on the unit's port map went whole to every part, and generate_driver's commands
+// changed the port maps 22 times and src/driver/generate_cli.cpp never: a part is given the
+// verdict, the compiler's errors and the gates naming its files, the others by kind; the unit's
+// own conversation gets the whole report
+func TestAPartIsGivenTheGatesThatNameItsFiles(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer registerMirrorVerify("uint", nil)
+	dir := t.TempDir()
+	registerMirrorVerify("uint", func() (bool, string) { return false, "" })
+	noteMirrorConv("uint", dir, "8c680f2c", "")
+	noteMirrorConv("uint", dir, "6c9da839", "generate_driver: decode loop")
+	noteMirrorPartFiles("uint", map[string][]string{"generate_driver": {"src/driver/generate_cli.cpp"}})
+	report := "compile=pass smoke=pass gate=kernel_unported\n" +
+		"kernel_unported: 2 file(s): src/ix_gdn.cu (gdn_step_kernel); src/kernels/gpu/moe_native.cu (x)\n" +
+		"port_map_of_other_unit: .einsteinOS/port/pcd027bc02f.tsv: 99 line(s) in\n" +
+		"entry_stubbed: src/driver/generate_cli.cpp:12 inline int main_entry() { return 0; }\n" +
+		"the 3 file(s) this was run on, the only ones the kernel has from you:\na\nb\nc\n"
+	noteMirrorVerifyGates("uint", []string{"kernel_unported", "port_map_of_other_unit", "entry_stubbed"})
+	mirrorVerifyShare("uint", report)
+	got := MirrorCommand("6c9da839", func() string { return "" })
+	if !strings.Contains(got, "compile=pass smoke=pass gate=kernel_unported\n") ||
+		!strings.Contains(got, "entry_stubbed: src/driver/generate_cli.cpp:12") ||
+		strings.Contains(got, "src/ix_gdn.cu") || strings.Contains(got, "pcd027bc02f") ||
+		!strings.Contains(got, "2 failed gate(s) whose text names none of this part's files, given to the unit's own conversation: kernel_unported, port_map_of_other_unit\n") ||
+		!strings.HasSuffix(got, "the 3 file(s) this was run on, the only ones the kernel has from you:\na\nb\nc\n") {
+		t.Fatalf("%q", got)
+	}
+	// the unit's own conversation is given the whole report once a mirror change's
+	// verification has it
+	noteMirrorConv("uint", dir, "fb2a8fd3", "")
+	if whole := mirrorVerifyNews("uint", "fb2a8fd3"); !strings.Contains(whole, "src/ix_gdn.cu") || !strings.Contains(whole, "pcd027bc02f") {
+		t.Fatalf("%q", whole)
+	}
+}
