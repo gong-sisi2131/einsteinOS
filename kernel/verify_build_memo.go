@@ -62,6 +62,41 @@ func dirListing(dir string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// builtPaths: the files a build wrote and every directory above them, as absolute paths — the
+// entries a directory listing leaves out, since the build made them and they are not what it
+// listed. 11/30 08:22:36 the integration unit's build ran again for 7m6s, none of the files it
+// read changed and 13 directories it listed (src/ src/prefill/ tests/ …) said to have other
+// entries than when it last ran.
+func builtPaths(paths []string) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range paths {
+		for p != "/" && p != "." && p != "" && !out[p] {
+			out[p] = true
+			p = filepath.Dir(p)
+		}
+	}
+	return out
+}
+
+// dirListingBut: dirListing of dir with the names whose paths are in built left out.
+func dirListingBut(dir string, built map[string]bool) string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	abs, _ := filepath.Abs(dir)
+	var names []string
+	for _, e := range ents {
+		if built[filepath.Join(abs, e.Name())] {
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	h := sha256.Sum256([]byte(strings.Join(names, "\x00")))
+	return hex.EncodeToString(h[:])
+}
+
 // inWS: p relative to ws, when it is in it.
 func inWS(ws, p string) (string, bool) {
 	root, _ := filepath.Abs(ws)
@@ -98,9 +133,14 @@ func memoFromBuild(ws, key string, pl probeLog, exit int, out string, trace Proc
 			m.Inputs[rel] = fileSHA(p)
 		}
 	}
+	var outs []string
+	for p := range wrote {
+		outs = append(outs, p)
+	}
+	built := builtPaths(outs)
 	for p := range pl.Listed {
 		if rel, ok := inWS(ws, filepath.Clean(p)); ok {
-			m.Dirs[rel] = dirListing(p)
+			m.Dirs[rel] = dirListingBut(p, built)
 		}
 	}
 	return m
@@ -122,8 +162,15 @@ func (m buildMemo) memoChanged(ws, key string) []string {
 			files = append(files, rel)
 		}
 	}
+	var outs []string
+	for _, o := range m.Outputs {
+		if p, err := filepath.Abs(outputPath(ws, o)); err == nil {
+			outs = append(outs, p)
+		}
+	}
+	built := builtPaths(outs)
 	for rel, l := range m.Dirs {
-		if dirListing(filepath.Join(ws, filepath.FromSlash(rel))) != l {
+		if dirListingBut(filepath.Join(ws, filepath.FromSlash(rel)), built) != l {
 			dirs = append(dirs, rel+"/")
 		}
 	}

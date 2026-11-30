@@ -134,3 +134,29 @@ func TestABuildKeptOutlivesTheEndOfItsVerification(t *testing.T) {
 		t.Fatalf("after the first verification ended: reused=%v runs=%d smoke=%s", r.BuildReused, runs(), r.Smoke)
 	}
 }
+
+// 11/30 08:22:36 the integration unit's build ran again for 7m6s with none of the files it read
+// changed, 13 directories it listed said to have other entries: what the build itself wrote in a
+// directory it listed is not an entry the listing compares
+func TestWhatABuildWroteInADirectoryItListedIsNoChangeOfIt(t *testing.T) {
+	ws := t.TempDir()
+	src := filepath.Join(ws, "src")
+	os.MkdirAll(src, 0o755)
+	os.WriteFile(filepath.Join(src, "a.cu"), []byte("k"), 0o644)
+	os.WriteFile(filepath.Join(ws, "build.sh"), []byte("x"), 0o644)
+	// the build listed src/, read a.cu and left src/__pycache__/a.pyc behind
+	os.MkdirAll(filepath.Join(src, "__pycache__"), 0o755)
+	pyc := filepath.Join(src, "__pycache__", "a.pyc")
+	os.WriteFile(pyc, []byte("c"), 0o644)
+	pl := probeLog{Read: map[string]bool{filepath.Join(src, "a.cu"): true}, Wrote: map[string]bool{pyc: true}, Listed: map[string]bool{src: true}}
+	m := memoFromBuild(ws, "k", pl, 0, "", ProcTrace{}, NoToolchainBuild{})
+	// the next verification's workspace: the mirror's files, the build's not there
+	os.RemoveAll(filepath.Join(src, "__pycache__"))
+	if c := m.memoChanged(ws, "k"); len(c) != 0 {
+		t.Fatalf("a directory only the build wrote in counted as changed: %v", c)
+	}
+	os.WriteFile(filepath.Join(src, "b.cu"), []byte("new"), 0o644)
+	if c := strings.Join(m.memoChanged(ws, "k"), "; "); !strings.Contains(c, "src/") {
+		t.Fatalf("a file a conversation added was not seen: %q", c)
+	}
+}
