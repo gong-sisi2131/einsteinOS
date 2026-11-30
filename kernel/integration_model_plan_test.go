@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -739,5 +740,66 @@ func TestTheDevStageReadsTheProgramFactsFromTheTheory(t *testing.T) {
 	}
 	if theoryRatePrograms(factsTheory) != nil || moduleReadsFacts(ws, factsTheory) != nil {
 		t.Fatal("facts said of a theory that holds none")
+	}
+}
+
+// 11/29 20:14:29 the BF16 expert groups on the text path went to kernels taking 8-bit blobs and
+// every missing group was off the text path; from 15:45 to 00:48 kernel_unported held 22
+// verifications: such an op line is read as a missing line of the integration unit, one off the
+// text path stays an op line, and a 16-bit kernel's op line is kept
+func TestAnOpOnTheTextPathWhoseKernelCannotRead16BitIsAMissingLine(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/u12.tsv": "src/kernels/cuda/s2.cu\tdown_grouped_kernel\tsrc/cu/s2.cu\tdown_grouped_kernel\n",
+		".einsteinOS/port/pcd.tsv": "src/kernels/cuda/bf16.cu\tbf16_gemv_warp_kernel\tsrc/gpu/bf16.cu\tbf16_gemv_warp_kernel\n",
+		"src/cu/s2.cu":             "__global__ void down_grouped_kernel(const uint8_t* __restrict__ blobs, uint64_t stride, float* out) {}\n",
+		"src/gpu/bf16.cu":          "__global__ void bf16_gemv_warp_kernel(const uint16_t* w, const uint8_t* mask, float* y) {}\n",
+	})
+	ms := ModelShape{Config: map[string]any{"text_config": map[string]any{"num_hidden_layers": float64(2)}}, Tensors: []ModelTensor{
+		{Name: "lm.layers.0.experts.down_proj", Dtype: "BF16"}, {Name: "lm.layers.1.experts.down_proj", Dtype: "BF16"},
+		{Name: "lm.layers.0.q_proj.weight", Dtype: "BF16"}, {Name: "lm.layers.1.q_proj.weight", Dtype: "BF16"},
+		{Name: "mtp.layers.0.experts.down_proj", Dtype: "BF16"},
+	}}
+	ops := []IntegrationOp{
+		{Group: "lm.layers.{i}.experts.down_proj", Unit: "u12", Kernel: "down_grouped_kernel"},
+		{Group: "lm.layers.{i}.q_proj.weight", Unit: "pcd", Kernel: "bf16_gemv_warp_kernel"},
+		{Group: "mtp.layers.{i}.experts.down_proj", Unit: "u12", Kernel: "down_grouped_kernel"},
+	}
+	got, moved := opUnreadableAsMissing(ws, ms, ops)
+	want := []IntegrationOp{
+		{Group: "lm.layers.{i}.experts.down_proj", What: "the op line's u12 down_grouped_kernel (src/cu/s2.cu) takes (const uint8_t*, uint64_t, float*) — a pointer to 8-bit data and none to 16-bit"},
+		ops[1], ops[2],
+	}
+	if len(moved) != 1 || moved[0].i != 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q %v", got, moved)
+	}
+	if ops[0].Unit != "u12" {
+		t.Fatalf("the planner's ops were changed in place: %q", ops)
+	}
+}
+
+// the same day's deadlock, through the gate: once the BF16 expert group's op line is read as a
+// missing line, the unit's missing:<group> row for the kernel it wrote to read that group counts
+func TestAMissingRowCountsForAGroupWhoseOpKernelCannotRead16Bit(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/u12.tsv":  "src/kernels/cuda/s2.cu\tdown_grouped_kernel\tsrc/cu/s2.cu\tdown_grouped_kernel\n",
+		"src/cu/s2.cu":              "__global__ void down_grouped_kernel(const uint8_t* blobs, uint64_t stride, float* out) {}\n",
+		".einsteinOS/port/uint.tsv": "missing:lm.layers.{i}.experts.down_proj\tmoe\tsrc/kernels/gpu/moe_native.cu\tmoe_down_bf16_kernel\n",
+	})
+	ms := ModelShape{Config: map[string]any{"num_hidden_layers": float64(2)}, Tensors: []ModelTensor{{Name: "lm.layers.0.experts.down_proj", Dtype: "BF16"}, {Name: "lm.layers.1.experts.down_proj", Dtype: "BF16"}, {Name: "vis.blocks.0.qkv.weight", Dtype: "BF16"}}}
+	ops := []IntegrationOp{{Group: "lm.layers.{i}.experts.down_proj", Unit: "u12", Kernel: "down_grouped_kernel"}, {Group: "vis.blocks.{i}.qkv.weight", What: "vit"}}
+	before := IntegrationModelPlan{Ops: ops, GroupsOff: []string{"vis.blocks.{i}.qkv.weight"}}
+	integrationAnswers["uint"] = before
+	t.Cleanup(func() { delete(integrationAnswers, "uint") })
+	if files, _ := integrationPortFiles(ws, "uint", readPortMap(ws, "uint")); files["src/kernels/gpu/moe_native.cu"] {
+		t.Fatalf("counted before: %v", files)
+	}
+	after := before
+	after.Ops, _ = opUnreadableAsMissing(ws, ms, ops)
+	integrationAnswers["uint"] = after
+	files, refused := integrationPortFiles(ws, "uint", readPortMap(ws, "uint"))
+	if !files["src/kernels/gpu/moe_native.cu"] || len(refused) != 0 {
+		t.Fatalf("%v %q", files, refused)
 	}
 }
