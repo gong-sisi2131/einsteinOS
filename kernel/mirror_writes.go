@@ -343,6 +343,24 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 			out = append(out, f+" ("+fmt.Sprintf(mirrorEmptiedFmt, b.size)+")")
 		}
 	}
+	// no conversation of the unit changes another unit's port map: 11/29 the unit's conversation
+	// and the generate_driver, prefill_kernels and spec_controller parts changed
+	// .einsteinOS/port/pcd027bc02f.tsv 24 times between 20:14 and 23:10, 99 lines put in that the
+	// verification, reading that map as the dev branch holds it, never counted
+	for _, w := range mirrorDiff(before, after) {
+		if hasPrefixAny(out, w.File+" (") || !otherUnitsMap(u.unit, w.File) {
+			continue
+		}
+		if _, had := before[w.File]; !had {
+			if os.Remove(filepath.Join(u.dir, filepath.FromSlash(w.File))) == nil {
+				out = append(out, w.File+" ("+mirrorOtherMapFmt+")")
+			}
+			continue
+		}
+		if u.writeBack(w.File) {
+			out = append(out, w.File+" ("+mirrorOtherMapFmt+")")
+		}
+	}
 	// a part's conversation does not change another part's file at all, and adds lines only to a
 	// shared one (a declaration in a shared header, a row of the port map): 11/24 04:38:52-04:39:37
 	// the gdn, layer_norm and loader parts each added to moe_parity.cu, the file the planner gave
@@ -386,6 +404,14 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 	}
 	sort.Strings(out)
 	return out
+}
+
+// mirrorOtherMapFmt: why no conversation of the integration unit changes another unit's port map.
+const mirrorOtherMapFmt = "a port map of another unit, which the verification reads as the dev branch holds it, where that unit was verified"
+
+// otherUnitsMap: f is the port map of a unit other than unitID.
+func otherUnitsMap(unitID, f string) bool {
+	return strings.HasPrefix(f, ".einsteinOS/port/") && strings.HasSuffix(f, ".tsv") && !strings.Contains(strings.TrimPrefix(f, ".einsteinOS/port/"), "/") && f != PortMapPath(unitID)
 }
 
 // mirrorSharedFmt: why a part does not take lines out of a file the mirror held when the unit's

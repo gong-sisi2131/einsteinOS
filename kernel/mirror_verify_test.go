@@ -165,3 +165,38 @@ func TestAPartIsGivenTheGatesThatNameItsFiles(t *testing.T) {
 		t.Fatalf("%q", whole)
 	}
 }
+
+// 11/29 20:14 to 23:10 the unit's conversation and three parts changed pcd027bc02f's map 24 times,
+// 99 lines the verification never counted: a command of any conversation of the unit that
+// changes or makes another unit's map has it written back, and is told; its own map is its own
+func TestNoConversationOfTheUnitChangesAnotherUnitsMap(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	verified := "a\tb\tc\td\n"
+	putTree(t, dir, map[string]string{".einsteinOS/port/pcd027bc02f.tsv": verified, ".einsteinOS/port/uint.tsv": "x\n"})
+	noteMirrorConv("uint", dir, "fb2a8fd3", "")
+	noteMirrorConv("uint", dir, "9263105f", "generate_driver: loop")
+	own := "x\n"
+	for _, conv := range []string{"fb2a8fd3", "9263105f"} {
+		own += "y-" + conv + "\n" // a row added: the parts add to the unit's map and take none out
+		out := MirrorCommand(conv, func() string {
+			os.WriteFile(filepath.Join(dir, ".einsteinOS/port/pcd027bc02f.tsv"), []byte(verified+"e\tf\tg\th\n"), 0o644)
+			os.WriteFile(filepath.Join(dir, ".einsteinOS/port/u9.tsv"), []byte("new\n"), 0o644)
+			os.WriteFile(filepath.Join(dir, ".einsteinOS/port/uint.tsv"), []byte(own), 0o644)
+			return ""
+		})
+		if b, _ := os.ReadFile(filepath.Join(dir, ".einsteinOS/port/pcd027bc02f.tsv")); string(b) != verified {
+			t.Fatalf("%s: %q", conv, b)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".einsteinOS/port/u9.tsv")); err == nil {
+			t.Fatalf("%s: a map of another unit made", conv)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, ".einsteinOS/port/uint.tsv")); string(b) != own {
+			t.Fatalf("%s: its own map: %q", conv, b)
+		}
+		if !strings.Contains(out, ".einsteinOS/port/pcd027bc02f.tsv (a port map of another unit, which the verification reads as the dev branch holds it") {
+			t.Fatalf("%s: %q", conv, out)
+		}
+	}
+}
