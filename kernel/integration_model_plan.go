@@ -630,6 +630,35 @@ func runFilesNoPartWrites(tree, unitID string, files map[string][]string) string
 	return fmt.Sprintf(runFilesNoPartFmt, devE2EScript(unitID), strings.Join(srcs, " "))
 }
 
+// partsCopiesFirst: parts, those given a file copiedPartFiles measures — every kernel of it a
+// copy of another unit's, which kernel_copied holds — first, the others after in their order.
+// 11/30 07:43:51 gdn_recurrence, given src/ix_gdn.cu, was among the four parts queued, and
+// kernel_copied held its five kernels at the verifications of 07:55:30, 08:17:29 and 08:29:48
+// before it started at 08:20:27.
+func partsCopiesFirst(parts []string, files map[string][]string, facts []string) []string {
+	copies := func(part string) bool {
+		name := partName(part)
+		for _, f := range files[name] {
+			at := fmt.Sprintf(copiedPartFileFmt, name, f, "")
+			for _, fact := range facts {
+				if strings.HasPrefix(fact, at) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var first, rest []string
+	for _, part := range parts {
+		if copies(part) {
+			first = append(first, part)
+		} else {
+			rest = append(rest, part)
+		}
+	}
+	return append(first, rest...)
+}
+
 // copiedPartFiles: each part's file all of whose __global__ kernels integrationCopiedKernels finds
 // copies of another unit's. 11/28 13:04:43 the planner gave src/ix_gdn.cu to gdn, src/ix_moe_combine.cu
 // to moe and src/ilu_qsa_step.cu to qsa, and kernel_copied had held their kernels at every

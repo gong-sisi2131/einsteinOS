@@ -919,3 +919,14 @@ func TestHowManyPartsRunAtOnceIsReadAgainAtEachStart(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// 11/30 07:43:51 gdn_recurrence, given src/ix_gdn.cu whose kernels kernel_copied held, was
+// queued behind six parts: a part given a file of copies is started first
+func TestAPartGivenAFileOfCopiesIsStartedFirst(t *testing.T) {
+	files := map[string][]string{"gdn_recurrence": {"src/ix_gdn.cu"}, "session_graphs": {"src/core/session.cpp"}}
+	facts := []string{fmt.Sprintf(copiedPartFileFmt, "gdn_recurrence", "src/ix_gdn.cu", "src/ix_gdn.cu gdn_l2_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu")}
+	got := partsCopiesFirst([]string{"session_graphs: a", "weight_loader: b", "gdn_recurrence: c"}, files, facts)
+	if strings.Join(got, "|") != "gdn_recurrence: c|session_graphs: a|weight_loader: b" {
+		t.Fatalf("%q", got)
+	}
+}
