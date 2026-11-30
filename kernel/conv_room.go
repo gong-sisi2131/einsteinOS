@@ -41,6 +41,17 @@ func ConcurrentLimitReached() {
 		took = 1
 	}
 	now := time.Now()
+	// more running than the room measured — conversations already under way when it was
+	// measured, each sending its rounds: the refusal is the room exceeded, not a smaller one.
+	// 11/30 08:53:15, 08:58:59 and 09:03:36 refusals with 7, 6 and 6 running each took a place
+	// off a room of 6, 5 and 4, and doubled the wait to 2h, 3 parts at once left
+	if convRoom > 0 && convLive > convRoom {
+		log.Printf(convRoomPastFmt, convLive, convRoom)
+		convRoomSince = now
+		convRoomRefused = now
+		saveConvRoomLocked()
+		return
+	}
 	// a refusal within the wait after a place was given back: the place was not there — it is
 	// taken back and the next is given only after twice the wait. 11/24 03:47:50 and 04:32:52
 	// each place given back after 10m was followed by the refusal of a running part (layer_norm,
@@ -120,6 +131,9 @@ func loadConvRoomLocked() {
 }
 
 // %[1]d running, %[2]d the room, %[3]v the wait now
+// %[1]d running, %[2]d the room
+const convRoomPastFmt = "conv_room: refused with %[1]d running, past the %[2]d measured — the room stands"
+
 const convRoomBackFmt = "conv_room: refused again with %[1]d running within the wait after a place was given back — %[2]d run at once, and the next place is given after %[3]v"
 
 var (

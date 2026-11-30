@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -104,5 +105,38 @@ func TestNoMoreUnitsRunThanTheServerTakesConversations(t *testing.T) {
 	r.schedule("", map[string]bool{}, attempt)
 	if most != 1 || started != 2 {
 		t.Fatalf("%d units ran at once with room for 1; %d started", most, started)
+	}
+}
+
+// 11/30 08:53:15, 08:58:59 and 09:03:36 refusals with 7, 6 and 6 running each took a place off
+// a room of 6, 5 and 4 and doubled the wait: a refusal with more running than the room measured
+// leaves the room as it is
+func TestARefusalPastTheRoomLeavesTheRoom(t *testing.T) {
+	ResetConversationRoom()
+	defer ResetConversationRoom()
+	oldFile := convRoomFile
+	convRoomFile = func() string { return filepath.Join(t.TempDir(), "room.json") }
+	defer func() { convRoomFile = oldFile }()
+	convRoomMu.Lock()
+	oldLive := convLive
+	convRoom, convLive = 4, 6
+	convRoomWidened = time.Now()
+	quiet := convRoomQuietNow()
+	convRoomMu.Unlock()
+	defer func() { convRoomMu.Lock(); convLive = oldLive; convRoomMu.Unlock() }()
+	ConcurrentLimitReached()
+	convRoomMu.Lock()
+	room, q := convRoom, convRoomQuietNow()
+	convLive = 4
+	convRoomMu.Unlock()
+	if room != 4 || q != quiet {
+		t.Fatalf("room %d wait %v, want 4 and %v", room, q, quiet)
+	}
+	ConcurrentLimitReached() // within the room: a smaller one
+	convRoomMu.Lock()
+	room = convRoom
+	convRoomMu.Unlock()
+	if room != 3 {
+		t.Fatalf("a refusal within the room left it %d", room)
 	}
 }
