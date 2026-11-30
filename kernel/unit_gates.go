@@ -160,8 +160,12 @@ const (
 	gateKernelNotLaunchedFmt   = "gpu_kernel_not_launched: test.sh exited 0 but launched none of the unit's kernels (%[1]s); kernels its processes launched: %[2]s; executables the launch probe was in: %[3]s — a test that opens the device and checks on the CPU proves nothing about the kernels"
 	gateLaunchUnmeasuredFmt    = "gpu_launch_unmeasured: whether the unit's kernels ran on the device could not be measured: %[1]s"
 	gateIntegrationNoKernelFmt = "integration_kernel_not_launched: the reference builds CUDA and its %[1]d registered tests passed here, but none of them launched a kernel of this repository (it defines %[2]d: %[3]s); kernels launched: %[4]s"
-	// %[1]d how many, %[2]s each map with its lines put in and taken out
-	gateOtherMapsFmt = "port_map_of_other_unit: the integration unit's files change %[1]d port map(s) of other units, which the kernel reads as what those units ported:\n%[2]s"
+	// %[1]d how many, %[2]s each map with its lines put in and taken out. What the verification
+	// reads: 11/29 15:45 to 11/30 00:48 the text said the kernel read these maps as what those units
+	// ported, while since 7f9cc69d the verification reads each as the dev branch holds it; the
+	// conversations put 99 lines into .einsteinOS/port/pcd027bc02f.tsv, and kernel_unported, reading
+	// the dev branch's copy, counted none of them.
+	gateOtherMapsFmt = "port_map_of_other_unit: the integration unit's files change %[1]d port map(s) of other units; the verification reads each map of another unit as the dev branch holds it, where that unit was verified, not as the unit's files have it, so no line put in here counts for a row of the unit's own map:\n%[2]s"
 	// %[1]d how many, %[2]s each script's line with its number
 	gateRateInScriptFmt = "rate_in_script: %[1]d line(s) of the unit's verify scripts write a rate in tok/s themselves; the kernel's rate is the ids a process prints on lines \"generated: …\" over the time it runs:\n%[2]s"
 	// %[1]d how many, %[2]s each with its file and line

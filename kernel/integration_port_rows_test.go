@@ -849,7 +849,7 @@ func TestAnotherUnitsPortMapTheIntegrationChangesIsAGate(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	kinds, texts := unitGatesAll(GateInput{UnitID: "uint", OtherMaps: got})
-	if len(kinds) != 1 || kinds[0] != "port_map_of_other_unit" || !strings.HasPrefix(texts[0], "port_map_of_other_unit: the integration unit's files change 2 port map(s) of other units") {
+	if len(kinds) != 1 || kinds[0] != "port_map_of_other_unit" || !strings.HasPrefix(texts[0], "port_map_of_other_unit: the integration unit's files change 2 port map(s) of other units; the verification reads each map of another unit as the dev branch holds it, where that unit was verified, not as the unit's files have it, so no line put in here counts for a row of the unit's own map:\n") {
 		t.Fatalf("%v %q", kinds, texts)
 	}
 }
