@@ -41,3 +41,21 @@ func TestTheNoteOnADifferingExitSaysWhyByTheKindOfCommand(t *testing.T) {
 		t.Fatalf("%q", n)
 	}
 }
+
+// 11/30 08:34:36 the port map was rebuilt here from a /tmp file a git command had written in the
+// sandbox only: a git command whose output goes to a file writes files
+func TestAGitCommandWhoseOutputGoesToAFileWritesFiles(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		`cd /home/claude/b && git show origin/einsteinOS/dev-c880662efd:.einsteinOS/port/u.tsv > /tmp/int_start.tsv`: true,
+		`git show HEAD:a.tsv >> /tmp/a.tsv`:    true,
+		`git show HEAD:a.tsv | tee /tmp/a.tsv`: true,
+		`git log --oneline -3 2>&1`:            false,
+		`git show HEAD:a.tsv 2>/dev/null`:      false,
+		`git diff HEAD~1 > /dev/null`:          false,
+		`git status &> /dev/null`:              false,
+	} {
+		if got := gitCommandWritesFiles(cmd); got != want {
+			t.Errorf("%q: %v, want %v", cmd, got, want)
+		}
+	}
+}

@@ -434,7 +434,7 @@ var gitWriteRe = regexp.MustCompile(`(^|[^0-9&>])>>?\s*[^&\s/]|\btee\s|\bcp\s|\b
 // (a redirect not to an absolute path) did not see it, and every later call exited 127 here.
 func gitCommandWritesFiles(command string) bool {
 	for _, seg := range shellCommands(command) {
-		if startsWithGit(seg) && gitChangesTree(seg) {
+		if startsWithGit(seg) && (gitChangesTree(seg) || gitOutputToFile(seg)) {
 			return true
 		}
 		if startsWithGit(seg) || strings.HasPrefix(seg, "GIT_DIR=") || strings.HasPrefix(seg, "cd ") {
@@ -1292,3 +1292,24 @@ func logStillRunning(pid int64, elapsed time.Duration, command string) {
 	log.Printf("[pid %d] still running after %s: %s", pid, elapsed.Round(time.Second),
 		truncateCmd(kernel.RedactSecrets(redactAxle(strings.Join(strings.Fields(command), " "))), 160))
 }
+
+// gitRedirectRe: an output redirection of a command and the file it goes to (2>&1 and the like,
+// which go to another descriptor, are not).
+var gitRedirectRe = regexp.MustCompile(`(?:^|[^0-9&>])(?:[1]?>>?|&>)\s*([^\s&|;<>]+)`)
+
+// gitOutputToFile: the git command's output is written to a file — redirected to one, other than
+// /dev/null, or piped into tee. 11/30 a part's git command put the branch's port map in
+// /tmp/int_start.tsv in its sandbox only, skipped here as a read; at 08:34:36 prefill_kernels'
+// python command here rebuilt .einsteinOS/port/uintegration01529aaa82b9.tsv from this machine's
+// /tmp/int_start.tsv, and the 220 rows giving the reference's definitions a counterpart were gone
+// at the verification of 08:40:13 (port_incomplete 8 → 168).
+func gitOutputToFile(seg string) bool {
+	for _, m := range gitRedirectRe.FindAllStringSubmatch(seg, -1) {
+		if m[1] != "/dev/null" && !strings.HasPrefix(m[1], "&") {
+			return true
+		}
+	}
+	return gitTeeRe.MatchString(seg)
+}
+
+var gitTeeRe = regexp.MustCompile(`\|\s*tee\s`)
