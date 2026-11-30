@@ -884,7 +884,10 @@ var integrationPartsPoll = 15 * time.Second
 // conversations the server took at once, when it refused one for the account's concurrency
 // (conv_room.go), leaving the integration conversation its place; else the spawn policy's.
 var integrationPartsAtOnce = func() int {
-	n := DefaultSpawnPolicy().MaxChildren
+	// the integration conversation holds a place whether or not a refusal measured the room:
+	// 11/30 07:43:51 six parts were started beside it with no room measured, seven ran, and at
+	// 08:10:27 the server refused layer_compose for the account's concurrency
+	n := DefaultSpawnPolicy().MaxChildren - 1
 	if room := ConversationRoom(); room > 0 && room-1 < n {
 		n = room - 1
 	}

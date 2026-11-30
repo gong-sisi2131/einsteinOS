@@ -848,3 +848,24 @@ func TestAPartRefusedForConcurrencyIsStartedBeforeTheQueuedOnes(t *testing.T) {
 		t.Fatalf("the refused part was not the next started: %s", s)
 	}
 }
+
+// 11/30 07:43:51 six parts were started beside the integration conversation with no room
+// measured, and at 08:10:27 the server refused one with seven running: the parts leave the
+// integration conversation its place when no refusal has measured the room
+func TestThePartsLeaveTheIntegrationConversationItsPlaceWithNoRoomMeasured(t *testing.T) {
+	convRoomMu.Lock()
+	oldRoom := convRoom
+	convRoom = 0
+	convRoomMu.Unlock()
+	oldLoad := convRoomLoaded
+	convRoomLoaded = true
+	defer func() {
+		convRoomMu.Lock()
+		convRoom = oldRoom
+		convRoomLoaded = oldLoad
+		convRoomMu.Unlock()
+	}()
+	if got, want := integrationPartsAtOnce(), DefaultSpawnPolicy().MaxChildren-1; got != want {
+		t.Fatalf("parts at once with no room measured: %d, want %d", got, want)
+	}
+}
