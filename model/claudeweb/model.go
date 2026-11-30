@@ -1004,7 +1004,12 @@ rounds:
 					// 08:53:15 and 09:03:36 the parts spec_controller, gdn_recurrence and
 					// native_flash_attn were refused so at a writeback and ended, 100, 50 and 100
 					// tools of work cut and their parts queued again from nothing
-					if !(newConversation && round == 0) && (textBuf.Len() > 0 || len(toolBlocks) > 0) && concurrencyRetries < concurrencyRetryMax {
+					// A new conversation refused at its first request is the same once its sandbox
+					// has begun (11/30 10:08:49 the integration unit's 5549dffe, its five parts
+					// started under it at 10:04:13, was refused at its first round after its remote
+					// had run 2 tool calls, and ended; the next try waited for one of its own parts
+					// to end): Continue reaches it if the server made it, and ends it as before if not.
+					if ((newConversation && round == 0) || textBuf.Len() > 0 || len(toolBlocks) > 0) && concurrencyRetries < concurrencyRetryMax {
 						concurrencyRetries++
 						if !kernel.WaitConversationRoomRunning(truncate(convID, 8)) {
 							rateLimitSleep(concurrencyBackoff)
