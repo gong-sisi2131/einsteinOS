@@ -770,3 +770,96 @@ func kernelUnportedGrew(prev *preVerifyResult, now UnitVerifyOutcome, mapNow, ma
 	}
 	return fmt.Sprintf(kernelUnportedGrewFmt, count(was), prev.at.Format("15:04:05"), count(is), strings.Join(names, ", "), mapPath, len(lost), strings.Join(shown, "\n"))
 }
+
+// %[1]d kernels, %[2]s when the last verification started, %[3]s the map, %[4]d lines taken out,
+// %[5]s them, %[6]d put in, %[7]s them
+const kernelCopiedRowsChangedFmt = "\n[KERNEL_COPIED HOLDS THE KERNELS WHOSE PORT MAP ROWS CHANGED — measured from the mirror as each verification started]\nkernel_copied held these %[1]d kernel(s) at the verification that started at %[2]s and holds them now; %[3]s changed its rows writing into them in between — kernel_copied reads the definitions in the integration unit's files, which the map's rows do not change:\ntaken out (%[4]d):\n%[5]s\nput in (%[6]d):\n%[7]s\n"
+
+// a kernel kernel_copied held, as kernelCopiedLineFmt writes it: the file, the kernel
+var kernelCopiedLineRe = regexp.MustCompile(`(?m)^  (\S+) (\S+) — \S+ ports it into `)
+
+// kernelCopiedHeld: file + "\t" + kernel for each kernel kernel_copied held at a verification.
+func kernelCopiedHeld(o UnitVerifyOutcome) map[string]bool {
+	i := strings.Index(o.Result.GateText, "kernel_copied: ")
+	if i < 0 {
+		return nil
+	}
+	held := map[string]bool{}
+	for _, m := range kernelCopiedLineRe.FindAllStringSubmatch(o.Result.GateText[i:], -1) {
+		held[m[1]+"\t"+symbolBase(m[2])] = true
+	}
+	return held
+}
+
+// kernelCopiedRowsChanged: when kernel_copied held kernels at the last verification and holds them
+// now, and the port map's rows writing into them (column 3 the file, column 4 the kernel) changed
+// in between, those kernels with the rows taken out and put in. 11/30 kernel_copied failed at
+// four verifications in a row from 14:22:31, on 15 kernels at 14:50:17 and at 14:58:14; between
+// the verifications that started at 14:42:59 and 14:51 the conversations took out the 16 rows
+// into src/ilu_gdn_prep.cu, ilu_gdn_warp_step.cu, ilu_qsa_step.cu, ix_gdn.cu,
+// ix_router_top10_wave.cu and ix_shared_expert.cu whose column 1 was the reference's kernel file
+// (native_gdn_preprocess.cu, gdn.cu, router_top10.cu, shared_expert.cu) and put in rows such as
+// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid, and the files'
+// definitions, which kernel_copied reads, stayed.
+func kernelCopiedRowsChanged(prev *preVerifyResult, now UnitVerifyOutcome, mapNow, mapPath string) string {
+	if prev == nil {
+		return ""
+	}
+	was, is := kernelCopiedHeld(prev.out), kernelCopiedHeld(now)
+	both := map[string]bool{}
+	for k := range is {
+		if was[k] {
+			both[k] = true
+		}
+	}
+	if len(both) == 0 {
+		return ""
+	}
+	into := func(l string) bool {
+		c := strings.Split(l, "\t")
+		if len(c) < 4 {
+			return false
+		}
+		name := strings.TrimSpace(c[3])
+		if j := strings.LastIndex(name, ":"); j >= 0 && !strings.Contains(name, "::") {
+			name = name[j+1:]
+		}
+		return both[strings.TrimSpace(c[2])+"\t"+symbolBase(name)]
+	}
+	lines := func(m string) map[string]bool {
+		out := map[string]bool{}
+		for _, l := range strings.Split(m, "\n") {
+			if strings.TrimSpace(l) != "" && into(l) {
+				out[l] = true
+			}
+		}
+		return out
+	}
+	then, nowL := lines(prev.portMap), lines(mapNow)
+	var out, in []string
+	for l := range then {
+		if !nowL[l] {
+			out = append(out, l)
+		}
+	}
+	for l := range nowL {
+		if !then[l] {
+			in = append(in, l)
+		}
+	}
+	if len(out)+len(in) == 0 {
+		return ""
+	}
+	sort.Strings(out)
+	sort.Strings(in)
+	cut := func(s []string) string {
+		if len(s) == 0 {
+			return "(none)"
+		}
+		if len(s) > gatesRegressedMax {
+			s = append(append([]string(nil), s[:gatesRegressedMax]...), fmt.Sprintf("(+%d more)", len(s)-gatesRegressedMax))
+		}
+		return strings.Join(s, "\n")
+	}
+	return fmt.Sprintf(kernelCopiedRowsChangedFmt, len(both), prev.at.Format("15:04:05"), mapPath, len(out), cut(out), len(in), cut(in))
+}

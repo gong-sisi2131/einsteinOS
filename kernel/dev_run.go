@@ -597,7 +597,8 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			judged := pre.lastJudged()
 			regressed := gatesRegressed(judged, o, string(mapThen), PortMapPath(unit.ID)) +
 				portIncompleteGrew(judged, o, string(mapThen), PortMapPath(unit.ID), r.shown(unit).Symbols) +
-				kernelUnportedGrew(judged, o, string(mapThen), PortMapPath(unit.ID))
+				kernelUnportedGrew(judged, o, string(mapThen), PortMapPath(unit.ID)) +
+				kernelCopiedRowsChanged(judged, o, string(mapThen), PortMapPath(unit.ID))
 			filesNow := deltaFiles(mirror, changed, removed)
 			onMap := gatesPassedOnMap(judged, o, filesNow, string(mapThen), PortMapPath(unit.ID))
 			runs := gateRunsFrom(judged, o, startedAt)
