@@ -88,6 +88,9 @@ type mirrorUnit struct {
 	// linesBy: per file, each line a command added to it in this attempt and the conversation
 	// whose command first added it
 	linesBy map[string]map[string]string
+	// ended: the parts whose conversations ended for good (noteMirrorPartEnded) — the files the
+	// planner gave them are no longer theirs alone
+	ended map[string]bool
 }
 
 // mirrorKeepMax: a file larger than this is not kept and cannot be written back.
@@ -374,6 +377,9 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 			}
 			whose := ""
 			named, isNamed := u.named[w.File]
+			if isNamed && u.ended[named] {
+				isNamed = false // its part ended: what the planner gave it is the attempt's
+			}
 			if isNamed && named == partName(mine) {
 				continue // the planner gave this part the file: its own to change
 			}
@@ -383,8 +389,8 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 				whose = mirrorUnitsOwnFmt // the unit's own conversation's file: the parts' to add to
 			} else if o, ok := u.owner[w.File]; ok && o != conv {
 				whose = fmt.Sprintf(mirrorOwnedByFmt, partName(u.part[o]), shortID(o))
-			} else if p, ok := u.named[w.File]; ok && p != partName(mine) {
-				whose = fmt.Sprintf(mirrorNamedForFmt, p)
+			} else if isNamed && named != partName(mine) {
+				whose = fmt.Sprintf(mirrorNamedForFmt, named)
 			}
 			if whose == "" {
 				continue
@@ -552,6 +558,25 @@ func (u *mirrorUnit) partFiles(conv string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// noteMirrorPartEnded: part's conversation ended for good — done, or not started again — and
+// the files the planner gave it may be written by the unit's other conversations. 11/30 08:22:41
+// to 08:22:46 generate_driver's commands on core_layer.hpp, gdn_qsa_layer_buffers.hpp and
+// LayerComposition.lean were undone as layer_compose's, a part no conversation was running for.
+func noteMirrorPartEnded(unitID, part string) {
+	mirrorUnitsMu.Lock()
+	u := mirrorUnits[unitID]
+	mirrorUnitsMu.Unlock()
+	if u == nil || part == "" {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ended == nil {
+		u.ended = map[string]bool{}
+	}
+	u.ended[partName(part)] = true
 }
 
 func noteMirrorPartFiles(unitID string, files map[string][]string) {

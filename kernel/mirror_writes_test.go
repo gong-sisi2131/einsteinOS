@@ -942,3 +942,26 @@ func TestAPartTakesOutASecondRowForADefinitionAnotherRowMaps(t *testing.T) {
 		t.Fatalf("the definition's last row was taken out: %q", got)
 	}
 }
+
+// 11/30 08:22:41 to 08:22:46 generate_driver's commands on three files the planner gave
+// layer_compose were undone while no conversation ran for layer_compose: the files of a part
+// whose conversation ended are the attempt's
+func TestTheFilesOfAPartThatEndedAreNoLongerItsAlone(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	f := "include/baloon/core_layer.hpp"
+	putTree(t, dir, map[string]string{f: "old\n"})
+	noteMirrorConv("uint", dir, "composec", "layer_compose: x")
+	noteMirrorConv("uint", dir, "generate", "generate_driver: y")
+	noteMirrorPartFiles("uint", map[string][]string{"layer_compose": {f}})
+	if out := MirrorCommand("generate", func() string { os.WriteFile(filepath.Join(dir, f), []byte("old\nnew\n"), 0o644); return "" }); !strings.Contains(out, "the file the planner gave layer_compose") {
+		t.Fatalf("a running part's file was not kept: %q", out)
+	}
+	// ended, its file is one the mirror held: shared by the parts, which add lines to it
+	noteMirrorPartEnded("uint", "layer_compose: x")
+	MirrorCommand("generate", func() string { os.WriteFile(filepath.Join(dir, f), []byte("old\nnew\n"), 0o644); return "" })
+	if b, _ := os.ReadFile(filepath.Join(dir, f)); string(b) != "old\nnew\n" {
+		t.Fatalf("lines added to an ended part's file were written back: %q", b)
+	}
+}
