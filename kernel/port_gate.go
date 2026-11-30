@@ -12,9 +12,11 @@ package kernel
 // names. A missing line or a name not defined there is a failed gate.
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -1111,6 +1113,58 @@ func scriptRateLines(ws, unitID string) []string {
 	}
 	return out
 }
+
+// otherMapsToBranch writes each port map of a unit other than unitID in mirror as origin/<branch>
+// in clone holds it — where that unit was verified — and removes one the branch has not, and
+// returns those it changed. The verification reads those maps as the branch holds them
+// (7f9cc69d), so what the mirror held of them otherwise counted for nothing and was a gate:
+// 11/30 03:31:59, attempt 14 starting from the tree it had parked, port_map_of_other_unit failed
+// on the 99 lines .einsteinOS/port/pcd027bc02f.tsv had held since 11/29 23:10:30, put in by
+// conversations of earlier attempts.
+func otherMapsToBranch(clone, mirror, branch, unitID string) []string {
+	if branch == "" {
+		return nil
+	}
+	own := PortMapPath(unitID)
+	maps := map[string]bool{}
+	ms, _ := filepath.Glob(filepath.Join(mirror, ".einsteinOS", "port", "*.tsv"))
+	for _, m := range ms {
+		maps[".einsteinOS/port/"+filepath.Base(m)] = true
+	}
+	out, err := gitIn(clone, "ls-tree", "--name-only", "origin/"+branch, ".einsteinOS/port/")
+	if err != nil {
+		return nil
+	}
+	for _, f := range strings.Fields(out) {
+		if strings.HasSuffix(f, ".tsv") {
+			maps[f] = true
+		}
+	}
+	var changed []string
+	for f := range maps {
+		if f == own {
+			continue
+		}
+		p := filepath.Join(mirror, filepath.FromSlash(f))
+		now, nowErr := os.ReadFile(p)
+		then, err := exec.Command("git", "-C", clone, "show", "origin/"+branch+":"+f).Output()
+		switch {
+		case err != nil && nowErr == nil:
+			if os.Remove(p) == nil {
+				changed = append(changed, f+" (removed)")
+			}
+		case err == nil && (nowErr != nil || !bytes.Equal(now, then)):
+			if os.MkdirAll(filepath.Dir(p), 0o755) == nil && os.WriteFile(p, then, 0o644) == nil {
+				changed = append(changed, f)
+			}
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+// %[1]s repo, %[2]s unit, %[3]d maps, %[4]s them, %[5]s the branch
+const otherMapsToBranchLogFmt = "dev_run: %[1]s integration unit %[2]s: %[3]d port map(s) of other units in its mirror written as %[5]s holds them, where those units were verified: %[4]s"
 
 // %[1]s the map, %[2]d lines put in, %[3]d taken out, %[4]s the first lines put in
 const otherMapLineFmt = "  %[1]s: %[2]d line(s) in, %[3]d out%[4]s"

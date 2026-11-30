@@ -526,6 +526,12 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		log.Printf("dev_run: %s %v", r.repo, err)
 		return "", false, true
 	}
+	if unit.Integration {
+		// other units' maps are theirs as the dev branch holds them (port_gate.go)
+		if back := otherMapsToBranch(cloneDir, mirror, r.branch, unit.ID); len(back) > 0 {
+			log.Printf(otherMapsToBranchLogFmt, r.repo, unit.ID, len(back), strings.Join(back, " "), "origin/"+r.branch)
+		}
+	}
 	// a clone the conversation makes into the mirror gives it this commit's tree here too
 	if sha := gitHeadOf(cloneDir); sha != "" {
 		RegisterMirrorTip(mirror, cloneDir, sha)

@@ -998,3 +998,41 @@ func TestThePlansTreeReadsTheDevBranchInTheClone(t *testing.T) {
 	}
 	done()
 }
+
+// 11/30 03:31:59 attempt 14 started from its parked tree and port_map_of_other_unit failed on the
+// 99 lines pcd027bc02f's map had held since 11/29 23:10:30: at an attempt's start the other units'
+// maps in the mirror are written as the dev branch holds them, one the branch has not removed,
+// the unit's own map kept, and the gate has nothing left to find
+func TestOtherUnitsMapsAreWrittenAsTheDevBranchHoldsThem(t *testing.T) {
+	clone, mirror := t.TempDir(), t.TempDir()
+	verified := "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_l2_kernel\n"
+	putTree(t, clone, map[string]string{".einsteinOS/port/pcd027bc02f.tsv": verified, ".einsteinOS/port/u9.tsv": "a\tb\tc\td\n"})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "dev"}, {"update-ref", "refs/remotes/origin/einsteinOS/dev", "HEAD"}} {
+		if out, err := exec.Command("git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	own := "missing:g\tk\tsrc/ix.cu\tk\n"
+	putTree(t, mirror, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv": verified + "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/ix_gdn.cu\tgdn_l2_kernel\n",
+		".einsteinOS/port/u7.tsv":          "x\ty\tz\tw\n",
+		".einsteinOS/port/uint.tsv":        own,
+	})
+	if got := otherMapsChanged(clone, mirror, "einsteinOS/dev", "uint"); len(got) != 3 {
+		t.Fatalf("before: %q", got)
+	}
+	got := otherMapsToBranch(clone, mirror, "einsteinOS/dev", "uint")
+	want := []string{".einsteinOS/port/pcd027bc02f.tsv", ".einsteinOS/port/u7.tsv (removed)", ".einsteinOS/port/u9.tsv"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("%q", got)
+	}
+	if b, _ := os.ReadFile(path.Join(mirror, ".einsteinOS/port/pcd027bc02f.tsv")); string(b) != verified {
+		t.Fatalf("%q", b)
+	}
+	if b, _ := os.ReadFile(path.Join(mirror, ".einsteinOS/port/uint.tsv")); string(b) != own {
+		t.Fatalf("the unit's own map changed: %q", b)
+	}
+	if left := otherMapsChanged(clone, mirror, "einsteinOS/dev", "uint"); len(left) != 0 {
+		t.Fatalf("after: %q", left)
+	}
+}
