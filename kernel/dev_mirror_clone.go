@@ -125,7 +125,16 @@ func MirrorCloneShellFunc() string {
 		fmt.Fprintf(&arms, "%s) if [ -z \"$(ls -A %s 2>/dev/null)\" ]; then mkdir -p %s && command git -C %s archive %s | tar -x -C %s; fi;; ",
 			shQuote(m), shQuote(m), shQuote(m), shQuote(t.cloneDir), shQuote(t.sha), shQuote(m))
 	}
-	return "__eos_mirror_clone() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + arms.String() + "*) ;; esac; }\n"
+	// __eos_git_dir <dir>: the kernel's clone a registered mirror (or a directory in it) was
+	// primed from — a mirror holds no .git, and a git command reading the branch there reads it
+	// from the clone (shadow's gitShim). 11/30 a part's git show of the branch's port map into
+	// /tmp/int_start.tsv had nothing to read here.
+	var dirs strings.Builder
+	for m, t := range mirrorTips {
+		fmt.Fprintf(&dirs, "%s|%s/*) echo %s;; ", shQuote(m), shQuote(m), shQuote(t.cloneDir))
+	}
+	return "__eos_mirror_clone() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + arms.String() + "*) ;; esac; }\n" +
+		"__eos_git_dir() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + dirs.String() + "*) ;; esac; }\n"
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
