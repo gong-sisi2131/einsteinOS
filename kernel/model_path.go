@@ -157,6 +157,19 @@ func offPathParts(ms ModelShape, parts []string) (keep []string, off []string) {
 			pieces[s] = true
 		}
 	}
+	// a plain word off the path (blocks, attn, proj — no "_", no digit) is a word a part on the
+	// path writes too: it names the off path only as a root (visual, mtp). 11/30 21:21:13 the part
+	// prefill_chunk was not started, its text naming blocks, a whole name only in model.visual's
+	// blocks and mtp
+	roots := map[string]bool{}
+	for _, r := range p.OffRoots {
+		roots[r[strings.LastIndex(r, ".")+1:]] = true
+	}
+	for t := range offs {
+		if !roots[t] && !strings.ContainsAny(t, "_0123456789") {
+			pieces[t] = true
+		}
+	}
 	names := func(text string, set, not, skip map[string]bool) []string {
 		var out []string
 		for t := range set {

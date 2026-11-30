@@ -64,7 +64,9 @@ func TestPartsNamingOnlyTensorsOffTheTextPathAreNotStarted(t *testing.T) {
 	}
 	// attn, a whole name only in model.visual's blocks, is a piece of self_attn and linear_attn
 	// on the path: a part writing it is started (11/30 14:04:39 prefill_kernels was not)
-	if keep, off := offPathParts(ms, []string{"prefill_kernels: runs the prompt's attn kernels over all its positions at once"}); len(keep) != 1 || off != nil {
+	// blocks, a whole name only in model.visual's blocks, is a word a part on the path writes too
+	// (11/30 21:21:13 prefill_chunk was not started); a part naming mtp's own names still is not
+	if keep, off := offPathParts(ms, []string{"prefill_kernels: runs the prompt's attn kernels over all its positions at once", "prefill_chunk: splits the prompt into blocks of 512 positions", "mtp_drafter: runs mtp with pre_fc_norm_embedding and fc"}); len(keep) != 2 || len(off) != 1 || !strings.HasPrefix(off[0], "mtp_drafter (names ") {
 		t.Fatalf("%v %v", keep, off)
 	}
 	// a model whose config counts no layered root has no path measured: every part stays
