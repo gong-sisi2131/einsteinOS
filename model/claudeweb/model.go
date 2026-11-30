@@ -230,12 +230,16 @@ func sandboxExit(content json.RawMessage) (int, bool) {
 
 var localExitRe = regexp.MustCompile(`^\[pid \d+ exit=(-?\d+)\]`)
 
-const divergeFmt = "\n[measured: your sandbox ran this command with exit %[1]d; this machine ran it with exit %[2]d — this machine's result is the one that counts (its files, its toolchain, its GPUs)]"
+// %[1]d the sandbox's exit, %[2]d this machine's, %[3]s why this machine's counts (shadowRoutes)
+const divergeFmt = "\n[measured: your sandbox ran this command with exit %[1]d; this machine ran it with exit %[2]d — this machine's result is the one that counts (%[3]s)]"
 
 // divergence: the note appended to a local result whose exit code differs from the sandbox's.
 // 11/04 02:26:36 a python edit exited 1 here (pid 24) while the sandbox went on as if it had
 // worked; nothing said so.
-func divergence(local string, sandboxRC int, haveSandbox bool) string {
+// 11/30 08:16:35 four results whose sandbox exits were 6 and 1 (Axle requests and a probe of its
+// host) were written back saying this machine counted for its files, toolchain and GPUs, and the
+// part went on probing the sandbox's DNS: why is said by the kind of command (shadow_routes.go).
+func divergence(local string, sandboxRC int, haveSandbox bool, why string) string {
 	m := localExitRe.FindStringSubmatch(local)
 	if !haveSandbox || m == nil {
 		return ""
@@ -245,7 +249,10 @@ func divergence(local string, sandboxRC int, haveSandbox bool) string {
 	if (rc == 0) == (sandboxRC == 0) {
 		return ""
 	}
-	return fmt.Sprintf(divergeFmt, sandboxRC, rc)
+	if why == "" {
+		why = shadowRoutes[routeLocal].Why
+	}
+	return fmt.Sprintf(divergeFmt, sandboxRC, rc, why)
 }
 
 func sandboxStdout(content json.RawMessage) (string, bool) {
@@ -1183,7 +1190,7 @@ rounds:
 				continue // let remote result stand
 			}
 			if rc, have := sandboxRC[tb.id]; have {
-				if note := divergence(result, rc, true); note != "" {
+				if note := divergence(result, rc, true, routeWhyOf(tb.inputJSON.String())); note != "" {
 					log.Printf("claudeweb: %s exit differs: sandbox %d, here %s", truncate(tb.id, 16), rc, localExitRe.FindStringSubmatch(result)[1])
 					result += note
 				}
