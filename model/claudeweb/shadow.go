@@ -145,12 +145,22 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 		return ""
 	}
 
+	// a probe of whether a host resolves or answers (shadow_routes.go): of the sandbox's network,
+	// its result stands; of Axle's host, it runs here as any command does — this machine is the
+	// one that sends Axle requests — and not through the Axle request path with its retries
+	cls := shadowClass(command)
+	if cls == routeProbe {
+		log.Printf("[shadow] not run here: a probe of the network (the sandbox's result stands)")
+		return ""
+	}
+	probeHere := cls == routeProbeAxle
+
 	// Axle proof verification runs on the REAL MACHINE, not remote sandbox.
 	// remote sandbox has no network access to axle.axiommath.ai.
 	// every Axle request in the command is parsed like a shell would (see
 	// axle_extract.go) and sent via Go http.Post — no shell, no escaping issues,
 	// and a command with several curls no longer falls into the slow curl path.
-	if isAxleCommand(command) {
+	if cls == routeAxle {
 		if set, ok := extractAxleRequests(command); ok {
 			if fillAxleCredentials(&set) {
 				log.Printf("[shadow] axle: the request carried no cookie/CSRF — sent with the kernel's own")
@@ -188,7 +198,7 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 	// with the cut version. that used to make children re-read the same file 10+
 	// times in a loop trying to get the rest.
 	// git state is shared via GitHub — no local side-effects needed.
-	if isGitCommand(command) {
+	if !probeHere && isGitCommand(command) {
 		// the sandbox's output stands, but the local machine keeps up with what the
 		// child cloned (kernel/git_twin.go): a clone is mirrored once, shallow, with
 		// the kernel's own credentials; the child's token is never used.
@@ -228,7 +238,7 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 	}
 
 	// don't shadow-exec ssh commands — they hang waiting for fingerprint confirmation.
-	if strings.Contains(command, "ssh -T ") || strings.Contains(command, "ssh git@") {
+	if !probeHere && (strings.Contains(command, "ssh -T ") || strings.Contains(command, "ssh git@")) {
 		log.Printf("[shadow] skip ssh (hangs on fingerprint)")
 		return ""
 	}
@@ -237,7 +247,7 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 	// local execution wastes minutes on DNS/TLS timeouts (sandbox has its own
 	// allowed domains), and results get truncated to 2000 chars anyway.
 	// this also prevents children from installing lean/elan locally.
-	if isCurlOrWget(command) {
+	if !probeHere && isCurlOrWget(command) {
 		log.Printf("[shadow] skip curl/wget (remote has network)")
 		return ""
 	}
