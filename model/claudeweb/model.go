@@ -998,6 +998,20 @@ rounds:
 						round-- // a refused round is not a round
 						continue rounds
 					}
+					// refused after the round had said something — its sandbox already ran the
+					// tools it streamed: once there is room, what it said is taken as a round that
+					// broke off, its tools run here and written back with Continue. 11/30 08:36:18,
+					// 08:53:15 and 09:03:36 the parts spec_controller, gdn_recurrence and
+					// native_flash_attn were refused so at a writeback and ended, 100, 50 and 100
+					// tools of work cut and their parts queued again from nothing
+					if !(newConversation && round == 0) && (textBuf.Len() > 0 || len(toolBlocks) > 0) && concurrencyRetries < concurrencyRetryMax {
+						concurrencyRetries++
+						if !kernel.WaitConversationRoomRunning(truncate(convID, 8)) {
+							rateLimitSleep(concurrencyBackoff)
+						}
+						log.Printf("claudeweb: %s refused for the account's concurrency after %d tool(s) of its round — taken as a round that broke off (%d/%d)", truncate(convID, 8), len(toolBlocks), concurrencyRetries, concurrencyRetryMax)
+						goto streamDone
+					}
 				}
 				doExit(exitError, fmt.Sprintf("[Error] %s", string(event.Data)))
 				return
