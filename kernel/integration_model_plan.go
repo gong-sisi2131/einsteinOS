@@ -822,6 +822,7 @@ func startIntegrationParts(unitID, parent string, parts []string, body string, f
 		}
 		noteMirrorConv(unitID, mirror, res.Addr, part)
 		prompts[res.Addr] = prompt
+		partLive(unitID, 1)
 		return res, true
 	}
 	var first []SpawnResult
@@ -851,6 +852,7 @@ func startIntegrationParts(unitID, parent string, parts []string, body string, f
 					continue
 				}
 				delete(running, addr)
+				partLive(unitID, -1)
 				if wrote := partWroteOthersBy(unitID, addr, part, partFilesOr(unitID, files)); len(wrote) > 0 {
 					log.Printf(partWroteOthersFmt, unitID, shortID(addr), part, len(wrote), strings.Join(wrote, "; "))
 				}
@@ -930,6 +932,56 @@ var integrationPartsAtOnce = func() int {
 	}
 	return n
 }
+
+// partsLive: per integration unit, the part conversations running; partsAfter: what is to be
+// done once none runs (afterIntegrationParts).
+var (
+	partsLiveMu sync.Mutex
+	partsLive   = map[string]int{}
+	partsAfter  = map[string]func(){}
+)
+
+// afterIntegrationParts runs f once no part conversation of unitID runs — now when none does.
+// 11/30 10:08:49 the integration unit's conversation ended with its five parts running, and the
+// verification of the mirror, the map's gates and the reference's definitions its rows guard were
+// unregistered with it: until 10:18:49 the parts' commands wrote the mirror with none of them.
+func afterIntegrationParts(unitID string, f func()) {
+	partsLiveMu.Lock()
+	if n := partsLive[unitID]; n > 0 {
+		partsAfter[unitID] = f
+		partsLiveMu.Unlock()
+		log.Printf(partsAfterFmt, unitID, n)
+		return
+	}
+	partsLiveMu.Unlock()
+	f()
+}
+
+// cancelAfterIntegrationParts: what afterIntegrationParts held for unitID is not done — a new
+// conversation of the unit registers its own.
+func cancelAfterIntegrationParts(unitID string) {
+	partsLiveMu.Lock()
+	delete(partsAfter, unitID)
+	partsLiveMu.Unlock()
+}
+
+func partLive(unitID string, d int) {
+	partsLiveMu.Lock()
+	partsLive[unitID] += d
+	var f func()
+	if partsLive[unitID] <= 0 {
+		delete(partsLive, unitID)
+		f = partsAfter[unitID]
+		delete(partsAfter, unitID)
+	}
+	partsLiveMu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// %[1]s the unit, %[2]d parts running
+const partsAfterFmt = "dev_from_theorems: integration unit %[1]s: its conversation ended with %[2]d part(s) running — the mirror's verification, the map's gates and the reference's definitions stay registered until they end"
 
 // conversationError: why a conversation ended with the model layer's error exit — its final
 // text from the last error marker on, which doExit writes at the end of it ("" when it did not).

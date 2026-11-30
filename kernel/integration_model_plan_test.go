@@ -930,3 +930,31 @@ func TestAPartGivenAFileOfCopiesIsStartedFirst(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 11/30 10:08:49 the integration unit's conversation ended with its five parts running, and what
+// guarded the mirror was unregistered with it: what is to be done when it ends waits for its parts
+func TestWhatTheUnitsConversationLeavesWaitsForItsParts(t *testing.T) {
+	done := 0
+	partLive("uint_after", 1)
+	partLive("uint_after", 1)
+	afterIntegrationParts("uint_after", func() { done++ })
+	partLive("uint_after", -1)
+	if done != 0 {
+		t.Fatal("done with a part running")
+	}
+	partLive("uint_after", -1)
+	if done != 1 {
+		t.Fatalf("not done once the parts ended: %d", done)
+	}
+	afterIntegrationParts("uint_after", func() { done++ })
+	if done != 2 {
+		t.Fatal("not done at once with no part running")
+	}
+	partLive("uint_after", 1)
+	afterIntegrationParts("uint_after", func() { done++ })
+	cancelAfterIntegrationParts("uint_after") // the unit's next conversation registered its own
+	partLive("uint_after", -1)
+	if done != 2 {
+		t.Fatal("done after a new conversation registered")
+	}
+}

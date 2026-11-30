@@ -691,6 +691,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		if unit.Integration {
 			// a change of its port map is answered at once by the map's gates (port_check_now.go)
 			portReq := r.shown(unit)
+			cancelAfterIntegrationParts(unit.ID)
 			registerPortSymbols(unit.ID, portReq.Symbols)
 			registerPortCheck(unit.ID, func() string {
 				changed, _, err := treeDelta(mirror, base)
@@ -734,9 +735,12 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			Wait(child)
 			waitAbandoned(child, r.repo, unit.ID)
 		})
-		registerMirrorVerify(unit.ID, nil)
-		registerPortCheck(unit.ID, nil)
-		registerPortSymbols(unit.ID, nil)
+		unitID := unit.ID
+		afterIntegrationParts(unitID, func() {
+			registerMirrorVerify(unitID, nil)
+			registerPortCheck(unitID, nil)
+			registerPortSymbols(unitID, nil)
+		})
 		UnregisterPreVerify(role)
 		if m := getMeta(child); m != nil && m.ConvID != "" {
 			convID = m.ConvID
