@@ -844,7 +844,9 @@ func startIntegrationParts(unitID, parent string, parts []string, body string, f
 						log.Printf(integrationPartsGaveUpFmt, unitID, shortID(addr), part, why)
 					}
 				}
-				for len(queue) > 0 && len(running) < atOnce {
+				// read again at each start: the room the server's refusals measure changes while
+				// the parts run (11/30 08:20:27 it widened to 7, the parts kept the 6 read at 07:43:51)
+				for len(queue) > 0 && len(running) < integrationPartsAtOnce() {
 					next := queue[0]
 					queue = queue[1:]
 					if res, ok := start(next); ok {

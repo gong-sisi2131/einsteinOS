@@ -869,3 +869,53 @@ func TestThePartsLeaveTheIntegrationConversationItsPlaceWithNoRoomMeasured(t *te
 		t.Fatalf("parts at once with no room measured: %d, want %d", got, want)
 	}
 }
+
+// 11/30 08:20:27 the room widened while the parts ran, and the parts kept the number read when
+// they were first started: how many run at once is read again each time one is started
+func TestHowManyPartsRunAtOnceIsReadAgainAtEachStart(t *testing.T) {
+	oldFork, oldID, oldWait, oldFinal, oldAt, oldPoll := spawnForkFn, spawnConvID, spawnWaitFn, spawnFinal, integrationPartsAtOnce, integrationPartsPoll
+	defer func() {
+		spawnForkFn, spawnConvID, spawnWaitFn, spawnFinal, integrationPartsAtOnce, integrationPartsPoll = oldFork, oldID, oldWait, oldFinal, oldAt, oldPoll
+	}()
+	var mu sync.Mutex
+	room := 1
+	integrationPartsAtOnce = func() int { mu.Lock(); defer mu.Unlock(); return room }
+	integrationPartsPoll = 10 * time.Millisecond
+	started := 0
+	release := map[int64]chan struct{}{}
+	next := int64(9500)
+	spawnForkFn = func(role, prompt string) (int64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		next++
+		started++
+		release[next] = make(chan struct{}, 1)
+		return next, nil
+	}
+	spawnConvID = func(pid int64) string { return fmt.Sprintf("%08d-0000-0000-0000-00000000000d", pid) }
+	spawnWaitFn = func(pid int64) { mu.Lock(); ch := release[pid]; mu.Unlock(); <-ch }
+	spawnFinal = func(int64) string { return "done" }
+	parent := "aaaabbbb-0000-0000-0000-0000000000d1"
+	RegisterConv(0, parent, "r", "dev_fix_13_uintegration_t", 44)
+	startIntegrationParts("uintegration_t", parent, []string{"a: 1", "b: 2", "c: 3"}, "body\n", nil)
+	mu.Lock()
+	room = 2
+	release[9501] <- struct{}{}
+	mu.Unlock()
+	count := func() int { mu.Lock(); defer mu.Unlock(); return started }
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && count() < 3 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("the widened room was not used: %d started", n)
+	}
+	mu.Lock()
+	for _, ch := range release {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	mu.Unlock()
+}
