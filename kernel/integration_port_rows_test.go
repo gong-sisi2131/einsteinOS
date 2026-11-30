@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"strings"
@@ -952,4 +953,48 @@ func TestThePlansMeasurementReadsTheDevBranchsMaps(t *testing.T) {
 	if got := copiedPartFiles(tree, "uint", files); len(got) != 0 {
 		t.Fatalf("still read after it ended: %q", got)
 	}
+}
+
+// 11/30 02:21:04 the dev branch held the theory with its program facts and 02:22:04 the planner was
+// given the parked tree's: the plan's tree is files with no .git, so origin/<branch> is read in
+// the clone — the theory and the other units' maps as the dev branch holds them
+func TestThePlansTreeReadsTheDevBranchInTheClone(t *testing.T) {
+	clone := t.TempDir()
+	verified := "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_l2_kernel\n"
+	putTree(t, clone, map[string]string{
+		".einsteinOS/theory.md":            "theory with facts\n",
+		".einsteinOS/port/pcd027bc02f.tsv": verified,
+		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_l2_kernel(float* x, int cols, float eps) {}\n",
+		"src/ix_gdn.cu":                    "__global__ void gdn_l2_kernel(float* x, int cols, float eps) {}\n",
+	})
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", clone, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-qm", "dev")
+	git("update-ref", "refs/remotes/origin/dev", "HEAD")
+	putTree(t, clone, map[string]string{
+		".einsteinOS/theory.md":            "theory\n",
+		".einsteinOS/port/pcd027bc02f.tsv": verified + "src/kernels/cuda/gdn.cu\tgdn_l2_kernel\tsrc/ix_gdn.cu\tgdn_l2_kernel\n",
+	})
+	git("checkout", "-qb", "wip")
+	git("commit", "-qam", "parked")
+	tree, theory, done, err := integrationPlanTree(clone, "wip", "dev", "uint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tree)
+	if _, err := os.Stat(path.Join(tree, ".git")); err == nil {
+		t.Fatalf("the plan's tree is a repository here; the test would not show the clone is read")
+	}
+	if string(theory) != "theory with facts\n" {
+		t.Fatalf("theory %q", theory)
+	}
+	if got := copiedPartFiles(tree, "uint", map[string][]string{"gdn": {"src/ix_gdn.cu"}}); len(got) != 1 {
+		t.Fatalf("the parked tree's map read: %q", got)
+	}
+	done()
 }

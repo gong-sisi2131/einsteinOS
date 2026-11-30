@@ -187,12 +187,14 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	if ref == "" {
 		ref = r.branch
 	}
-	tree, err := branchTree(dir, ref)
+	tree, theory, verified, err := integrationPlanTree(dir, ref, r.branch, unit.ID)
 	if err != nil {
 		log.Printf("dev_from_theorems: %s: the branch could not be read for the planner's question on the model (%v)", r.repo, err)
 		return IntegrationModelPlan{}
 	}
 	defer os.RemoveAll(tree)
+	// what other units ported is read as the dev branch holds it, not as this unit's tree has it
+	defer verified()
 	perUnit := e2ePortKernels(tree, unit.ID)
 	if len(perUnit) == 0 {
 		return IntegrationModelPlan{}
@@ -203,10 +205,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 			sources[l.ID] = r.shown(l).Sources
 		}
 	}
-	theory := devBranchTheory(tree, r.branch)
 	treeFiles, treeHas := integrationTreeFiles(tree)
-	// what other units ported is read as the dev branch holds it, not as this unit's tree has it
-	defer withVerifiedMaps(tree, r.branch, tree, unit.ID)()
 	takes := func(a string) bool { return parseIntegrationModelIn(a, ms, perUnit, treeHas).taken() > 0 }
 	planHad := len(r.plan.IntegrationModel)
 	prev := r.plan.IntegrationModel[r.plan.IntegrationModelLast]
@@ -1743,14 +1742,30 @@ func moduleReadsBlock(lines []string) string {
 	return moduleReadsHead + "  " + strings.Join(lines, "\n  ") + "\n"
 }
 
-// devBranchTheory: the theory as the dev branch holds it (origin/<branch> in the clone), where the
+// integrationPlanTree: the tree of ref the plan measures (branchTree, files with no .git), the
+// theory as the dev branch holds it, and the other units' port maps read under the tree as the
+// dev branch holds them until the returned func is called — both read in clone, the dev
+// repository's clone where origin/<branch> is. 11/30 02:21:04 the dev branch was given the theory
+// with its program facts (269288 bytes) and at 02:22:04 the planner was given the tree's
+// (268992 bytes): 9f5c693c and 6eec7e64 read origin/<branch> in the extracted tree, where git
+// finds no repository, so the theory and every other unit's map were the tree's — its map of
+// pcd027bc02f holding the 99 lines the integration's conversations had put in by 11/29 23:10:30.
+func integrationPlanTree(clone, ref, branch, unitID string) (string, []byte, func(), error) {
+	tree, err := branchTree(clone, ref)
+	if err != nil {
+		return "", nil, func() {}, err
+	}
+	return tree, devBranchTheory(clone, tree, branch), withVerifiedMaps(clone, branch, tree, unitID), nil
+}
+
+// devBranchTheory: the theory as the dev branch holds it (origin/<branch> in clone), where the
 // kernel stores it with its program facts, else the tree's copy. 11/29 15:12:33 the planner was
 // given the theory of the tree the integration unit continued from (268992 bytes), not the dev
 // branch's of 14:51:30 (269288 bytes, with the facts theory conversation fa9e36de answered), and
 // none of the facts reached the plan.
-func devBranchTheory(tree, branch string) []byte {
+func devBranchTheory(clone, tree, branch string) []byte {
 	if branch != "" {
-		if out, err := gitIn(tree, "show", "origin/"+branch+":.einsteinOS/theory.md"); err == nil && out != "" {
+		if out, err := gitIn(clone, "show", "origin/"+branch+":.einsteinOS/theory.md"); err == nil && out != "" {
 			return []byte(out)
 		}
 	}
