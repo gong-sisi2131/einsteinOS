@@ -1,6 +1,9 @@
 package claudeweb
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -57,5 +60,31 @@ func TestAGitCommandWhoseOutputGoesToAFileWritesFiles(t *testing.T) {
 		if got := gitCommandWritesFiles(cmd); got != want {
 			t.Errorf("%q: %v, want %v", cmd, got, want)
 		}
+	}
+}
+
+// 11/30 a part's git show of the branch's port map into /tmp/int_start.tsv left the file empty
+// here: git's output went to /dev/null, and the mirror holds no .git
+func TestAGitReadInAMirrorWritesItsOutputWhereTheCommandSendsIt(t *testing.T) {
+	clone, mirror, tmp := t.TempDir(), t.TempDir(), t.TempDir()
+	run := func(dir string, args ...string) {
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	run(clone, "init", "-q", "-b", "dev")
+	os.WriteFile(filepath.Join(clone, "a.tsv"), []byte("row\n"), 0o644)
+	run(clone, "add", ".")
+	run(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+	fn := `__eos_git_dir() { case "$(realpath -m -- "$1")" in '` + mirror + `'|'` + mirror + `'/*) echo '` + clone + `';; esac; }` + "\n"
+	out := filepath.Join(tmp, "int_start.tsv")
+	c := exec.Command("bash", "-c", fn+gitShim+`cd "$1" && git show dev:a.tsv > "$2" && git log --oneline -1 >/dev/null && git push`, "_", mirror, out)
+	if b, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	if b, _ := os.ReadFile(out); string(b) != "row\n" {
+		t.Fatalf("%q", b)
 	}
 }

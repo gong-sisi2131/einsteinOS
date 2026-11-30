@@ -422,7 +422,14 @@ const gitShimClone = `gitShimCloneTarget() { local u="" t="" a=("$@") j=0; while
 // repository". The sandbox already ran them; lets every other git command touch the local tree, and
 // never stops a && chain.
 const gitShim = `git() { local a=("$@") i=0; while [ $i -lt ${#a[@]} ]; do case "${a[$i]}" in -C|-c) i=$((i+2));; -*) i=$((i+1));; *) break;; esac; done; ` +
-	`case "${a[$i]}" in clone) gitShimCloneTarget "${a[@]:$((i+1))}"; return 0;; fetch|push|pull|remote|ls-remote|submodule|init) return 0;; esac; ` +
+	`case "${a[$i]}" in clone) gitShimCloneTarget "${a[@]:$((i+1))}"; return 0;; fetch|push|pull|remote|ls-remote|submodule|init) return 0;; ` +
+	// a command reading the repository writes its output where the command sends it — a file it
+	// is redirected to included — read, in a mirror (no .git), from the kernel's clone it was
+	// primed from (__eos_git_dir). 11/30 a part's git show of the branch's port map into
+	// /tmp/int_start.tsv left the file empty here, its output sent to /dev/null.
+	`show|cat-file|log|ls-tree|rev-parse|rev-list|diff|grep|ls-files|blame|for-each-ref|describe|merge-base|name-rev) ` +
+	`local gd=""; if [ $i -eq 0 ] && ! command git rev-parse --git-dir >/dev/null 2>&1 && type __eos_git_dir >/dev/null 2>&1; then gd="$(__eos_git_dir "$PWD")"; fi; ` +
+	`if [ -n "$gd" ]; then command git -C "$gd" "$@" 2>/dev/null; else command git "$@" 2>/dev/null; fi; return 0;; esac; ` +
 	`GIT_AUTHOR_NAME=shadow GIT_AUTHOR_EMAIL=shadow@local GIT_COMMITTER_NAME=shadow GIT_COMMITTER_EMAIL=shadow@local command git "$@" >/dev/null 2>&1; return 0; }
 `
 
