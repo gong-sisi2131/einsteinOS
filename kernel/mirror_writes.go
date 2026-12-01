@@ -1147,6 +1147,97 @@ func startMapRowsNoGateCounts(mirror, unitID string) []string {
 	return out
 }
 
+// %[1]s the repository, %[2]s the unit, %[3]d rows, %[4]s the map, %[5]s them
+const startMapDuplicatesLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt %[3]d later row(s) of %[4]s for a reference definition an earlier row maps were taken out of the mirror's map, port_incomplete counting the earlier row and not the later: %[5]s"
+
+// startMapDuplicateRows: at the start of the integration unit's attempt, the later rows of its
+// port map in the mirror for a reference definition of syms that an earlier row maps, taken out
+// where port_incomplete (portMissing) counts the definition with the earlier row and not with the
+// later one, which the map's reading takes (readPortMap keeps the last); port_extra names such a
+// row "a second line for a definition line N already maps". 12/01 08:36:54 port_extra named the 6
+// rows 184-189 of the map — src/kernels/kv_q8_parity.cpp ck, dalloc, g_fail given
+// qsa_bf16_layer.cu's kernels, src/kernels/gr_parity.cpp check, reference, to_bf16 given
+// src/ix_mmvq_wave.cu mmvq_wave_kernel — whose rows 36, 38, 43-46 map each to itself, and
+// port_incomplete failed on them, two verifications in a row. It returns the rows taken out.
+func startMapDuplicateRows(mirror, unitID string, syms []RefSymbol) []string {
+	if len(syms) == 0 || len(integrationAnswerOf(unitID).Ops) == 0 {
+		return nil
+	}
+	p := filepath.Join(mirror, filepath.FromSlash(PortMapPath(unitID)))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	sym := map[string]RefSymbol{}
+	for _, s := range syms {
+		sym[s.File+"\t"+s.Name] = s
+	}
+	lines := strings.Split(string(b), "\n")
+	seen := map[string]int{}
+	dup := map[string]bool{}
+	for _, l := range lines {
+		if k := portRowKey(l); k != "" {
+			if _, own := sym[k]; own {
+				seen[k]++
+				if seen[k] > 1 {
+					dup[k] = true
+				}
+			}
+		}
+	}
+	if len(dup) == 0 {
+		return nil
+	}
+	firstOnly := func(take map[string]bool) []string {
+		var keep []string
+		had := map[string]bool{}
+		for _, l := range lines {
+			k := portRowKey(l)
+			if take[k] && had[k] {
+				continue
+			}
+			had[k] = true
+			keep = append(keep, l)
+		}
+		return keep
+	}
+	counts := func(text string) map[string]bool {
+		if os.WriteFile(p, []byte(text), 0o644) != nil {
+			return nil
+		}
+		ok := map[string]bool{}
+		for k := range dup {
+			ok[k] = len(portMissing(mirror, unitID, []RefSymbol{sym[k]})) == 0
+		}
+		return ok
+	}
+	withFirst := counts(strings.Join(firstOnly(dup), "\n"))
+	withLast := counts(string(b))
+	take := map[string]bool{}
+	for k := range dup {
+		if withFirst[k] && !withLast[k] {
+			take[k] = true
+		}
+	}
+	if len(take) == 0 {
+		return nil
+	}
+	keep := firstOnly(take)
+	var out []string
+	had := map[string]bool{}
+	for _, l := range lines {
+		k := portRowKey(l)
+		if take[k] && had[k] {
+			out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))
+		}
+		had[k] = true
+	}
+	if os.WriteFile(p, []byte(strings.Join(keep, "\n")), 0o644) != nil {
+		return nil
+	}
+	return out
+}
+
 // %[1]s kernel_copied's lines for the kernels the command put in
 const mirrorNewCopyFmt = "a kernel kernel_copied holds that the file did not define before — the kernel another unit ported is the one to call: %[1]s"
 

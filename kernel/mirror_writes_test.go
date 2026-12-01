@@ -1147,3 +1147,29 @@ func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
 		t.Fatalf("%q %q", got, gone)
 	}
 }
+
+// 12/01 08:36:54 port_extra named the map's rows 184-189 — src/kernels/kv_q8_parity.cpp ck given
+// qsa_bf16_layer.cu qsa_bf16_qk_norm_kernel among them — whose definitions rows 44 and on map each
+// to itself, and port_incomplete failed on them: at an attempt's start a later row for a
+// definition an earlier row maps is taken out where port_incomplete counts the earlier and not
+// the later; a later row it counts, or one alone, is kept
+func TestAnAttemptStartsWithNoLaterRowPortIncompleteDoesNotCount(t *testing.T) {
+	defer delete(integrationAnswers, "uint")
+	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight"}}}
+	dir := t.TempDir()
+	pm := ".einsteinOS/port/uint.tsv"
+	self := "src/kernels/kv_q8_parity.cpp\tck\tsrc/kernels/kv_q8_parity.cpp\tck"
+	later := "src/kernels/kv_q8_parity.cpp\tck\tsrc/kernels/gpu/qsa_bf16_layer.cu\tqsa_bf16_qk_norm_kernel"
+	alone := "src/kernels/kv_q8_parity.cpp\tdalloc\tsrc/kernels/gpu/qsa_bf16_layer.cu\tqsa_mrope_step_kernel"
+	putTree(t, dir, map[string]string{
+		pm:                                  self + "\n" + alone + "\n" + later + "\n",
+		"src/kernels/kv_q8_parity.cpp":      "static bool ck(int r) { return r == 0; }\nvoid* dalloc(int n) { return nullptr; }\nint main() { return ck(0) ? 0 : 1; }\n",
+		"src/kernels/gpu/qsa_bf16_layer.cu": "__global__ void qsa_mrope_step_kernel(float* q) {}\n",
+	})
+	syms := []RefSymbol{{File: "src/kernels/kv_q8_parity.cpp", Name: "ck", Kind: "func"}, {File: "src/kernels/kv_q8_parity.cpp", Name: "dalloc", Kind: "func"}}
+	gone := startMapDuplicateRows(dir, "uint", syms)
+	got, _ := os.ReadFile(filepath.Join(dir, pm))
+	if string(got) != self+"\n"+alone+"\n" || len(gone) != 1 || !strings.Contains(gone[0], "qsa_bf16_qk_norm_kernel") {
+		t.Fatalf("%q %q", got, gone)
+	}
+}

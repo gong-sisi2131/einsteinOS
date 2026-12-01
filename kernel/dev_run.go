@@ -699,6 +699,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			if gone := startMapRowsNoGateCounts(mirror, unit.ID); len(gone) > 0 {
 				log.Printf(startMapRowsLogFmt, r.repo, unit.ID, len(gone), PortMapPath(unit.ID), strings.Join(gone, "; "))
 			}
+			if gone := startMapDuplicateRows(mirror, unit.ID, portReq.Symbols); len(gone) > 0 {
+				log.Printf(startMapDuplicatesLogFmt, r.repo, unit.ID, len(gone), PortMapPath(unit.ID), strings.Join(gone, "; "))
+			}
 			registerPortCheck(unit.ID, func() string {
 				changed, _, err := treeDelta(mirror, base)
 				if err != nil {
