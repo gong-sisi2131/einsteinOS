@@ -1091,10 +1091,19 @@ func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, d
 
 // rowsNoGateCounts: the integration unit's map text with its rows no gate counts taken out —
 // column 1 and 2 neither one of refs (the unit's reference definitions), nor missing:<group> of
-// a group the planner's missing lines give, nor a reference kernel another unit's map in ws ports
-// — and those rows, each as "<col1> <col2> <col3> <col4>"; a line of held is kept as it is.
+// a group the planner's missing lines give, nor in column 2 the name of a reference kernel another
+// unit's map in ws ports (kernel_unported's count) — and those rows, each as "<col1> <col2> <col3> <col4>"; a line of held is kept as it is.
 func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held map[string]bool) (string, []string) {
 	ported := integrationPortedRefs(ws, unitID)
+	// kernel_unported counts a row by its column 2 alone — a reference kernel another unit's map
+	// ports, whatever reference file column 1 names: 12/01 06:04:38 the attempt's start took out
+	// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid_kernel and 13 rows
+	// like it, and kernel_unported named 13 files at 06:43:25, 9 at 02:42:40
+	portedName := map[string]bool{}
+	for k := range ported {
+		_, name, _ := strings.Cut(k, "\t")
+		portedName[name] = true
+	}
 	var keep, out []string
 	for _, l := range strings.Split(text, "\n") {
 		k := portRowKey(l)
@@ -1102,9 +1111,8 @@ func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held
 			keep = append(keep, l)
 			continue
 		}
-		col1, _, _ := strings.Cut(k, "\t")
-		_, isPorted := ported[k]
-		if refs[k] || isPorted || plannerMissingRow(unitID, col1) {
+		col1, col2, _ := strings.Cut(k, "\t")
+		if refs[k] || portedName[col2] || plannerMissingRow(unitID, col1) {
 			keep = append(keep, l)
 			continue
 		}

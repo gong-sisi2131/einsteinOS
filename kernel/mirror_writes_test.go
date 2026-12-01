@@ -1132,8 +1132,9 @@ func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
 	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
 	ported := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"
 	missing := "missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_embed.cu\tembed_rows_kernel"
+	byName := "src/kernels/gdn_parity.cpp\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel" // kernel_unported counts it (06:04:38)
 	putTree(t, dir, map[string]string{
-		pm: own + "\n" + ported + "\n" + missing + "\n" +
+		pm: own + "\n" + ported + "\n" + missing + "\n" + byName + "\n" +
 			"tests/k39_integration/gdn_parity.cu\ttest_ix_gdn_step\tsrc/ix_gdn.cu\tgdn_step_kernel\n" +
 			"src/kernels/gdn_parity.cpp\tbeta_sigmoid\tsrc/ilu_gdn_prep.cu\tbeta_sigmoid_kernel\n",
 		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
@@ -1142,7 +1143,7 @@ func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
 	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
 	gone := startMapRowsNoGateCounts(dir, "uint")
 	got, _ := os.ReadFile(filepath.Join(dir, pm))
-	if string(got) != own+"\n"+ported+"\n"+missing+"\n" || len(gone) != 2 {
+	if string(got) != own+"\n"+ported+"\n"+missing+"\n"+byName+"\n" || len(gone) != 2 {
 		t.Fatalf("%q %q", got, gone)
 	}
 }
