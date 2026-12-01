@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -185,7 +186,7 @@ func TestARefusedMissingRowIsGivenThePlannersGroups(t *testing.T) {
 		".einsteinOS/port/uint.tsv": "missing:router_top10_kernel\t-\tsrc/ix_router_top10_wave.cu\trouter_top10_wave_kernel\n" +
 			"missing:model.language_model.layers.{i}.mlp.experts.gate_up_proj\t-\tsrc/ix_moe.cu\tmoe_kernel\n",
 		"src/ix_router_top10_wave.cu": "__global__ void router_top10_wave_kernel(float* x) {}\n",
-		"src/ix_moe.cu":               "__global__ void moe_kernel(const float* gate_up_proj, float* x) {}\n",
+		"src/ix_moe.cu":               "__global__ void moe_kernel(const float* w, float* x) {}\nvoid moe(L& l) { moe_kernel<<<1, 1>>>(l.gate_up_proj, l.x); }\n",
 	})
 	files, refused := integrationPortFiles(ws, "uint", readPortMap(ws, "uint"))
 	if !files["src/ix_moe.cu"] {
@@ -1058,6 +1059,8 @@ func TestAMissingRowCountsOnlyWhereItsGroupIsNamed(t *testing.T) {
 		"src/kernels/gpu/shared_expert_k.cu": "__global__ void rows_dot_kernel(const uint16_t* w, float* y) {}\n",
 		"src/core/layer.cpp":                 "void shared(L& l) { rows_dot_kernel<<<1, 1>>>(l.w.down_proj, l.y); }\n",
 	})
+	// 11:56:45 a name used nowhere, written into the kernel's file, is no tensor given to it
+	os.WriteFile(filepath.Join(ws, "src/kernels/gpu/gdn_bf16_layer.cu"), []byte("__global__ void gdn_ssm_norm_bf16w_kernel(float* x) {}\nstatic constexpr int _pk_cov_gate_proj = 0;\n"), 0o644)
 	files, refused := integrationPortFiles(ws, "uint", readPortMap(ws, "uint"))
 	if !files["src/kernels/gpu/shared_expert_k.cu"] || files["src/kernels/gpu/qsa_bf16_layer.cu"] || files["src/kernels/gpu/gdn_bf16_layer.cu"] {
 		t.Fatalf("%v", files)

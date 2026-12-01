@@ -1424,8 +1424,8 @@ func groupOwnName(group string) string {
 // portSourceExt: the files whose text groupNamedFor reads.
 var portSourceExt = map[string]bool{".cu": true, ".cuh": true, ".cpp": true, ".cc": true, ".c": true, ".hpp": true, ".h": true}
 
-// groupNamedFor: whether the group's own name is in the kernel's file or in a file of ws naming
-// the kernel, comments aside — where the kernel is given the group's tensor. named caches each
+// groupNamedFor: whether the group's own name is given to the kernel — in the arguments of a
+// launch or call of it, or of a call of a function launching it, comments and strings aside. named caches each
 // source file's text across the rows of one map; it is filled at the first call. A kernel's file
 // that is no readable source is not judged. It returns the own name looked for.
 func groupNamedFor(ws, group, file, kernel string, named *map[string]string) (string, bool) {
@@ -1460,15 +1460,103 @@ func groupNamedFor(ws, group, file, kernel string, named *map[string]string) (st
 			return nil
 		})
 	}
-	text, has := (*named)[file]
-	if !has || strings.Contains(text, own) {
+	if _, has := (*named)[file]; !has {
 		return own, true // a file that cannot be read is not judged here
 	}
-	k := symbolBase(kernel)
-	for _, t := range *named {
-		if strings.Contains(t, k) && strings.Contains(t, own) {
-			return own, true
+	// the group's own name given to the kernel: in the arguments of a launch or call of it, or of
+	// a call of a function that launches it — not anywhere in a file. 12/01 11:56:45 the unit's
+	// conversation, "Add non-comment code tokens containing the own name", wrote
+	// static constexpr int _pk_cov_down_proj = 0; into src/kernels/gpu/moe_bf16_layer.cu and six
+	// other files, names used nowhere
+	return own, groupInCallArgs(*named, symbolBase(kernel), own, 1)
+}
+
+var (
+	// a function definition: its name, its parameters, the opening brace
+	funcDefRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{`)
+	notFunc   = map[string]bool{"if": true, "for": true, "while": true, "switch": true, "catch": true, "return": true, "sizeof": true}
+)
+
+// groupInCallArgs: whether own is in the arguments of a launch (callee<<<…>>>(…)) or call
+// (callee(…)) of callee in the source texts (comments and strings already out), or — depth more
+// levels up — in the arguments of a call of a function whose body launches or calls it. A
+// definition or declaration of callee is no call.
+func groupInCallArgs(texts map[string]string, callee, own string, depth int) bool {
+	callRe := regexp.MustCompile(`\b` + regexp.QuoteMeta(callee) + `\s*(?:<<<[^;]*?>>>)?\s*\(`)
+	for _, t := range texts {
+		for _, m := range callRe.FindAllStringIndex(t, -1) {
+			if callIsDeclaration(t, m[0]) {
+				continue
+			}
+			open := m[1] - 1
+			close := matchParen(t, open)
+			if close < 0 {
+				continue
+			}
+			if after := strings.TrimLeft(t[close+1:], " \t\r\n"); strings.HasPrefix(after, "{") {
+				continue // a definition
+			}
+			if strings.Contains(t[open+1:close], own) {
+				return true
+			}
+			if depth > 0 {
+				if f := enclosingFunc(t, m[0]); f != "" && f != callee && groupInCallArgs(texts, f, own, depth-1) {
+					return true
+				}
+			}
 		}
 	}
-	return own, false
+	return false
+}
+
+// callIsDeclaration: whether the name at i is declared there (a type or qualifier before it), not
+// called.
+func callIsDeclaration(t string, i int) bool {
+	j := i - 1
+	for j >= 0 && (t[j] == ' ' || t[j] == '\t') {
+		j--
+	}
+	if j < 0 {
+		return false
+	}
+	c := t[j]
+	if c == '*' || c == '&' {
+		return true
+	}
+	if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+		k := j
+		for k >= 0 && (t[k] == '_' || (t[k] >= 'a' && t[k] <= 'z') || (t[k] >= 'A' && t[k] <= 'Z') || (t[k] >= '0' && t[k] <= '9')) {
+			k--
+		}
+		return t[k+1:j+1] != "return"
+	}
+	return false
+}
+
+// matchParen: the index of the parenthesis closing the one at open, -1 if none.
+func matchParen(t string, open int) int {
+	d := 0
+	for i := open; i < len(t); i++ {
+		switch t[i] {
+		case '(':
+			d++
+		case ')':
+			d--
+			if d == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// enclosingFunc: the name of the last function defined before i in t ("" if none).
+func enclosingFunc(t string, i int) string {
+	name := ""
+	for _, m := range funcDefRe.FindAllStringSubmatchIndex(t[:i], -1) {
+		if n := t[m[2]:m[3]]; !notFunc[n] {
+			name = n
+		}
+	}
+	return name
 }
