@@ -126,7 +126,10 @@ func loadConvRoomLocked() {
 	if json.Unmarshal(b, &sv) != nil || sv.Room <= 0 || time.Since(sv.Refused) > convRoomKeep {
 		return
 	}
-	convRoom, convRoomSince, convRoomRefused = sv.Room, sv.Refused, sv.Refused
+	// the time before the restart, when none of this run's conversations ran, gave no place
+	// back: 12/01 05:49:29 a room of 5 refused 1h2m before became 11 at once, and 06:09:57 the
+	// server refused a conversation with 6 running
+	convRoom, convRoomSince, convRoomRefused = sv.Room, time.Now(), sv.Refused
 	log.Printf("conv_room: %d conversations at once, as the server refused more %v ago before this restart", sv.Room, time.Since(sv.Refused).Round(time.Minute))
 }
 

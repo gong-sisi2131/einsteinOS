@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -138,5 +140,26 @@ func TestARefusalPastTheRoomLeavesTheRoom(t *testing.T) {
 	convRoomMu.Unlock()
 	if room != 3 {
 		t.Fatalf("a refusal within the room left it %d", room)
+	}
+}
+
+// 12/01 05:49:29 a restart read a room of 5 refused 1h2m before and gave six places back at once —
+// 11 at once — and 06:09:57 the server refused a conversation with 6 running: the time before a
+// restart gives no place back
+func TestARestartGivesNoPlaceBackForTheTimeBeforeIt(t *testing.T) {
+	old := convRoomFile
+	p := filepath.Join(t.TempDir(), "conv_room.json")
+	convRoomFile = func() string { return p }
+	t.Cleanup(func() { convRoomFile = old; ResetConversationRoom() })
+	b, _ := json.Marshal(convRoomSaved{Room: 5, Refused: time.Now().Add(-62 * time.Minute)})
+	os.WriteFile(p, b, 0o600)
+	convRoomMu.Lock()
+	convRoom, convRoomSince, convRoomLoaded = 0, time.Time{}, false
+	loadConvRoomLocked()
+	widenLocked()
+	got := convRoom
+	convRoomMu.Unlock()
+	if got != 5 {
+		t.Fatalf("room %d after the restart", got)
 	}
 }
