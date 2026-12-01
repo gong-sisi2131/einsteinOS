@@ -163,3 +163,25 @@ func TestARestartGivesNoPlaceBackForTheTimeBeforeIt(t *testing.T) {
 		t.Fatalf("room %d after the restart", got)
 	}
 }
+
+// 12/01 06:45:32 the wait before a place is given back was 40m; the restart at 07:44:28 began from
+// 10m, and the place given back at 07:55:01 was refused at 08:08:59: a restart keeps the wait
+func TestARestartKeepsTheWaitTheRefusalsMade(t *testing.T) {
+	old := convRoomFile
+	p := filepath.Join(t.TempDir(), "conv_room.json")
+	convRoomFile = func() string { return p }
+	t.Cleanup(func() { convRoomFile = old; ResetConversationRoom() })
+	convRoomMu.Lock()
+	convRoom, convRoomRefused, convRoomQuietCur = 5, time.Now().Add(-59*time.Minute), 40*time.Minute
+	saveConvRoomLocked()
+	convRoom, convRoomSince, convRoomQuietCur, convRoomLoaded = 0, time.Time{}, 0, false
+	loadConvRoomLocked()
+	wait := convRoomQuietNow()
+	convRoomSince = time.Now().Add(-11 * time.Minute)
+	widenLocked()
+	got := convRoom
+	convRoomMu.Unlock()
+	if wait != 40*time.Minute || got != 5 {
+		t.Fatalf("wait %v, room %d 11m after the restart", wait, got)
+	}
+}

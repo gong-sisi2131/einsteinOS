@@ -94,6 +94,10 @@ const convRoomKeep = 2 * time.Hour
 type convRoomSaved struct {
 	Room    int       `json:"room"`
 	Refused time.Time `json:"refused"`
+	// the wait before a place is given back, as the refusals had made it (0: the base): 12/01
+	// 06:45:32 it was 40m; the restart at 07:44:28 began from 10m, a place given back at 07:55:01
+	// was refused at 08:08:59 with 6 running
+	Wait time.Duration `json:"wait,omitempty"`
 }
 
 func saveConvRoomLocked() {
@@ -101,7 +105,7 @@ func saveConvRoomLocked() {
 	if p == "" || convRoom <= 0 {
 		return
 	}
-	b, _ := json.Marshal(convRoomSaved{Room: convRoom, Refused: convRoomRefused})
+	b, _ := json.Marshal(convRoomSaved{Room: convRoom, Refused: convRoomRefused, Wait: convRoomQuietCur})
 	os.MkdirAll(filepath.Dir(p), 0o700)
 	os.WriteFile(p, b, 0o600)
 }
@@ -129,8 +133,8 @@ func loadConvRoomLocked() {
 	// the time before the restart, when none of this run's conversations ran, gave no place
 	// back: 12/01 05:49:29 a room of 5 refused 1h2m before became 11 at once, and 06:09:57 the
 	// server refused a conversation with 6 running
-	convRoom, convRoomSince, convRoomRefused = sv.Room, time.Now(), sv.Refused
-	log.Printf("conv_room: %d conversations at once, as the server refused more %v ago before this restart", sv.Room, time.Since(sv.Refused).Round(time.Minute))
+	convRoom, convRoomSince, convRoomRefused, convRoomQuietCur = sv.Room, time.Now(), sv.Refused, sv.Wait
+	log.Printf("conv_room: %d conversations at once, as the server refused more %v ago before this restart; the next place is given after %v", sv.Room, time.Since(sv.Refused).Round(time.Minute), convRoomQuietNow())
 }
 
 // %[1]d running, %[2]d the room, %[3]v the wait now
