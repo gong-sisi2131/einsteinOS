@@ -176,7 +176,9 @@ func offPathParts(ms ModelShape, parts []string) (keep []string, off []string) {
 			if not[t] || skip[t] {
 				continue
 			}
-			if regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(t) + `([^A-Za-z0-9_]|$)`).MatchString(text) {
+			// in any case: 12/01 03:43:26 the part mtp_drafter was started, its text writing
+			// "MTP draft layer" and no other name of the model
+			if regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(t) + `([^A-Za-z0-9_]|$)`).MatchString(text) {
 				out = append(out, t)
 			}
 		}

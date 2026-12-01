@@ -69,6 +69,11 @@ func TestPartsNamingOnlyTensorsOffTheTextPathAreNotStarted(t *testing.T) {
 	if keep, off := offPathParts(ms, []string{"prefill_kernels: runs the prompt's attn kernels over all its positions at once", "prefill_chunk: splits the prompt into blocks of 512 positions", "mtp_drafter: runs mtp with pre_fc_norm_embedding and fc"}); len(keep) != 2 || len(off) != 1 || !strings.HasPrefix(off[0], "mtp_drafter (names ") {
 		t.Fatalf("%v %v", keep, off)
 	}
+	// a name in another case is the name: 12/01 03:43:26 mtp_drafter, writing "MTP draft layer",
+	// was started
+	if keep, off := offPathParts(ms, []string{"mtp_drafter: MTP draft layer — forward pass with probability-gated chain, chunked prefill"}); len(keep) != 0 || len(off) != 1 {
+		t.Fatalf("%v %v", keep, off)
+	}
 	// a model whose config counts no layered root has no path measured: every part stays
 	ms.Config = map[string]any{}
 	if keep, off := offPathParts(ms, parts); len(keep) != len(parts) || off != nil {
