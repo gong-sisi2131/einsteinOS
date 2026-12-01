@@ -186,8 +186,10 @@ const (
 	// the groups themselves are given once, after the rows (gateKernelUnportedGroupsFmt): 11/26
 	// 09:49:16 each of 168 refused rows carried the same list, the gate text came to 14355 bytes
 	// and the conversation was shown 8000 of them
-	portMissingOffFmt    = " (the planner's missing lines give this group, and it is off the model's text path, where no part is started)"
-	portMissingGroupsFmt = " (no missing line of the planner's names this group; its %[1]d missing line(s) name the groups given after the rows)"
+	portMissingOffFmt = " (the planner's missing lines give this group, and it is off the model's text path, where no part is started)"
+	// %[1]s the group's own name, %[2]s the kernel's file
+	portMissingUnnamedFmt = " (%[1]s, the group's own name, is in neither %[2]s nor any file naming the kernel, comments aside)"
+	portMissingGroupsFmt  = " (no missing line of the planner's names this group; its %[1]d missing line(s) name the groups given after the rows)"
 	// %[1]s the file, %[2]s the rows counting for it
 	portRowCountsFmt = "; column 2 is the reference's function another unit's port map ports as a kernel — the reference kernels the units ported into %[1]s are given after the rows"
 	// %[1]s the file, %[2]s the missing prefix
@@ -524,6 +526,7 @@ func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string
 		kernels[e.file][symbolBase(e.name)] = true
 	}
 	var refused []string
+	var named map[string]string // source file -> its text, comments aside (groupNamedFor)
 	for _, e := range pm {
 		switch {
 		case strings.HasPrefix(e.refFile, integrationMissingPrefix):
@@ -536,6 +539,16 @@ func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string
 				// written under groups of the vision encoder
 				refused = append(refused, e.refFile+" → "+e.file+" "+e.name+portMissingOffFmt)
 			case missing[g]:
+				if name, ok := groupNamedFor(ws, g, e.file, e.name, &named); !ok {
+					// the group read where the kernel is: 12/01 02:10 the map held
+					// missing:model.language_model.embed_tokens.weight for qsa_mrope_step_kernel,
+					// qsa_bf16_qk_norm_kernel and qsa_kv_append_kernel of qsa_bf16_layer.cu and
+					// missing:…mlp.shared_expert.gate_proj.weight for gdn_ssm_norm_bf16w_kernel of
+					// gdn_bf16_layer.cu, eleven rows each counting for a kernel no file of which
+					// names its group
+					refused = append(refused, e.refFile+" → "+e.file+" "+e.name+fmt.Sprintf(portMissingUnnamedFmt, name, e.file))
+					break
+				}
 				count(e)
 			default:
 				// which groups there are: 11/25 23:05:05 220 rows did not count, the conversation
@@ -1391,4 +1404,71 @@ func writeVerifiedMapsTo(clone, branch, ws, dir, unitID string) int {
 		}
 	}
 	return n
+}
+
+// groupOwnName: a tensor group's own name — its last name that is not weight or bias
+// (embed_tokens of model.language_model.embed_tokens.weight, down_proj of
+// ….mlp.shared_expert.down_proj.weight).
+func groupOwnName(group string) string {
+	parts := strings.Split(group, ".")
+	for i := len(parts) - 1; i >= 0; i-- {
+		switch parts[i] {
+		case "weight", "bias", "{i}", "":
+			continue
+		}
+		return parts[i]
+	}
+	return ""
+}
+
+// portSourceExt: the files whose text groupNamedFor reads.
+var portSourceExt = map[string]bool{".cu": true, ".cuh": true, ".cpp": true, ".cc": true, ".c": true, ".hpp": true, ".h": true}
+
+// groupNamedFor: whether the group's own name is in the kernel's file or in a file of ws naming
+// the kernel, comments aside — where the kernel is given the group's tensor. named caches each
+// source file's text across the rows of one map; it is filled at the first call. A kernel's file
+// that is no readable source is not judged. It returns the own name looked for.
+func groupNamedFor(ws, group, file, kernel string, named *map[string]string) (string, bool) {
+	own := groupOwnName(group)
+	if own == "" {
+		return own, true
+	}
+	if *named == nil {
+		*named = map[string]string{}
+		filepath.WalkDir(ws, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if n := d.Name(); n == ".git" || n == "build" || n == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !portSourceExt[filepath.Ext(p)] {
+				return nil
+			}
+			if info, err := d.Info(); err != nil || info.Size() > mirrorKeepMax {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return nil
+			}
+			rel, _ := filepath.Rel(ws, p)
+			(*named)[filepath.ToSlash(rel)] = stripCComments(string(b))
+			return nil
+		})
+	}
+	text, has := (*named)[file]
+	if !has || strings.Contains(text, own) {
+		return own, true // a file that cannot be read is not judged here
+	}
+	k := symbolBase(kernel)
+	for _, t := range *named {
+		if strings.Contains(t, k) && strings.Contains(t, own) {
+			return own, true
+		}
+	}
+	return own, false
 }

@@ -185,7 +185,7 @@ func TestARefusedMissingRowIsGivenThePlannersGroups(t *testing.T) {
 		".einsteinOS/port/uint.tsv": "missing:router_top10_kernel\t-\tsrc/ix_router_top10_wave.cu\trouter_top10_wave_kernel\n" +
 			"missing:model.language_model.layers.{i}.mlp.experts.gate_up_proj\t-\tsrc/ix_moe.cu\tmoe_kernel\n",
 		"src/ix_router_top10_wave.cu": "__global__ void router_top10_wave_kernel(float* x) {}\n",
-		"src/ix_moe.cu":               "__global__ void moe_kernel(float* x) {}\n",
+		"src/ix_moe.cu":               "__global__ void moe_kernel(const float* gate_up_proj, float* x) {}\n",
 	})
 	files, refused := integrationPortFiles(ws, "uint", readPortMap(ws, "uint"))
 	if !files["src/ix_moe.cu"] {
@@ -1034,5 +1034,37 @@ func TestOtherUnitsMapsAreWrittenAsTheDevBranchHoldsThem(t *testing.T) {
 	}
 	if left := otherMapsChanged(clone, mirror, "einsteinOS/dev", "uint"); len(left) != 0 {
 		t.Fatalf("after: %q", left)
+	}
+}
+
+// 12/01 02:10 the map held missing:model.language_model.embed_tokens.weight for three kernels of
+// qsa_bf16_layer.cu and missing:…shared_expert.gate_proj.weight for gdn_ssm_norm_bf16w_kernel of
+// gdn_bf16_layer.cu: a missing:<group> row counts only where its group's own name is read — in
+// the kernel's file, or in a file naming the kernel, comments aside
+func TestAMissingRowCountsOnlyWhereItsGroupIsNamed(t *testing.T) {
+	defer delete(integrationAnswers, "uint")
+	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{
+		{Group: "model.language_model.embed_tokens.weight", What: "embedding"},
+		{Group: "model.language_model.layers.{i}.mlp.shared_expert.gate_proj.weight", What: "shared expert"},
+		{Group: "model.language_model.layers.{i}.mlp.shared_expert.down_proj.weight", What: "shared expert"},
+	}}
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/uint.tsv": "missing:model.language_model.embed_tokens.weight\tqsa_mrope_step\tsrc/kernels/gpu/qsa_bf16_layer.cu\tqsa_mrope_step_kernel\n" +
+			"missing:model.language_model.layers.{i}.mlp.shared_expert.gate_proj.weight\tgdn_ssm_norm_bf16w\tsrc/kernels/gpu/gdn_bf16_layer.cu\tgdn_ssm_norm_bf16w_kernel\n" +
+			"missing:model.language_model.layers.{i}.mlp.shared_expert.down_proj.weight\trows_dot\tsrc/kernels/gpu/shared_expert_k.cu\trows_dot_kernel\n",
+		"src/kernels/gpu/qsa_bf16_layer.cu":  "// embed_tokens is read by the loader\n__global__ void qsa_mrope_step_kernel(float* q) {}\n",
+		"src/kernels/gpu/gdn_bf16_layer.cu":  "__global__ void gdn_ssm_norm_bf16w_kernel(float* x) {}\n",
+		"src/kernels/gpu/shared_expert_k.cu": "__global__ void rows_dot_kernel(const uint16_t* w, float* y) {}\n",
+		"src/core/layer.cpp":                 "void shared(L& l) { rows_dot_kernel<<<1, 1>>>(l.w.down_proj, l.y); }\n",
+	})
+	files, refused := integrationPortFiles(ws, "uint", readPortMap(ws, "uint"))
+	if !files["src/kernels/gpu/shared_expert_k.cu"] || files["src/kernels/gpu/qsa_bf16_layer.cu"] || files["src/kernels/gpu/gdn_bf16_layer.cu"] {
+		t.Fatalf("%v", files)
+	}
+	all := strings.Join(refused, "\n")
+	if !strings.Contains(all, "qsa_mrope_step_kernel (embed_tokens, the group's own name, is in neither src/kernels/gpu/qsa_bf16_layer.cu nor any file naming the kernel, comments aside)") ||
+		!strings.Contains(all, "gdn_ssm_norm_bf16w_kernel (gate_proj, the group's own name,") {
+		t.Fatal(all)
 	}
 }
