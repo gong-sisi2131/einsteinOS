@@ -1082,9 +1082,21 @@ func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, d
 	for _, l := range strings.Split(string(was), "\n") {
 		held[l] = true
 	}
-	ported := integrationPortedRefs(u.dir, u.unit)
+	keep, out := rowsNoGateCounts(u.dir, u.unit, refs, string(now), held)
+	if len(out) == 0 || os.WriteFile(p, []byte(keep), 0o644) != nil {
+		return nil
+	}
+	return out
+}
+
+// rowsNoGateCounts: the integration unit's map text with its rows no gate counts taken out —
+// column 1 and 2 neither one of refs (the unit's reference definitions), nor missing:<group> of
+// a group the planner's missing lines give, nor a reference kernel another unit's map in ws ports
+// — and those rows, each as "<col1> <col2> <col3> <col4>"; a line of held is kept as it is.
+func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held map[string]bool) (string, []string) {
+	ported := integrationPortedRefs(ws, unitID)
 	var keep, out []string
-	for _, l := range strings.Split(string(now), "\n") {
+	for _, l := range strings.Split(text, "\n") {
 		k := portRowKey(l)
 		if k == "" || held[l] {
 			keep = append(keep, l)
@@ -1092,13 +1104,36 @@ func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, d
 		}
 		col1, _, _ := strings.Cut(k, "\t")
 		_, isPorted := ported[k]
-		if refs[k] || isPorted || plannerMissingRow(u.unit, col1) {
+		if refs[k] || isPorted || plannerMissingRow(unitID, col1) {
 			keep = append(keep, l)
 			continue
 		}
 		out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))
 	}
-	if len(out) == 0 || os.WriteFile(p, []byte(strings.Join(keep, "\n")), 0o644) != nil {
+	return strings.Join(keep, "\n"), out
+}
+
+// %[1]s the repository, %[2]s the unit, %[3]d rows, %[4]s the map, %[5]s them
+const startMapRowsLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt %[3]d row(s) of %[4]s that no gate counts were taken out of the mirror's map: %[5]s"
+
+// startMapRowsNoGateCounts: at the start of the integration unit's attempt, the rows of its port
+// map in the mirror that no gate counts, taken out — the map the attempt continues from holds
+// rows conversations of earlier attempts put in, which a command of this one would not be let
+// keep (takeOutUncountedRows). 12/01 04:09:24 the attempt continued from the tree parked at
+// 02:42:44 failed port_extra on the same 34 rows and port_ref_file_unknown on the same
+// tests/k39_integration/gdn_parity.cu rows. It returns the rows taken out.
+func startMapRowsNoGateCounts(mirror, unitID string) []string {
+	refs := portMapRefSymbols(unitID)
+	if len(refs) == 0 || len(integrationAnswerOf(unitID).Ops) == 0 {
+		return nil
+	}
+	p := filepath.Join(mirror, filepath.FromSlash(PortMapPath(unitID)))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	keep, out := rowsNoGateCounts(mirror, unitID, refs, string(b), nil)
+	if len(out) == 0 || os.WriteFile(p, []byte(keep), 0o644) != nil {
 		return nil
 	}
 	return out

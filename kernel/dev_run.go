@@ -695,6 +695,10 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			portReq := r.shown(unit)
 			cancelAfterIntegrationParts(unit.ID)
 			registerPortSymbols(unit.ID, portReq.Symbols)
+			// the map continued from holds no row no gate counts (mirror_writes.go)
+			if gone := startMapRowsNoGateCounts(mirror, unit.ID); len(gone) > 0 {
+				log.Printf(startMapRowsLogFmt, r.repo, unit.ID, len(gone), PortMapPath(unit.ID), strings.Join(gone, "; "))
+			}
 			registerPortCheck(unit.ID, func() string {
 				changed, _, err := treeDelta(mirror, base)
 				if err != nil {

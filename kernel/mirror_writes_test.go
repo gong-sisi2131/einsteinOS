@@ -1119,3 +1119,30 @@ func TestRowsNoGateCountsAreNotKept(t *testing.T) {
 		t.Fatal(said)
 	}
 }
+
+// 12/01 04:09:24 the attempt continued from the tree parked at 02:42:44 failed port_extra on the
+// same 34 rows and port_ref_file_unknown on the same rows: at the start of an attempt the rows of
+// the map no gate counts are taken out, the rows a gate counts kept
+func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
+	defer registerPortSymbols("uint", nil)
+	defer delete(integrationAnswers, "uint")
+	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight", What: "embedding"}}}
+	dir := t.TempDir()
+	pm := ".einsteinOS/port/uint.tsv"
+	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
+	ported := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"
+	missing := "missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_embed.cu\tembed_rows_kernel"
+	putTree(t, dir, map[string]string{
+		pm: own + "\n" + ported + "\n" + missing + "\n" +
+			"tests/k39_integration/gdn_parity.cu\ttest_ix_gdn_step\tsrc/ix_gdn.cu\tgdn_step_kernel\n" +
+			"src/kernels/gdn_parity.cpp\tbeta_sigmoid\tsrc/ilu_gdn_prep.cu\tbeta_sigmoid_kernel\n",
+		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
+		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_step_kernel(float* s) {}\n",
+	})
+	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
+	gone := startMapRowsNoGateCounts(dir, "uint")
+	got, _ := os.ReadFile(filepath.Join(dir, pm))
+	if string(got) != own+"\n"+ported+"\n"+missing+"\n" || len(gone) != 2 {
+		t.Fatalf("%q %q", got, gone)
+	}
+}
