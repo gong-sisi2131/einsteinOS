@@ -85,4 +85,11 @@ func TestNoContinueIsSentUntilTheRoundSettles(t *testing.T) {
 	if err := waitSettled(&fakeRecoverClient{now: now, failErr: true}, "a314bc48-x", unreadable, cfg); !errors.Is(err, errRecoverServer) {
 		t.Fatal(err)
 	}
+	// a tail that never settles ends the wait at the window, not never
+	cfg.Window = settleWindow
+	start = *now
+	never := func(string) (bool, error) { return false, nil }
+	if err := waitSettled(&fakeRecoverClient{now: now}, "486e2752-x", never, cfg); !errors.Is(err, errRecoverWindow) || now.Sub(start) != settleWindow {
+		t.Fatalf("%v after %v", err, now.Sub(start))
+	}
 }

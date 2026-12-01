@@ -203,6 +203,12 @@ func waitForRoundTools(c recoverClient, convID string, want []RecoveredTool, cfg
 // 12/01 02:37:15 and 02:39:15–20 the parts layer_compose (486e2752), prefill_chunk (74a93288)
 // and weight_loader (a314bc48) each sent a Continue after an empty stop_reason with no tools,
 // were refused for the round still running, and were started again as new conversations.
+// settleWindow bounds waitSettled: a tail that never settles (a turn the server dropped without
+// reporting an error) must not hold the conversation forever, every poll touching it past the
+// kernel's idle watchdog. 45 minutes is the bound the kernel's own Continues wait for a child that
+// ran tools (54a419db); the longest round seen persisted after 26m53s (11/30 22:51:15, 148 polls).
+const settleWindow = 45 * time.Minute
+
 func waitSettled(c recoverClient, convID string, settled func(string) (bool, error), cfg recoverCfg) error {
 	start := cfg.Now()
 	for poll := 1; ; poll++ {

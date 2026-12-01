@@ -1047,6 +1047,7 @@ rounds:
 				if convID != "" {
 					rcfg := defaultRecoverCfg()
 					rcfg.Touch = func() { kernel.TouchByConv(convID) }
+					rcfg.Window = settleWindow
 					if err := waitSettled(m.client, convID, func(id string) (bool, error) {
 						s, _, err := kernel.ConvSettled(id)
 						return s, err
