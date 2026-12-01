@@ -9,7 +9,7 @@ import (
 // 11/30 kernel_copied held the same kernels at 14:50:17 and 14:58:14 while the conversations
 // rewrote the port map's rows into them, column 1 from native_gdn_preprocess.cu to gdn_parity.cpp
 func TestKernelCopiedHoldingTheSameKernelsIsGivenTheRowsThatChanged(t *testing.T) {
-	copied := "kernel_copied: 2 kernel(s) of the integration unit's files outside the tests have the name and the parameter types of a kernel another unit's port map ports into another file:\n" +
+	copied := "kernel_copied: 2 kernel(s) of the integration unit's files outside the tests have the parameter types of a kernel another unit's port map ports into another file and a body 90% alike with its or more, whatever either is named:\n" +
 		"  src/ilu_gdn_prep.cu beta_sigmoid — pcd027bc02f ports it into src/kernels/gpu/gdn_native_pre.cu, both taking (float*, int)\n" +
 		"  src/ilu_gdn_prep.cu conv_silu — pcd027bc02f ports it into src/kernels/gpu/gdn_native_pre.cu, both taking (float*, const float*, const float*, float*, int, int)\n" +
 		"port_ref_file_unknown: 6 reference file(s) …\n  src/core/weights.cpp load_from → include/baloon/core_weights.hpp:load_from: …"

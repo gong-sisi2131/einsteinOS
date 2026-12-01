@@ -757,7 +757,7 @@ func TestAnIntegrationKernelWithAUnitKernelsNameAndTypesIsAGate(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	kinds, texts := unitGatesAll(GateInput{UnitID: "uint", Copied: got})
-	if len(kinds) != 1 || kinds[0] != "kernel_copied" || !strings.HasPrefix(texts[0], "kernel_copied: 1 kernel(s) of the integration unit's files outside the tests have the name and the parameter types of a kernel another unit's port map ports into another file:\n  src/ix_gdn.cu gdn_step_kernel") {
+	if len(kinds) != 1 || kinds[0] != "kernel_copied" || !strings.HasPrefix(texts[0], "kernel_copied: 1 kernel(s) of the integration unit's files outside the tests have the parameter types of a kernel another unit's port map ports into another file and a body 90% alike with its or more, whatever either is named:\n  src/ix_gdn.cu gdn_step_kernel") {
 		t.Fatalf("%v %q", kinds, texts)
 	}
 }
@@ -1069,5 +1069,27 @@ func TestAMissingRowCountsOnlyWhereItsGroupIsNamed(t *testing.T) {
 	if !strings.Contains(all, "qsa_mrope_step_kernel (embed_tokens, the group's own name, is in neither src/kernels/gpu/qsa_bf16_layer.cu nor any file naming the kernel, comments aside)") ||
 		!strings.Contains(all, "gdn_ssm_norm_bf16w_kernel (gate_proj, the group's own name,") {
 		t.Fatal(all)
+	}
+}
+
+// 12/01 12:51:34 the map's rows were pointed at _ilu_gdn_step_kernel, the copy renamed, its body
+// 0.98 alike with pcd027bc02f's gdn_step_kernel; and router_top10_kernel, a body of its own 0.50
+// alike with pcd027bc02f's of that name, was held. kernel_copied holds a kernel by its parameter
+// types and its body, whatever it is named
+func TestAKernelIsACopyByItsBodyNotItsName(t *testing.T) {
+	body := "{\n  int i = blockIdx.x * blockDim.x + threadIdx.x;\n  if (i >= n) return;\n  float a = s[i] * 0.5f;\n  float b = tanhf(a) + 1.0f;\n  s[i] = s[i] * b * 0.5f;\n  out[i] = s[i];\n}\n"
+	own := "{\n  __shared__ float t[256];\n  int i = threadIdx.x;\n  t[i] = (i < n) ? out[i] : -1e30f;\n  __syncthreads();\n  for (int w = 128; w > 0; w >>= 1) { if (i < w && t[i + w] > t[i]) t[i] = t[i + w]; __syncthreads(); }\n  if (i == 0) s[0] = t[0];\n}\n"
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n" +
+			"src/kernels/cuda/router_top10.cu\trouter_top10_kernel\tsrc/kernels/gpu/router_top10_k.cu\trouter_top10_kernel\n",
+		"src/kernels/gpu/gdn_core.cu":       "__global__ void gdn_step_kernel(float* s, float* out, int n) " + body,
+		"src/kernels/gpu/router_top10_k.cu": "__global__ void router_top10_kernel(float* s, float* out, int n) " + body,
+		"src/ix_gdn.cu":                     "__global__ void _ilu_gdn_step_kernel(float* state, float* o, int count) " + strings.NewReplacer("s[", "state[", "out[", "o[", "i >= n", "i >= count").Replace(body),
+		"src/ix_router_top10_wave.cu":       "__global__ void router_top10_kernel(float* s, float* out, int n) " + own,
+	})
+	got := integrationCopiedKernels(ws, "uint", unitKernels(ws, []string{"src/ix_gdn.cu", "src/ix_router_top10_wave.cu"}))
+	if len(got) != 1 || got[0] != "  src/ix_gdn.cu _ilu_gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, float*, int) — its body that of gdn_step_kernel" {
+		t.Fatalf("%q", got)
 	}
 }

@@ -1041,14 +1041,14 @@ func integrationPortedInto(ws, unitID string) map[string][]string {
 const kernelCopiedLineFmt = "  %[1]s %[2]s — %[3]s ports it into %[4]s, both taking (%[5]s)"
 
 // integrationCopiedKernels: the kernels the integration unit's changed files outside the tests
-// define with the name and the parameter types of a kernel another unit's port map ports into
-// another file. 11/27 16:08:02 kernel_unported passed for uintegration01529aaa82b9 while
+// define with the parameter types of a kernel another unit's port map ports into another file and
+// a body kernelCopiedAlike alike with its, whatever either is named. 11/27 16:08:02 kernel_unported passed for uintegration01529aaa82b9 while
 // src/ix_gdn.cu still defined gdn_step_kernel, gdn_conv_kernel, gdn_l2_kernel, gdn_out_norm_kernel
 // and gdn_beta_gate_kernel, each with the parameter types of pcd027bc02f's kernel of that name in
 // src/kernels/gpu/gdn_core.cu: between 12:19 and 16:08 the unit changed its port map alone.
 func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []string {
-	type theirs struct{ unit, file string }
-	byName := map[string][]theirs{}
+	type theirs struct{ unit, file, name string }
+	var all []theirs
 	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
 	for _, m := range maps {
 		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
@@ -1058,16 +1058,22 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 		ks := portKernels(ws, u)
 		for _, e := range readPortMap(ws, u) {
 			if n := symbolBase(e.name); ks[n] {
-				byName[n] = append(byName[n], theirs{u, e.file})
+				all = append(all, theirs{u, e.file, n})
 			}
 		}
 	}
-	read := func(file, name string) ([]string, bool) {
-		b, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(file)))
-		if err != nil {
-			return nil, false
+	texts := map[string]string{}
+	text := func(file string) (string, bool) {
+		t, ok := texts[file]
+		if !ok {
+			b, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(file)))
+			if err != nil {
+				return "", false
+			}
+			t = string(b)
+			texts[file] = t
 		}
-		return kernelParamTypes(string(b), name)
+		return t, true
 	}
 	var out []string
 	seen := map[string]bool{}
@@ -1075,24 +1081,143 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 		if isTestPath(f) {
 			continue
 		}
+		mt, ok := text(f)
+		if !ok {
+			continue
+		}
 		for _, k := range ks {
-			mine, ok := read(f, k)
+			mine, ok := kernelParamTypes(mt, k)
 			if !ok {
 				continue
 			}
-			for _, o := range byName[symbolBase(k)] {
-				if o.file == f || seen[f+"\x00"+k] {
+			mb := kernelBodyTokens(mt, symbolBase(k))
+			// the most alike, the one of its own name first among equals
+			best, bestAlike := theirs{}, -1.0
+			for _, o := range all {
+				if o.file == f {
 					continue
 				}
-				if t, ok := read(o.file, symbolBase(k)); ok && strings.Join(t, ", ") == strings.Join(mine, ", ") {
-					seen[f+"\x00"+k] = true
-					out = append(out, fmt.Sprintf(kernelCopiedLineFmt, f, k, o.unit, o.file, strings.Join(mine, ", ")))
+				ot, ok := text(o.file)
+				if !ok {
+					continue
+				}
+				if t, ok := kernelParamTypes(ot, o.name); !ok || strings.Join(t, ", ") != strings.Join(mine, ", ") {
+					continue
+				}
+				// the body, not the name: 12/01 12:51:34 the unit's conversation pointed the map's
+				// rows at _ilu_beta_sigmoid, _ilu_gdn_step_kernel and _ilu_swiglu_kernel, the copies
+				// of src/ilu_gdn_prep.cu, src/ix_gdn.cu and src/ix_shared_expert.cu renamed, their
+				// bodies 0.95-1.00 alike with pcd027bc02f's; and router_top10_kernel of
+				// src/ix_router_top10_wave.cu, 0.50 alike with pcd027bc02f's of that name, was held
+				if o.name != symbolBase(k) && len(mb) < kernelCopiedMinTokens {
+					continue // a body too short to tell a copy under another name
+				}
+				a := bodiesAlike(mb, kernelBodyTokens(ot, o.name))
+				if a < kernelCopiedAlike {
+					continue
+				}
+				if a > bestAlike || (a == bestAlike && o.name == symbolBase(k) && best.name != symbolBase(k)) {
+					best, bestAlike = o, a
 				}
 			}
+			if bestAlike < 0 || seen[f+"\x00"+k] {
+				continue
+			}
+			seen[f+"\x00"+k] = true
+			line := fmt.Sprintf(kernelCopiedLineFmt, f, k, best.unit, best.file, strings.Join(mine, ", "))
+			if best.name != symbolBase(k) {
+				line += fmt.Sprintf(kernelCopiedAsFmt, best.name)
+			}
+			out = append(out, line)
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// kernelCopiedAlike: how alike a kernel's body is with a ported kernel's of the same parameter
+// types for kernel_copied to hold it — the share of their tokens in common, in order.
+const kernelCopiedAlike = 0.9
+
+// kernelCopiedMinTokens: the fewest tokens a body has for it to be held a copy of a kernel of
+// another name — an empty or one-statement body is alike with every other.
+const kernelCopiedMinTokens = 20
+
+// %[1]s the ported kernel's name
+const kernelCopiedAsFmt = " — its body that of %[1]s"
+
+var kernelTokenRe = regexp.MustCompile(`[A-Za-z_]\w*|\d[\w.]*|\S`)
+
+// kernelBodyTokens: the tokens of the body of the __global__ kernel name's definition in src,
+// comments and strings aside, its own name as K and each parameter as P<its place>.
+func kernelBodyTokens(src, name string) []string {
+	s := stripCComments(src)
+	m := regexp.MustCompile(`__global__[^{;]*?\b` + regexp.QuoteMeta(name) + `\s*\(`).FindStringIndex(s)
+	if m == nil {
+		return nil
+	}
+	open := strings.Index(s[m[1]:], "{")
+	if open < 0 {
+		return nil
+	}
+	open += m[1]
+	d := 0
+	end := -1
+	for i := open; i < len(s); i++ {
+		if s[i] == '{' {
+			d++
+		} else if s[i] == '}' {
+			d--
+			if d == 0 {
+				end = i
+				break
+			}
+		}
+	}
+	if end < 0 {
+		return nil
+	}
+	// the parameters by their place, as their types are compared apart: a copy renaming them is
+	// the same body
+	params := map[string]string{}
+	if pc := matchParen(s, m[1]-1); pc > 0 && pc < open {
+		for i, p := range strings.Split(s[m[1]:pc], ",") {
+			if ids := regexp.MustCompile(`[A-Za-z_]\w*`).FindAllString(p, -1); len(ids) > 0 {
+				params[ids[len(ids)-1]] = fmt.Sprintf("P%d", i)
+			}
+		}
+	}
+	toks := kernelTokenRe.FindAllString(s[open:end+1], -1)
+	for i, t := range toks {
+		if t == name {
+			toks[i] = "K"
+		} else if p, ok := params[t]; ok {
+			toks[i] = p
+		}
+	}
+	return toks
+}
+
+// bodiesAlike: 2·LCS(a, b) / (len(a)+len(b)) over the tokens; 1 for two empty bodies.
+func bodiesAlike(a, b []string) float64 {
+	if len(a)+len(b) == 0 {
+		return 1
+	}
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for i := 1; i <= len(a); i++ {
+		for j := 1; j <= len(b); j++ {
+			if a[i-1] == b[j-1] {
+				cur[j] = prev[j-1] + 1
+			} else if prev[j] > cur[j-1] {
+				cur[j] = prev[j]
+			} else {
+				cur[j] = cur[j-1]
+			}
+		}
+		prev, cur = cur, prev
+	}
+	return 2 * float64(prev[len(b)]) / float64(len(a)+len(b))
 }
 
 // scriptRateLines: the lines, comments aside, of the files of the unit's verify directory that

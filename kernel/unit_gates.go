@@ -171,7 +171,7 @@ const (
 	// %[1]d how many, %[2]s each with its file and line
 	gateWeakFmt = "weak_definition: %[1]d function(s) the integration unit's files define weak — the definition the link takes when no other definition of the name is linked:\n%[2]s"
 	// %[1]d how many, %[2]s each kernel with the unit's kernel of its name and their types
-	gateKernelCopiedFmt    = "kernel_copied: %[1]d kernel(s) of the integration unit's files outside the tests have the name and the parameter types of a kernel another unit's port map ports into another file:\n%[2]s"
+	gateKernelCopiedFmt    = "kernel_copied: %[1]d kernel(s) of the integration unit's files outside the tests have the parameter types of a kernel another unit's port map ports into another file and a body 90%% alike with its or more, whatever either is named:\n%[2]s"
 	gateKernelShadowedFmt  = "kernel_shadowed_in_test: %[1]s define a __global__ kernel of the same name as a counterpart in the unit's port map %[2]s. The launch probe reads a launch by name, so a test that launches its own copy proves nothing about the ported kernel: remove these definitions and call the ported kernel (or its launcher) from the test instead"
 	gatePortRefFileFmt     = "port_ref_file_unknown: %[1]d reference file(s) in %[2]s are not files of the reference the kernel measured — that column is the reference's, and a header written in this repository is not one of its files, whatever it is called:\n%[3]s\nthe unit's reference files: %[4]s"
 	gateRefPathWrittenFmt  = "ref_path_written: %[1]d file(s) the unit wrote are at the path of a reference file as it is shown here (%[2]s) — the reference's files are the kernel's to read, not this repository's; the unit's counterparts are files of its own:\n%[3]s"
