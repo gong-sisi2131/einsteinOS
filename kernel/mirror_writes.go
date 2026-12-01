@@ -381,6 +381,12 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 			break
 		}
 	}
+	// no conversation of the unit defines a kernel kernel_copied holds that the file did not define
+	// before, unless the same command took it out of another file (a kernel moved): 12/01
+	// 02:35:06 the unit's conversation put moe_combine_kernel into src/ix_moe_combine.cu, the
+	// name and parameter types of a kernel another unit ports, and kernel_copied held 16 kernels at
+	// 02:42:40, 5 at 11/30 04:54:00
+	out = append(out, u.undoNewCopies(before, after, out)...)
 	// a part's conversation does not change another part's file at all, and adds lines only to a
 	// shared one (a declaration in a shared header, a row of the port map): 11/24 04:38:52-04:39:37
 	// the gdn, layer_norm and loader parts each added to moe_parity.cu, the file the planner gave
@@ -1030,6 +1036,72 @@ func partSharedBlock(unitID string) string {
 
 // %[1]s the reference definition whose row was taken out
 const mirrorPortRefFmt = "the port map, shared by all the unit's parts: a part takes out no row of a reference definition of the unit's, port_incomplete's, while no other row maps it — its command left %[1]s with none"
+
+// %[1]s kernel_copied's lines for the kernels the command put in
+const mirrorNewCopyFmt = "a kernel kernel_copied holds that the file did not define before — the kernel another unit ported is the one to call: %[1]s"
+
+// undoNewCopies: the files a command made define a kernel kernel_copied holds — the name and the
+// parameter types of a kernel another unit's port map ports into another file — that the file did
+// not define before, and that the command took out of no other file, each written back as it was
+// (removed when the command made it). done: files already written back. Called with u.mu held.
+func (u *mirrorUnit) undoNewCopies(before, after map[string]mirrorStat, done []string) []string {
+	var changed []string
+	for _, w := range mirrorDiff(before, after) {
+		if !w.Removed && !hasPrefixAny(done, w.File+" (") {
+			changed = append(changed, w.File)
+		}
+	}
+	now := unitKernels(u.dir, changed)
+	if len(now) == 0 {
+		return nil
+	}
+	was := func(f string) map[string]bool {
+		m := map[string]bool{}
+		b, ok := u.content[f]
+		if !ok {
+			b, ok = u.start[f]
+		}
+		if ok {
+			for _, k := range kernelNamesIn(string(b)) {
+				m[k] = true
+			}
+		}
+		return m
+	}
+	moved := map[string]bool{} // kernels the command took out of a file that defined them
+	for _, f := range changed {
+		has := map[string]bool{}
+		for _, k := range now[f] {
+			has[k] = true
+		}
+		for k := range was(f) {
+			if !has[k] {
+				moved[k] = true
+			}
+		}
+	}
+	lines := map[string][]string{}
+	for _, l := range integrationCopiedKernels(u.dir, u.unit, now) {
+		fs := strings.Fields(l)
+		if len(fs) < 2 || moved[fs[1]] || was(fs[0])[fs[1]] {
+			continue
+		}
+		lines[fs[0]] = append(lines[fs[0]], strings.TrimSpace(l))
+	}
+	var out []string
+	for f, ls := range lines {
+		why := f + " (" + fmt.Sprintf(mirrorNewCopyFmt, strings.Join(ls, "; ")) + ")"
+		if _, had := before[f]; !had {
+			if os.Remove(filepath.Join(u.dir, filepath.FromSlash(f))) == nil {
+				out = append(out, why)
+			}
+		} else if u.writeBack(f) {
+			out = append(out, why)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
 // %[1]s the reference definitions and the rows that renamed them
 const mirrorPortRefRenamedFmt = "the port map: a row of a reference definition of the unit's that keeps the reference's name is not given another name, port_incomplete counting the integration unit's counterpart only under the reference's — its command renamed %[1]s"

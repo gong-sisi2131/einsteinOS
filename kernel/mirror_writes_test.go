@@ -1040,3 +1040,42 @@ func TestNoConversationRenamesARowKeepingTheReferencesName(t *testing.T) {
 		t.Fatalf("%q", read())
 	}
 }
+
+// 12/01 02:35:06 the unit's conversation put moe_combine_kernel — the name and parameter types of
+// the kernel pcd027bc02f ports into src/kernels/gpu/shared_expert_k.cu — into src/ix_moe_combine.cu,
+// and kernel_copied held 16 kernels at 02:42:40. A command defining a kernel kernel_copied holds
+// that the file did not define has the file written back; a kernel moved between files is kept
+func TestNoConversationPutsInAKernelAnotherUnitPorted(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	ported := "__global__ void moe_combine_kernel(float* out, const float* a, int n) {}\n"
+	putTree(t, dir, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv":   "src/kernels/cuda/moe.cu\tmoe_combine_kernel\tsrc/kernels/gpu/shared_expert_k.cu\tmoe_combine_kernel\n",
+		"src/kernels/gpu/shared_expert_k.cu": ported,
+		"src/ix_moe_combine.cu":              "// combine\n",
+		"src/kernels/gpu/ew_ops.cu":          "__global__ void moe_combine_kernel(float* out, const float* a, int n) {}\n__global__ void own_kernel(float* x) {}\n",
+	})
+	noteMirrorConv("uintegration01529aaa82b9", dir, "b286db96", "")
+	read := func(f string) string { b, _ := os.ReadFile(filepath.Join(dir, f)); return string(b) }
+	said := MirrorCommand("b286db96", func() string {
+		os.WriteFile(filepath.Join(dir, "src/ix_moe_combine.cu"), []byte("// combine\n"+ported), 0o644)
+		os.WriteFile(filepath.Join(dir, "src/new_copy.cu"), []byte(ported), 0o644)
+		return ""
+	})
+	if read("src/ix_moe_combine.cu") != "// combine\n" || !strings.Contains(said, "src/ix_moe_combine.cu (a kernel kernel_copied holds that the file did not define before") {
+		t.Fatalf("%q\n%s", read("src/ix_moe_combine.cu"), said)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "src/new_copy.cu")); err == nil {
+		t.Fatal("a file the command made with a copy was kept")
+	}
+	// the copy ew_ops.cu already held, moved into a header of its own: kept
+	MirrorCommand("b286db96", func() string {
+		os.WriteFile(filepath.Join(dir, "src/kernels/gpu/ew_ops.cu"), []byte("#include \"ew_detail.cuh\"\n__global__ void own_kernel(float* x) {}\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "src/kernels/gpu/ew_detail.cuh"), []byte(ported), 0o644)
+		return ""
+	})
+	if read("src/kernels/gpu/ew_detail.cuh") != ported {
+		t.Fatalf("a kernel moved between files was undone: %q", read("src/kernels/gpu/ew_detail.cuh"))
+	}
+}
