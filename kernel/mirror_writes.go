@@ -1112,7 +1112,12 @@ func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held
 			continue
 		}
 		col1, col2, _ := strings.Cut(k, "\t")
-		if refs[k] || portedName[col2] || plannerMissingRow(unitID, col1) {
+		// a missing:<group> row kernel_unported reads as such alone, whatever column 2 names:
+		// 12/01 10:49:35 missing:…linear_attn.in_proj_qkv.weight gate_kernel → src/ilu_gdn_prep.cu
+		// gate_kernel, a group no missing line of the planner's names, was kept for its column 2,
+		// and port_ref_file_unknown and port_extra named it and two rows like it
+		byName := portedName[col2] && !strings.HasPrefix(col1, integrationMissingPrefix)
+		if refs[k] || byName || plannerMissingRow(unitID, col1) {
 			keep = append(keep, l)
 			continue
 		}
