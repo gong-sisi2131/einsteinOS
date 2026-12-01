@@ -958,3 +958,25 @@ func TestWhatTheUnitsConversationLeavesWaitsForItsParts(t *testing.T) {
 		t.Fatal("done after a new conversation registered")
 	}
 }
+
+// 12/01 03:43:26 the planner's seven parts named none of the 27 groups of the model's text path,
+// the answer before them leaving 5 named by none: an answer whose started parts leave more
+// groups named by none than the last answer's is not taken
+func TestAnAnswerNamingFewerGroupsThanTheLastIsNotTaken(t *testing.T) {
+	ms := qwen36Shape()
+	none := func(string) bool { return false }
+	last := "part: layer_compose: input_layernorm → linear_attn or self_attn → post_attention_layernorm → shared_expert and experts\n" +
+		"part: generate_driver: embed_tokens → 40 layers → norm → lm_head → sample\n"
+	vague := "part: session_graphs: builds and runs the per-token 40-layer forward graph (GDN linear attention, full QSA, MoE with shared expert, gated residual, head)\n" +
+		"part: generate_driver: autoregressive decode loop (embed→layers→head→sample)\n"
+	more, now, was := moreUnclaimed(ms, nil, none, vague, last)
+	if !more || now <= was {
+		t.Fatalf("%v %d %d", more, now, was)
+	}
+	if more, _, _ := moreUnclaimed(ms, nil, none, last, vague); more {
+		t.Fatal("an answer naming more groups was not taken")
+	}
+	if more, _, _ := moreUnclaimed(ms, nil, none, vague, ""); more {
+		t.Fatal("judged with no last answer")
+	}
+}

@@ -206,9 +206,22 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		}
 	}
 	treeFiles, treeHas := integrationTreeFiles(tree)
-	takes := func(a string) bool { return parseIntegrationModelIn(a, ms, perUnit, treeHas).taken() > 0 }
 	planHad := len(r.plan.IntegrationModel)
 	prev := r.plan.IntegrationModel[r.plan.IntegrationModelLast]
+	// an answer whose started parts name fewer of the text path's groups than the last one's is not
+	// taken (moreUnclaimed): 12/01 03:43:26 the planner's seven parts named none of the 27, the
+	// answer before them left 5 named by none
+	worse := map[string][2]int{}
+	takes := func(a string) bool {
+		if parseIntegrationModelIn(a, ms, perUnit, treeHas).taken() == 0 {
+			return false
+		}
+		if more, now, was := moreUnclaimed(ms, perUnit, treeHas, a, prev); more {
+			worse[a] = [2]int{now, was}
+			return false
+		}
+		return true
+	}
 	var book *DirectionBook
 	if dir, err := evalStateDir(r.devRepo); err == nil {
 		book = loadDirections(dir, unit.ID)
@@ -230,6 +243,9 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 		if out2, fresh2 := askIntegrationModel(r.pid, r.repo, r.plan, again, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes); takes(out2) {
 			out, fresh = out2, fresh || fresh2
 		}
+	}
+	for a, c := range worse {
+		log.Printf(integrationMoreUnclaimedFmt, unit.ID, len(a), c[0], c[1])
 	}
 	if !takes(out) && prev != "" {
 		// a new answer the kernel reads nothing of leaves the last one standing
@@ -340,7 +356,9 @@ func closedProgramPartFiles(p *IntegrationModelPlan, book *DirectionBook) []stri
 
 const (
 	// %[1]s unit, %[2]d groups, %[3]d parts, %[4]s the groups
-	integrationUnclaimedLogFmt = "dev_from_theorems: integration unit %[1]s: %[2]d tensor group(s) on the model's text path are named by none of the planner's %[3]d part(s) started: %[4]s"
+	// %[1]s the unit, %[2]d the answer's bytes, %[3]d groups its parts leave named by none, %[4]d the last answer's
+	integrationMoreUnclaimedFmt = "dev_from_theorems: integration unit %[1]s: the planner's answer (%[2]d bytes) is not taken — its parts started leave %[3]d tensor group(s) of the model's text path named by none, the last answer's %[4]d; the last answer stands"
+	integrationUnclaimedLogFmt  = "dev_from_theorems: integration unit %[1]s: %[2]d tensor group(s) on the model's text path are named by none of the planner's %[3]d part(s) started: %[4]s"
 	// %[1]d parts, %[2]d groups, %[3]s the groups
 	integrationUnclaimedFmt = "\n[TENSOR GROUPS ON THE MODEL'S TEXT PATH THAT NONE OF THE PLANNER'S %[1]d PARTS NAMES — measured from the parts' text and the model's files]\n%[2]d group(s):\n  %[3]s\n"
 )
@@ -1863,4 +1881,22 @@ func devBranchTheory(clone, tree, branch string) []byte {
 	}
 	b, _ := os.ReadFile(filepath.Join(tree, ".einsteinOS", "theory.md"))
 	return b
+}
+
+// moreUnclaimed: whether the parts of answer a that would be started (offPathParts) leave more of
+// the model's text path's groups named by none (unclaimedPathGroups) than those of prev, with
+// both counts; an answer starting no part, or no prev, is not judged.
+func moreUnclaimed(ms ModelShape, perUnit map[string][]string, treeHas func(string) bool, a, prev string) (bool, int, int) {
+	n := func(ans string) int {
+		if ans == "" {
+			return -1
+		}
+		keep, _ := offPathParts(ms, parseIntegrationModelIn(ans, ms, perUnit, treeHas).Parts)
+		if len(keep) == 0 {
+			return -1
+		}
+		return len(unclaimedPathGroups(ms, keep))
+	}
+	now, was := n(a), n(prev)
+	return now >= 0 && was >= 0 && now > was, now, was
 }
