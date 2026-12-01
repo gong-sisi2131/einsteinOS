@@ -1088,7 +1088,14 @@ func TestAKernelIsACopyByItsBodyNotItsName(t *testing.T) {
 		"src/ix_gdn.cu":                     "__global__ void _ilu_gdn_step_kernel(float* state, float* o, int count) " + strings.NewReplacer("s[", "state[", "out[", "o[", "i >= n", "i >= count").Replace(body),
 		"src/ix_router_top10_wave.cu":       "__global__ void router_top10_kernel(float* s, float* out, int n) " + own,
 	})
-	got := integrationCopiedKernels(ws, "uint", unitKernels(ws, []string{"src/ix_gdn.cu", "src/ix_router_top10_wave.cu"}))
+	// pcd027bc02f's own kernel in its own file, like another of its own: no copy (18:01:19)
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n" +
+			"src/kernels/cuda/router_top10.cu\trouter_top10_kernel\tsrc/kernels/gpu/router_top10_k.cu\trouter_top10_kernel\n" +
+			"src/kernels/cuda/elementwise.cu\tsilu_kernel\tsrc/kernels/gpu/ew_ops.cu\tsilu_kernel\n",
+		"src/kernels/gpu/ew_ops.cu": "__global__ void silu_kernel(float* s, float* out, int n) " + body,
+	})
+	got := integrationCopiedKernels(ws, "uint", unitKernels(ws, []string{"src/ix_gdn.cu", "src/ix_router_top10_wave.cu", "src/kernels/gpu/ew_ops.cu"}))
 	if len(got) != 1 || got[0] != "  src/ix_gdn.cu _ilu_gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, float*, int) — its body that of gdn_step_kernel" {
 		t.Fatalf("%q", got)
 	}

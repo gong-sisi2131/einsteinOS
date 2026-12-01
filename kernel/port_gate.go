@@ -1049,6 +1049,10 @@ const kernelCopiedLineFmt = "  %[1]s %[2]s — %[3]s ports it into %[4]s, both t
 func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []string {
 	type theirs struct{ unit, file, name string }
 	var all []theirs
+	// a kernel another unit's map ports into the very file is that unit's port, no copy: 12/01
+	// 18:01:19 kernel_copied held src/kernels/gpu/ew_ops.cu silu_kernel, pcd027bc02f's own, for a
+	// body like that of its down_silu in src/kernels/gpu/gr_native_post.cu
+	portedAt := map[string]bool{}
 	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
 	for _, m := range maps {
 		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
@@ -1059,6 +1063,7 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 		for _, e := range readPortMap(ws, u) {
 			if n := symbolBase(e.name); ks[n] {
 				all = append(all, theirs{u, e.file, n})
+				portedAt[e.file+"\x00"+n] = true
 			}
 		}
 	}
@@ -1086,6 +1091,9 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 			continue
 		}
 		for _, k := range ks {
+			if portedAt[f+"\x00"+symbolBase(k)] {
+				continue
+			}
 			mine, ok := kernelParamTypes(mt, k)
 			if !ok {
 				continue
