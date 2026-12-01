@@ -364,6 +364,23 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 			out = append(out, w.File+" ("+mirrorOtherMapFmt+")")
 		}
 	}
+	// no conversation of the unit, its own or a part's, renames a reference definition's row that
+	// keeps the reference's name: port_incomplete counts a counterpart of the integration unit only
+	// under the reference's name, and 12/01 02:42:40 it failed on the rows that had replaced src/
+	// kernels/shared_expert_parity.cpp check, q8_0_host and s2_weight (each mapped to itself) with
+	// swiglu_kernel, scalar_gate_kernel and scale_kernel of src/ix_shared_expert.cu, and src/kernels/
+	// gr_parity.cpp check, reference and to_bf16 with src/ix_mmvq_wave.cu mmvq_wave_kernel
+	if f := PortMapPath(u.unit); !hasPrefixAny(out, f+" (") {
+		for _, w := range mirrorDiff(before, after) {
+			if w.File != f || w.Removed {
+				continue
+			}
+			if d := u.portRefRenamed(f); d != "" && u.writeBack(f) {
+				out = append(out, f+" ("+fmt.Sprintf(mirrorPortRefRenamedFmt, d)+")")
+			}
+			break
+		}
+	}
 	// a part's conversation does not change another part's file at all, and adds lines only to a
 	// shared one (a declaration in a shared header, a row of the port map): 11/24 04:38:52-04:39:37
 	// the gdn, layer_norm and loader parts each added to moe_parity.cu, the file the planner gave
@@ -1013,6 +1030,57 @@ func partSharedBlock(unitID string) string {
 
 // %[1]s the reference definition whose row was taken out
 const mirrorPortRefFmt = "the port map, shared by all the unit's parts: a part takes out no row of a reference definition of the unit's, port_incomplete's, while no other row maps it — its command left %[1]s with none"
+
+// %[1]s the reference definitions and the rows that renamed them
+const mirrorPortRefRenamedFmt = "the port map: a row of a reference definition of the unit's that keeps the reference's name is not given another name, port_incomplete counting the integration unit's counterpart only under the reference's — its command renamed %[1]s"
+
+// portRefRenamed: for the unit's port map, each reference definition whose row in the kept map
+// keeps the reference's name and whose row in the map as it is now gives another, with that row
+// ("" when none, or for another file). Called with u.mu held.
+func (u *mirrorUnit) portRefRenamed(f string) string {
+	if f != PortMapPath(u.unit) {
+		return ""
+	}
+	was, ok := u.content[f]
+	if !ok {
+		return ""
+	}
+	now, _ := os.ReadFile(filepath.Join(u.dir, filepath.FromSlash(f)))
+	return refRowRenamed(portMapRefSymbols(u.unit), string(was), string(now))
+}
+
+// refRowRenamed: refRowTakenOut's sibling — each reference definition of refs that was's row
+// maps under the reference's own name and now's row maps under another, as
+// "<file> <name> → <file> <name>", joined by "; " ("" when none).
+func refRowRenamed(refs map[string]bool, was, now string) string {
+	last := func(text string) map[string][2]string {
+		m := map[string][2]string{}
+		for _, l := range strings.Split(text, "\n") {
+			f := strings.Split(strings.TrimRight(l, "\r"), "\t")
+			if len(f) < 4 {
+				continue
+			}
+			m[strings.TrimSpace(f[0])+"\t"+strings.TrimSpace(f[1])] = [2]string{strings.TrimSpace(f[2]), strings.TrimSpace(f[3])}
+		}
+		return m
+	}
+	w, n := last(was), last(now)
+	var out []string
+	for k, r := range w {
+		if !refs[k] {
+			continue
+		}
+		_, name, _ := strings.Cut(k, "\t")
+		if symbolBase(r[1]) != symbolBase(name) {
+			continue // it did not keep the reference's name
+		}
+		if m, ok := n[k]; ok && symbolBase(m[1]) != symbolBase(name) {
+			out = append(out, strings.Replace(k, "\t", " ", 1)+" → "+m[0]+" "+m[1])
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, "; ")
+}
 
 // portRefTakenOut: for the unit's port map, a reference definition a row of the kept map maps and
 // no row of the map as it is now does ("" when none, or for another file). Called with u.mu held.

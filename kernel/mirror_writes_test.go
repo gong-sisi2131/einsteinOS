@@ -1002,3 +1002,41 @@ func TestTheFilesOfAPartThatEndedAreNoLongerItsAlone(t *testing.T) {
 		t.Fatalf("lines added to an ended part's file were written back: %q", b)
 	}
 }
+
+// 12/01 02:42:40 port_incomplete failed again: src/kernels/shared_expert_parity.cpp check, mapped
+// to itself, had been given src/ix_shared_expert.cu swiglu_kernel, and src/kernels/gr_parity.cpp
+// check src/ix_mmvq_wave.cu mmvq_wave_kernel. A command of any conversation of the unit that
+// renames a row keeping the reference's name has the map written back; a row given the
+// reference's name, or one mapping no reference definition, it may change
+func TestNoConversationRenamesARowKeepingTheReferencesName(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer registerPortSymbols("uint", nil)
+	dir := t.TempDir()
+	pm := ".einsteinOS/port/uint.tsv"
+	self := "src/kernels/shared_expert_parity.cpp\tcheck\tsrc/kernels/shared_expert_parity.cpp\tcheck"
+	gr := "src/kernels/gr_parity.cpp\tto_bf16\tsrc/ix_mmvq_wave.cu\tmmvq_wave_kernel" // never kept the name
+	putTree(t, dir, map[string]string{pm: self + "\n" + gr + "\n"})
+	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/shared_expert_parity.cpp", Name: "check"}, {File: "src/kernels/gr_parity.cpp", Name: "to_bf16"}})
+	noteMirrorConv("uint", dir, "b286db96", "")
+	noteMirrorConv("uint", dir, "ddd35f33", "generate_driver: runs the model")
+	read := func() string { b, _ := os.ReadFile(filepath.Join(dir, pm)); return string(b) }
+	for _, conv := range []string{"b286db96", "ddd35f33"} {
+		said := MirrorCommand(conv, func() string {
+			os.WriteFile(filepath.Join(dir, pm), []byte("src/kernels/shared_expert_parity.cpp\tcheck\tsrc/ix_shared_expert.cu\tswiglu_kernel\n"+gr+"\n"), 0o644)
+			return ""
+		})
+		if read() != self+"\n"+gr+"\n" || !strings.Contains(said, "its command renamed src/kernels/shared_expert_parity.cpp check → src/ix_shared_expert.cu swiglu_kernel") {
+			t.Fatalf("%s: %q\n%s", conv, read(), said)
+		}
+	}
+	// the row that never kept the reference's name is given it: kept
+	fixed := "src/kernels/gr_parity.cpp\tto_bf16\tsrc/kernels/gr_parity.cpp\tto_bf16"
+	MirrorCommand("b286db96", func() string {
+		os.WriteFile(filepath.Join(dir, pm), []byte(self+"\n"+fixed+"\n"), 0o644)
+		return ""
+	})
+	if read() != self+"\n"+fixed+"\n" {
+		t.Fatalf("%q", read())
+	}
+}
