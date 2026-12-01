@@ -1079,3 +1079,43 @@ func TestNoConversationPutsInAKernelAnotherUnitPorted(t *testing.T) {
 		t.Fatalf("a kernel moved between files was undone: %q", read("src/kernels/gpu/ew_detail.cuh"))
 	}
 }
+
+// 12/01 02:42:40 port_extra named 34 rows of the integration unit's map and port_ref_file_unknown
+// those whose column 1 was tests/k39_integration/gdn_parity.cu: the rows a command puts in that no
+// gate counts are taken out again, the rows a gate counts kept
+func TestRowsNoGateCountsAreNotKept(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer registerPortSymbols("uint", nil)
+	defer delete(integrationAnswers, "uint")
+	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight", What: "embedding"}}}
+	dir := t.TempDir()
+	pm := ".einsteinOS/port/uint.tsv"
+	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
+	putTree(t, dir, map[string]string{
+		pm:                                 own + "\n",
+		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
+		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_step_kernel(float* s) {}\n",
+	})
+	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
+	noteMirrorConv("uint", dir, "b286db96", "")
+	counted := []string{
+		"src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel",
+		"missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_embed.cu\tembed_rows_kernel",
+	}
+	foreign := []string{
+		"tests/k39_integration/gdn_parity.cu\ttest_ix_gdn_step\tsrc/ix_gdn.cu\tgdn_step_kernel",
+		"src/kernels/gdn_parity.cpp\tbeta_sigmoid\tsrc/ilu_gdn_prep.cu\tbeta_sigmoid_kernel",
+	}
+	said := MirrorCommand("b286db96", func() string {
+		os.WriteFile(filepath.Join(dir, pm), []byte(own+"\n"+strings.Join(append(append([]string{}, counted...), foreign...), "\n")+"\n"), 0o644)
+		return ""
+	})
+	got, _ := os.ReadFile(filepath.Join(dir, pm))
+	if string(got) != own+"\n"+strings.Join(counted, "\n")+"\n" {
+		t.Fatalf("%q", got)
+	}
+	if !strings.Contains(said, "the kernel took out again 2 row(s)") || !strings.Contains(said, "tests/k39_integration/gdn_parity.cu test_ix_gdn_step src/ix_gdn.cu gdn_step_kernel") {
+		t.Fatal(said)
+	}
+}

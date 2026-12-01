@@ -209,6 +209,13 @@ func MirrorCommand(conv string, run func() string) string {
 		out += fmt.Sprintf(mirrorUndoneFmt, len(back), "  "+strings.Join(back, "\n  ")+"\n")
 		after = statMirror(u.dir)
 	}
+	// rows no gate counts are not kept: 12/01 02:42:40 port_extra named 34 rows and
+	// port_ref_file_unknown the rows whose column 1 was tests/k39_integration/gdn_parity.cu
+	if rows := u.takeOutUncountedRows(before, after, undone); len(rows) > 0 {
+		log.Printf(mirrorUncountedLogFmt, shortID(conv), partName(u.part[conv]), len(rows), PortMapPath(u.unit))
+		out += fmt.Sprintf(mirrorUncountedFmt, len(rows), PortMapPath(u.unit), "  "+strings.Join(rows, "\n  ")+"\n")
+		after = statMirror(u.dir)
+	}
 	var others []string
 	for _, o := range u.othersTouched(conv, before, after) {
 		if f, _, _ := strings.Cut(o, " "); !undone[f] {
@@ -1036,6 +1043,66 @@ func partSharedBlock(unitID string) string {
 
 // %[1]s the reference definition whose row was taken out
 const mirrorPortRefFmt = "the port map, shared by all the unit's parts: a part takes out no row of a reference definition of the unit's, port_incomplete's, while no other row maps it — its command left %[1]s with none"
+
+const (
+	// %[1]s the conversation, %[2]s its part, %[3]d rows, %[4]s the map
+	mirrorUncountedLogFmt = "mirror: a command of %[1]s (%[2]s) put %[3]d row(s) into %[4]s that no gate counts — taken out again"
+	// %[1]d rows, %[2]s the map, %[3]s them
+	mirrorUncountedFmt = "\n[THE UNIT'S PORT MAP — measured on this machine]\nthe kernel took out again %[1]d row(s) this command put into %[2]s, rows no gate counts: column 1 and 2 are neither a definition of the unit's reference files, nor missing:<group> of a group the planner's missing lines give, nor a reference kernel another unit's port map ports:\n%[3]s"
+)
+
+// takeOutUncountedRows: the rows a command put into the integration unit's port map whose
+// column 1 and 2 are none of what a gate counts — a definition of the unit's reference files
+// (port_incomplete's), missing:<group> of a group the planner's missing lines give
+// (kernel_unported's), a reference kernel another unit's map ports (kernel_unported's) — taken out
+// of the map again, the rest of the command's change kept; port_extra and port_ref_file_unknown
+// name such rows. done: files already written back. Called with u.mu held.
+func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, done map[string]bool) []string {
+	f := PortMapPath(u.unit)
+	refs := portMapRefSymbols(u.unit)
+	if done[f] || len(refs) == 0 || len(integrationAnswerOf(u.unit).Ops) == 0 {
+		return nil
+	}
+	changed := false
+	for _, w := range mirrorDiff(before, after) {
+		if w.File == f && !w.Removed {
+			changed = true
+		}
+	}
+	was, ok := u.content[f]
+	if !changed || !ok {
+		return nil
+	}
+	p := filepath.Join(u.dir, filepath.FromSlash(f))
+	now, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	held := map[string]bool{}
+	for _, l := range strings.Split(string(was), "\n") {
+		held[l] = true
+	}
+	ported := integrationPortedRefs(u.dir, u.unit)
+	var keep, out []string
+	for _, l := range strings.Split(string(now), "\n") {
+		k := portRowKey(l)
+		if k == "" || held[l] {
+			keep = append(keep, l)
+			continue
+		}
+		col1, _, _ := strings.Cut(k, "\t")
+		_, isPorted := ported[k]
+		if refs[k] || isPorted || plannerMissingRow(u.unit, col1) {
+			keep = append(keep, l)
+			continue
+		}
+		out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))
+	}
+	if len(out) == 0 || os.WriteFile(p, []byte(strings.Join(keep, "\n")), 0o644) != nil {
+		return nil
+	}
+	return out
+}
 
 // %[1]s kernel_copied's lines for the kernels the command put in
 const mirrorNewCopyFmt = "a kernel kernel_copied holds that the file did not define before — the kernel another unit ported is the one to call: %[1]s"
