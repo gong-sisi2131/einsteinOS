@@ -169,13 +169,16 @@ func ConversationRoom() int {
 }
 
 func widenLocked() {
-	for convRoom > 0 && time.Since(convRoomSince) >= convRoomQuietNow() {
+	// one place at a time, the next a whole wait after it: a wait in which no conversation asked
+	// for a place measured nothing. 12/01 16:50:07, read first after the conversations of an
+	// attempt had ended, the room went from 5 to 46 at once, 41 waits counted from a refusal
+	if convRoom > 0 && time.Since(convRoomSince) >= convRoomQuietNow() {
 		// a place given back that held a whole wait without a refusal: the wait is the base again
 		if !convRoomWidened.IsZero() && convRoomRefused.Before(convRoomWidened) {
 			convRoomQuietCur = 0
 		}
 		convRoom++
-		convRoomSince = convRoomSince.Add(convRoomQuietNow())
+		convRoomSince = time.Now()
 		convRoomWidened = time.Now()
 		log.Printf("conv_room: %v without a refusal — %d conversations may run at once", convRoomQuietNow(), convRoom)
 	}

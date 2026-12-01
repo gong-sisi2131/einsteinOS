@@ -185,3 +185,21 @@ func TestARestartKeepsTheWaitTheRefusalsMade(t *testing.T) {
 		t.Fatalf("wait %v, room %d 11m after the restart", wait, got)
 	}
 }
+
+// 12/01 16:50:07 the room went from 5 to 46 at once, the conversations of an attempt ended and none
+// asking for a place in the hours since the last refusal: one place is given back at a time, the
+// next a whole wait after it
+func TestALongQuietGivesOnePlaceBackAtATime(t *testing.T) {
+	t.Cleanup(ResetConversationRoom)
+	convRoomMu.Lock()
+	convRoom, convRoomLoaded, convRoomQuietCur = 5, true, 0
+	convRoomSince, convRoomRefused = time.Now().Add(-6*time.Hour), time.Now().Add(-6*time.Hour)
+	widenLocked()
+	first := convRoom
+	widenLocked()
+	second := convRoom
+	convRoomMu.Unlock()
+	if first != 6 || second != 6 {
+		t.Fatalf("room %d, then %d", first, second)
+	}
+}
