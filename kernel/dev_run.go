@@ -626,7 +626,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				log.Printf(preVerifySmokeLogFmt, r.repo, unit.ID, o.Result.TestExit, truncStr(o.Result.TestOut, preVerifyGateTextLogMax))
 			}
 			if o.Result.Compile == "fail" {
-				log.Printf(preVerifyCompileLogFmt, r.repo, unit.ID, failedCompileLogText(o.Result.BuildOut))
+				log.Print(compileLogLine(r.repo, unit.ID, o.Result.BuildOut, time.Now()))
 			}
 			if end {
 				endWhy = preVerifyReport(o)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 11/05 02:47 a fix ended and then failed the kernel's port gate; at 02:55 one ended on an
@@ -113,5 +114,22 @@ func TestEachFailedGateKeepsItsShareOfTheLog(t *testing.T) {
 	// one gate: the whole of the cap is its own
 	if got := gatesLogText(text, []string{"kernel_unported"}, 600); !strings.HasPrefix(got, "kernel_unported: 1 file(s)") {
 		t.Fatalf("%s", got)
+	}
+}
+
+// 12/01 12:25:57 a failed build's output was logged cut at "…lo..." before the lines that failed
+// it, and no file held the rest: the whole output is written beside the gates' texts
+func TestAFailedBuildsWholeOutputIsWritten(t *testing.T) {
+	old := gatesTextDir
+	dir := t.TempDir()
+	gatesTextDir = func() string { return dir }
+	defer func() { gatesTextDir = old }()
+	out := strings.Repeat("[host] concurrent_main: undefined reference to `baloon::rt::device_count()'\n", 200) + "src/ilu_gdn_warp_step.cu:1: error: the line that failed the build\n"
+	at := time.Date(2026, 12, 1, 12, 25, 57, 0, time.UTC)
+	line := compileLogLine("Niko1221/Strata", "uint", out, at)
+	p := filepath.Join(dir, "uint-compile-20261201-122557.txt")
+	b, err := os.ReadFile(p)
+	if err != nil || string(b) != out || !strings.Contains(line, p) {
+		t.Fatalf("%v %q", err, line)
 	}
 }

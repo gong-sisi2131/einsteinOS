@@ -482,7 +482,7 @@ func preVerifyLogFields(o UnitVerifyOutcome) string {
 	return fmt.Sprintf("compile=%s smoke=%s gate=%q", o.Result.Compile, o.Result.Smoke, o.Result.Gate)
 }
 
-// %[1]s the file holding the whole of it
+// %[1]d its bytes, %[2]s the file holding the whole of it
 const preVerifyGateTextFileFmt = " (the whole text sent back, %[1]d bytes: %[2]s)"
 
 // gatesTextDir: where each verification's whole gate text is written — the crash directory when
@@ -599,6 +599,19 @@ const failureTextLogFmt = "dev_from_theorems: %[1]s unit %[2]s: the %[3]s failur
 const preVerifySmokeLogFmt = "dev_preverify: %[1]s unit %[2]s: the failed test.sh's output sent back (exit %[3]d, its head): %[4]s"
 
 const preVerifyCompileLogFmt = "dev_preverify: %[1]s unit %[2]s: the failed compile's output sent back (its end): %[3]s"
+
+// compileLogLine: the log line of a failed build's output — what failedCompileLogText keeps of it,
+// and where the whole output is written (gatesTextDir, <unit>-compile-<time>.txt), as a gate's whole
+// text is. 12/01 12:25:57 compile=fail (exit 1) in 5m45s was logged with the error lines of
+// concurrent_main and load_main, which the passing build of 12:13:31 held too, and the log's text
+// ended "…lo..." before the lines that failed the build; no file held the rest.
+func compileLogLine(repo, unitID, buildOut string, at time.Time) string {
+	line := fmt.Sprintf(preVerifyCompileLogFmt, repo, unitID, failedCompileLogText(buildOut))
+	if p := writeGatesText(unitID+"-compile", buildOut, at); p != "" {
+		line += fmt.Sprintf(preVerifyGateTextFileFmt, len(buildOut), p)
+	}
+	return line
+}
 
 // failedCompileLogText: what the log gives of a failed build's output — its error lines first,
 // then its end. BuildOut alone: the conversation's compile_error holds it too, and when the
