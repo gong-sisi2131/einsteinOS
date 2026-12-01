@@ -79,6 +79,14 @@ func TestPartsNamingOnlyTensorsOffTheTextPathAreNotStarted(t *testing.T) {
 	if keep, off := offPathParts(ms, []string{"spec_controller: maximizes E[tokens]/T(step) over none/lookup(k)/MTP(k) with K_MAX = 8"}); len(keep) != 1 || off != nil {
 		t.Fatalf("%v %v", keep, off)
 	}
+	// vision of vision_encoder is visual's: a stored answer's part vision_encoder is not started
+	if keep, off := offPathParts(ms, []string{"vision_encoder: encodes image and video patches to visual tokens via 27 ViT blocks (hidden_size 1152, 16 heads) and the spatial-merge patch merger"}); len(keep) != 0 || len(off) != 1 {
+		t.Fatalf("%v %v", keep, off)
+	}
+	// a part whose name names the root names it, its text writing no name of the model
+	if keep, off := offPathParts(ms, []string{"mtp_drafter: multi-token-prediction draft layer — effective-window and cap sizing (ceil(len/64)*64), probability-gated draft chain"}); len(keep) != 0 || len(off) != 1 {
+		t.Fatalf("%v %v", keep, off)
+	}
 	// a model whose config counts no layered root has no path measured: every part stays
 	ms.Config = map[string]any{}
 	if keep, off := offPathParts(ms, parts); len(keep) != len(parts) || off != nil {

@@ -195,12 +195,38 @@ func offPathParts(ms ModelShape, parts []string) (keep []string, off []string) {
 		for _, s := range strings.FieldsFunc(strings.ToLower(pname), func(r rune) bool { return r == '_' || r == '-' || r == ' ' }) {
 			own[s] = true
 		}
+		// a piece of the part's name sharing the root's first three letters is the root's too
+		// (vision of vision_encoder, visual): the planner's part vision_encoder, "encodes image
+		// and video patches to visual tokens via 27 ViT blocks", is not started
+		ownRoot := func(r string) bool {
+			if own[r] {
+				return true
+			}
+			if len(r) < 4 {
+				return false
+			}
+			for s := range own {
+				if len(s) >= 3 && s[:3] == r[:3] {
+					return true
+				}
+			}
+			return false
+		}
 		var named []string
 		for _, t := range offN {
-			if !roots[t] || own[t] {
+			if !roots[t] || ownRoot(t) {
 				named = append(named, t)
 			}
 		}
+		// and the part's name naming the root is the part naming it, its text writing it or
+		// not: a stored answer's part "mtp_drafter: multi-token-prediction draft layer — …"
+		// named no name of the model in its text
+		for r := range roots {
+			if ownRoot(r) && !strings.Contains(" "+strings.Join(named, " ")+" ", " "+r+" ") {
+				named = append(named, r)
+			}
+		}
+		sort.Strings(named)
 		offN = named
 		if len(offN) > 0 && len(onN) == 0 {
 			name, _, _ := strings.Cut(part, ":")
