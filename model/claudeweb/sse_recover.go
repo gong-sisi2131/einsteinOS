@@ -196,6 +196,43 @@ func waitForRoundTools(c recoverClient, convID string, want []RecoveredTool, cfg
 	}
 }
 
+// waitSettled waits, GET only, until convID's last turn has finished and been persisted
+// (settled: the conversation's tail, kernel.ConvSettled) or the server reports an error for it.
+// A stream that broke with no tool call leaves the server still generating that round, and a
+// Continue sent into it is refused (wiggle_container_in_use), which ends the conversation:
+// 12/01 02:37:15 and 02:39:15–20 the parts layer_compose (486e2752), prefill_chunk (74a93288)
+// and weight_loader (a314bc48) each sent a Continue after an empty stop_reason with no tools,
+// were refused for the round still running, and were started again as new conversations.
+func waitSettled(c recoverClient, convID string, settled func(string) (bool, error), cfg recoverCfg) error {
+	start := cfg.Now()
+	for poll := 1; ; poll++ {
+		if cfg.Touch != nil {
+			cfg.Touch()
+		}
+		ok, terr := settled(convID)
+		if terr == nil && ok {
+			if poll > 1 {
+				cfg.Logf("claudeweb: %s settled after %d poll(s) [%s] — Continue sent now", truncate(convID, 8), poll, cfg.Now().Sub(start).Round(time.Second))
+			}
+			return nil
+		}
+		if _, isErr, serr := c.CompletionStatus(convID); serr == nil && isErr {
+			return errRecoverServer
+		}
+		if poll == 1 || poll%6 == 0 {
+			state := "its last turn still running or not yet persisted"
+			if terr != nil {
+				state = "tail: " + terr.Error()
+			}
+			cfg.Logf("claudeweb: %s: stream ended with no stop_reason and no tool call — waiting before Continue, poll %d (%s) [%s elapsed]", truncate(convID, 8), poll, state, cfg.Now().Sub(start).Round(time.Second))
+		}
+		if cfg.Window > 0 && cfg.Now().Sub(start) >= cfg.Window {
+			return fmt.Errorf("%w (%s, %d polls)", errRecoverWindow, cfg.Window, poll)
+		}
+		cfg.Sleep(cfg.Interval)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // toolLedger: what has been executed locally and what has been delivered
 // ---------------------------------------------------------------------------

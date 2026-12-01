@@ -1044,6 +1044,16 @@ rounds:
 		if stopReason == "" && st.rounds > 0 && len(collectedTools) == 0 {
 			st.consecutiveContinues++
 			if st.consecutiveContinues <= 3 {
+				if convID != "" {
+					rcfg := defaultRecoverCfg()
+					rcfg.Touch = func() { kernel.TouchByConv(convID) }
+					if err := waitSettled(m.client, convID, func(id string) (bool, error) {
+						s, _, err := kernel.ConvSettled(id)
+						return s, err
+					}, rcfg); err != nil {
+						log.Printf("claudeweb: %s: waiting for its round to settle: %v", truncate(convID, 8), err)
+					}
+				}
 				log.Printf("claudeweb: empty stop_reason round %d (no tools), sending Continue (%d/3)",
 					st.rounds, st.consecutiveContinues)
 				webReq.Prompt = roundMessage(childRole, sseBrokeWhat, "", st.commits)

@@ -1,6 +1,7 @@
 package claudeweb
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -65,5 +66,23 @@ func TestARecoveryWindowWhenSetStillBoundsTheWait(t *testing.T) {
 	c := &fakeRecoverClient{now: now, appear: now.Add(time.Hour)}
 	if _, err := waitForRoundTools(c, "conv", []RecoveredTool{{ID: "x", Name: "n", Input: "{}"}}, cfg); err == nil {
 		t.Fatal("a window that elapsed must end the wait")
+	}
+}
+
+// 12/01 02:37–02:39 three parts sent a Continue after a stream that ended with no stop_reason and
+// no tool call, into a round the server was still generating, were refused
+// (wiggle_container_in_use) and ended. The Continue waits until the round has settled.
+func TestNoContinueIsSentUntilTheRoundSettles(t *testing.T) {
+	now, cfg := fakeClock()
+	start := *now
+	polls := 0
+	settled := func(string) (bool, error) { polls++; return polls >= 4, nil }
+	if err := waitSettled(&fakeRecoverClient{now: now}, "74a93288-x", settled, cfg); err != nil || polls != 4 || now.Sub(start) != 30*time.Second {
+		t.Fatalf("%v polls=%d waited=%v", err, polls, now.Sub(start))
+	}
+	// a tail that cannot be read is no permission to send; a server error for the conversation ends the wait
+	unreadable := func(string) (bool, error) { return true, errors.New("download failed") }
+	if err := waitSettled(&fakeRecoverClient{now: now, failErr: true}, "a314bc48-x", unreadable, cfg); !errors.Is(err, errRecoverServer) {
+		t.Fatal(err)
 	}
 }
