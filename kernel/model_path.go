@@ -187,6 +187,21 @@ func offPathParts(ms ModelShape, parts []string) (keep []string, off []string) {
 	}
 	for _, part := range parts {
 		offN, onN := names(part, offs, on, pieces), names(part, on, offs, nil)
+		// a root's own name (mtp, visual) names the off path where it is a piece of the part's
+		// name: 12/01 06:04:37 spec_controller, whose text writes MTP(k) beside none(k) and
+		// lookup(k) — the controller choosing among drafts — was not started
+		pname, _, _ := strings.Cut(part, ":")
+		own := map[string]bool{}
+		for _, s := range strings.FieldsFunc(strings.ToLower(pname), func(r rune) bool { return r == '_' || r == '-' || r == ' ' }) {
+			own[s] = true
+		}
+		var named []string
+		for _, t := range offN {
+			if !roots[t] || own[t] {
+				named = append(named, t)
+			}
+		}
+		offN = named
 		if len(offN) > 0 && len(onN) == 0 {
 			name, _, _ := strings.Cut(part, ":")
 			off = append(off, fmt.Sprintf("%s (names %s, only in tensors under %s)", strings.TrimSpace(name), strings.Join(offN, " "), strings.Join(p.OffRoots, ", ")))

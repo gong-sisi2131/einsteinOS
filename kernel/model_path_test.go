@@ -74,6 +74,11 @@ func TestPartsNamingOnlyTensorsOffTheTextPathAreNotStarted(t *testing.T) {
 	if keep, off := offPathParts(ms, []string{"mtp_drafter: MTP draft layer — forward pass with probability-gated chain, chunked prefill"}); len(keep) != 0 || len(off) != 1 {
 		t.Fatalf("%v %v", keep, off)
 	}
+	// a root's own name in the text alone is not the part's: 12/01 06:04:37 spec_controller,
+	// writing MTP(k), was not started
+	if keep, off := offPathParts(ms, []string{"spec_controller: maximizes E[tokens]/T(step) over none/lookup(k)/MTP(k) with K_MAX = 8"}); len(keep) != 1 || off != nil {
+		t.Fatalf("%v %v", keep, off)
+	}
 	// a model whose config counts no layered root has no path measured: every part stays
 	ms.Config = map[string]any{}
 	if keep, off := offPathParts(ms, parts); len(keep) != len(parts) || off != nil {
