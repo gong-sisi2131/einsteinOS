@@ -1109,15 +1109,10 @@ func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, d
 func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held map[string]bool) (string, []string) {
 	ported := integrationPortedRefs(ws, unitID)
 	copies := copiedHeldOf(unitID)
-	// kernel_unported counts a row by its column 2 alone — a reference kernel another unit's map
-	// ports, whatever reference file column 1 names: 12/01 06:04:38 the attempt's start took out
-	// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid_kernel and 13 rows
-	// like it, and kernel_unported named 13 files at 06:43:25, 9 at 02:42:40
-	portedName := map[string]bool{}
-	for k := range ported {
-		_, name, _ := strings.Cut(k, "\t")
-		portedName[name] = true
-	}
+	// kernel_unported counts a row by its columns 1 and 2 — a reference kernel another unit's map
+	// ports, by its file and name (integrationPortRows); 12/01 06:04:38 it counted column 2 alone,
+	// and the rows src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid_kernel
+	// and 13 like them were kept for it, which port_extra named — 30 such rows at 12/02 13:50:12
 	var keep, out []string
 	for _, l := range strings.Split(text, "\n") {
 		k := portRowKey(l)
@@ -1125,12 +1120,13 @@ func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held
 			keep = append(keep, l)
 			continue
 		}
-		col1, col2, _ := strings.Cut(k, "\t")
+		col1, _, _ := strings.Cut(k, "\t")
 		// a missing:<group> row kernel_unported reads as such alone, whatever column 2 names:
 		// 12/01 10:49:35 missing:…linear_attn.in_proj_qkv.weight gate_kernel → src/ilu_gdn_prep.cu
 		// gate_kernel, a group no missing line of the planner's names, was kept for its column 2,
 		// and port_ref_file_unknown and port_extra named it and two rows like it
-		byName := portedName[col2] && !strings.HasPrefix(col1, integrationMissingPrefix)
+		_, byName := ported[k]
+		byName = byName && !strings.HasPrefix(col1, integrationMissingPrefix)
 		// a row writing into a kernel kernel_copied held at the last verification counts for no
 		// gate, kernel_unported asking none for it: 12/02 11:18:24 to 11:39:50 the rows
 		// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid,

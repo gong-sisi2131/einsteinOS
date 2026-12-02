@@ -144,11 +144,11 @@ const (
 	gateKernelUnportedFmt = "kernel_unported: %[1]d file(s) define __global__ kernels and are neither test files nor files the unit's port map %[3]s writes a counterpart into: %[2]s"
 	// %[1]d files, %[2]s them with their kernels, %[3]s the map, %[4]d the planner's missing groups,
 	// none of them on the model's text path
-	gateKernelUnportedIntegrationNoPathFmt = "kernel_unported: %[1]d file(s) outside the test files define __global__ kernels for which no row of the unit's port map %[3]s counts — a row counts for the kernel its column 4 names, when its column 2 is a reference kernel another unit's port map ports as a kernel; none of the %[4]d groups the planner's missing lines name is on the model's text path, and no row with column 1 missing:<group> counts: %[2]s"
+	gateKernelUnportedIntegrationNoPathFmt = "kernel_unported: %[1]d file(s) outside the test files define __global__ kernels for which no row of the unit's port map %[3]s counts — a row counts for the kernel its column 4 names, when its columns 1 and 2 are a reference kernel's file and name that another unit's port map ports as a kernel; none of the %[4]d groups the planner's missing lines name is on the model's text path, and no row with column 1 missing:<group> counts: %[2]s"
 	// %[1]d rows, %[2]s them — the planner's missing groups all off the model's text path
 	gateKernelUnportedRowsNoPathFmt = "; %[1]d row(s) of the port map do not count: %[2]s"
 	// %[1]d files, %[2]s them with their kernels, %[3]s the map, %[4]s the missing prefix
-	gateKernelUnportedIntegrationFmt = "kernel_unported: %[1]d file(s) outside the test files define __global__ kernels for which no row of the unit's port map %[3]s counts — a row counts for the kernel its column 4 names, when its column 2 is a reference kernel another unit's port map ports as a kernel, or its column 1 is %[4]s<group> of a group on the model's text path: %[2]s"
+	gateKernelUnportedIntegrationFmt = "kernel_unported: %[1]d file(s) outside the test files define __global__ kernels for which no row of the unit's port map %[3]s counts — a row counts for the kernel its column 4 names, when its columns 1 and 2 are a reference kernel's file and name that another unit's port map ports as a kernel, or its column 1 is %[4]s<group> of a group on the model's text path: %[2]s"
 	// %[1]d groups, %[2]s them
 	gateKernelUnportedGroupsFmt = "; the planner's missing lines give the integration unit %[1]d tensor group(s): %[2]s"
 	// %[1]s each held file with the reference kernels units ported into it

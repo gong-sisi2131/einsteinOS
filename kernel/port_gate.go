@@ -477,6 +477,9 @@ func integrationPortFiles(ws, unitID string, pm map[string]portEntry) (map[strin
 }
 
 // integrationPortRows: integrationPortFiles, with the kernels per file the rows count for.
+// %[1]s the reference kernel, %[2]s the reference files the units port it from
+const portRowRefFileFmt = " (column 1 is not a reference file %[1]s is ported from: %[2]s)"
+
 func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string]bool, map[string]map[string]bool, []string) {
 	missing := map[string]bool{}
 	for _, o := range integrationAnswerOf(unitID).Ops {
@@ -485,6 +488,8 @@ func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string
 		}
 	}
 	refKernels := map[string]bool{}
+	// reference name -> the reference files another unit's map ports it from
+	refKernelFiles := map[string]map[string]bool{}
 	// reference name -> each unit's kernel for it: the unit, its file, the kernel's name
 	portedAs := map[string][][3]string{}
 	// file -> the rows that count for it: what column 2 holds, measured from the other units' maps
@@ -501,6 +506,10 @@ func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string
 		for _, e := range readPortMap(ws, u) {
 			if ks[symbolBase(e.name)] {
 				refKernels[e.refName] = true
+				if refKernelFiles[e.refName] == nil {
+					refKernelFiles[e.refName] = map[string]bool{}
+				}
+				refKernelFiles[e.refName][e.refFile] = true
 				portedAs[e.refName] = append(portedAs[e.refName], [3]string{u, e.file, e.name})
 				countsFor[e.file] = append(countsFor[e.file], fmt.Sprintf(portRowCountsLineFmt, e.refFile, e.refName, u, e.name))
 			} else if _, had := portedNotKernel[e.refName]; !had {
@@ -557,6 +566,12 @@ func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string
 				refused = append(refused, e.refFile+" → "+e.file+" "+e.name+
 					fmt.Sprintf(portMissingGroupsFmt, len(groups)))
 			}
+		case refKernels[e.refName] && !refKernelFiles[e.refName][e.refFile]:
+			// a row counts by the reference kernel itself, its file and its name, as port_extra
+			// passes it: 12/02 13:50:12 kernel_unported counted 30 rows like
+			// src/kernels/gdn_parity.cpp conv_silu → src/ilu_gdn_prep.cu conv_silu, conv_silu being
+			// ported from src/kernels/cuda/native_gdn_preprocess.cu, and port_extra failed on the 30
+			refused = append(refused, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+fmt.Sprintf(portRowRefFileFmt, e.refName, strings.Join(sortedKeys(refKernelFiles[e.refName]), ", ")))
 		case refKernels[e.refName]:
 			if why := portRowParamsDiffer(ws, e, portedAs[e.refName]); why != "" {
 				refused = append(refused, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+why)

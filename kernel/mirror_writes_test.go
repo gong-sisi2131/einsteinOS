@@ -1132,7 +1132,7 @@ func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
 	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
 	ported := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"
 	missing := "missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_embed.cu\tembed_rows_kernel"
-	byName := "src/kernels/gdn_parity.cpp\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"                                                 // kernel_unported counts it (06:04:38)
+	byName := "src/kernels/gdn_parity.cpp\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"                                                 // kernel_unported counted it by column 2 (06:04:38); not since 12/02 13:50:12
 	badMissing := "missing:model.language_model.layers.{i}.linear_attn.in_proj_qkv.weight\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel" // kernel_unported does not (10:49:35)
 	putTree(t, dir, map[string]string{
 		pm: own + "\n" + ported + "\n" + missing + "\n" + byName + "\n" + badMissing + "\n" +
@@ -1144,7 +1144,7 @@ func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
 	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
 	gone := startMapRowsNoGateCounts(dir, "uint")
 	got, _ := os.ReadFile(filepath.Join(dir, pm))
-	if string(got) != own+"\n"+ported+"\n"+missing+"\n"+byName+"\n" || len(gone) != 3 {
+	if string(got) != own+"\n"+ported+"\n"+missing+"\n" || len(gone) != 4 || !strings.Contains(strings.Join(gone, ";"), "src/kernels/gdn_parity.cpp gdn_step_kernel") {
 		t.Fatalf("%q %q", got, gone)
 	}
 }

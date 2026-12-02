@@ -632,7 +632,7 @@ func TestKernelUnportedSaysWhatAnIntegrationRowCountsFor(t *testing.T) {
 	in := GateInput{UnitID: "uint", PortFiles: map[string]bool{}, RowKernels: map[string]map[string]bool{},
 		Kernels: map[string][]string{"src/ilu_gdn_prep.cu": {"gate_kernel"}}}
 	_, texts := unitGatesAll(in)
-	want := "kernel_unported: 1 file(s) outside the test files define __global__ kernels for which no row of the unit's port map .einsteinOS/port/uint.tsv counts — a row counts for the kernel its column 4 names, when its column 2 is a reference kernel another unit's port map ports as a kernel, or its column 1 is missing:<group> of a group on the model's text path: src/ilu_gdn_prep.cu (gate_kernel)"
+	want := "kernel_unported: 1 file(s) outside the test files define __global__ kernels for which no row of the unit's port map .einsteinOS/port/uint.tsv counts — a row counts for the kernel its column 4 names, when its columns 1 and 2 are a reference kernel's file and name that another unit's port map ports as a kernel, or its column 1 is missing:<group> of a group on the model's text path: src/ilu_gdn_prep.cu (gate_kernel)"
 	if len(texts) == 0 || !strings.HasPrefix(texts[0], want) {
 		t.Fatalf("%v", texts)
 	}
@@ -654,7 +654,7 @@ func TestKernelUnportedGivesNoMissingRowWhenNoGroupIsOnThePath(t *testing.T) {
 		MissingOff:       map[string]bool{"model.visual.pos_embed.weight": true, "mtp.fc.weight": true},
 		Kernels:          map[string][]string{"src/ilu_gdn_prep.cu": {"gate_kernel"}}}
 	_, texts := unitGatesAll(in)
-	want := "kernel_unported: 1 file(s) outside the test files define __global__ kernels for which no row of the unit's port map .einsteinOS/port/uint.tsv counts — a row counts for the kernel its column 4 names, when its column 2 is a reference kernel another unit's port map ports as a kernel; none of the 2 groups the planner's missing lines name is on the model's text path, and no row with column 1 missing:<group> counts: src/ilu_gdn_prep.cu (gate_kernel)"
+	want := "kernel_unported: 1 file(s) outside the test files define __global__ kernels for which no row of the unit's port map .einsteinOS/port/uint.tsv counts — a row counts for the kernel its column 4 names, when its columns 1 and 2 are a reference kernel's file and name that another unit's port map ports as a kernel; none of the 2 groups the planner's missing lines name is on the model's text path, and no row with column 1 missing:<group> counts: src/ilu_gdn_prep.cu (gate_kernel)"
 	if len(texts) == 0 || !strings.HasPrefix(texts[0], want) {
 		t.Fatalf("%v", texts)
 	}
@@ -1184,5 +1184,27 @@ func TestThePortMapsCheckKeepsTheCopiesTheVerificationMeasured(t *testing.T) {
 	unitGateInput(ws, "uint", req, []string{".einsteinOS/port/uint.tsv"}, ProcTrace{}, ProcTrace{}, NoToolchainBuild{})
 	if !copiedHeldOf("uint")["src/ix_gdn.cu\tgdn_step_kernel"] {
 		t.Fatalf("the check reset the copies: %v", copiedHeldOf("uint"))
+	}
+}
+
+// 12/02 13:50:12 kernel_unported counted 30 rows like src/kernels/gdn_parity.cpp conv_silu →
+// src/ilu_gdn_prep.cu conv_silu by column 2 alone, and port_extra failed on the same 30: a row
+// counts by the reference kernel's file and name, as port_extra passes it
+func TestARowCountsByTheReferenceKernelsFileAndName(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv":  "src/kernels/cuda/native_gdn_preprocess.cu\tconv_silu\tsrc/kernels/gpu/gdn_native_pre.cu\tconv_silu\n",
+		"src/kernels/gpu/gdn_native_pre.cu": "__global__ void conv_silu(float* x, int n) {}\n",
+		"src/ilu_gdn_prep.cu":               "__global__ void conv_silu(float* x, int n) {}\n__global__ void l2_norm(float* x, int n) {}\n",
+		".einsteinOS/port/uint.tsv": "src/kernels/gdn_parity.cpp\tconv_silu\tsrc/ilu_gdn_prep.cu\tconv_silu\n" +
+			"src/kernels/cuda/native_gdn_preprocess.cu\tconv_silu\tsrc/ilu_gdn_prep.cu\tl2_norm\n",
+	})
+	_, rows, refused := integrationPortRows(ws, "uint", readPortMap(ws, "uint"))
+	f := "src/ilu_gdn_prep.cu"
+	if rows[f]["conv_silu"] || !rows[f]["l2_norm"] {
+		t.Fatalf("%v", rows)
+	}
+	if !strings.Contains(strings.Join(refused, "\n"), "src/kernels/gdn_parity.cpp conv_silu → "+f+" conv_silu (column 1 is not a reference file conv_silu is ported from: src/kernels/cuda/native_gdn_preprocess.cu)") {
+		t.Fatalf("%q", refused)
 	}
 }
