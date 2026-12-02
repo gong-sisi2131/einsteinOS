@@ -997,8 +997,10 @@ func mirrorBranchFile(unitID, f string) ([]byte, bool, string, bool) {
 const (
 	// %[1]s why a part takes no line out of them, %[2]d the shared files written so far, %[3]s
 	// them, %[4]d all the files the mirror held as the conversations began
-	partSharedFmt = "[THE FILES THIS PART SHARES WITH THE UNIT'S OTHER CONVERSATIONS — measured from the unit's mirror]\neach is %[1]s; a command taking a line out of one, or changing one, has it written back as it was.\n%[2]d of them written in this attempt so far:\n%[3]sall %[4]d file(s) the mirror held as the conversations began are shared alike\n"
-	partSharedMax = 24 // shared files named at most
+	partSharedFmt = "[THE FILES THIS PART SHARES WITH THE UNIT'S OTHER CONVERSATIONS — measured from the unit's mirror]\neach is %[1]s; a command taking a line out of one, or changing one, has it written back as it was.\n%[2]d of them written in this attempt so far:\n%[3]sall %[4]d file(s) the mirror held as the conversations began are shared alike\n%[5]s"
+	// %[1]d the copies, %[2]s where each is launched and what launches the kernel it copies
+	partSharedCopiesFmt = "the lines of the %[1]d kernel(s) kernel_copied holds — each one's definition, its declarations, the statements launching it — are taken out of these files as out of the part's own:\n%[2]s\n"
+	partSharedMax       = 24 // shared files named at most
 )
 
 // partSharedBlock: the files a part's conversation shares with the unit's others, as it starts.
@@ -1038,7 +1040,18 @@ func partSharedBlock(unitID string) string {
 		}
 		b.WriteString("  " + f + "\n")
 	}
-	return fmt.Sprintf(partSharedFmt, mirrorSharedFmt, len(files), b.String(), len(u.base))
+	// the copies a part may take out of the shared files (takesOutOnlyAttemptLines): 12/02
+	// 12:27:48 to 13:03:14 the five parts started with this block saying a line taken out of a
+	// shared file is written back, and none changed src/ix_gdn.cu, src/ix_bf16_gemv.cu,
+	// src/ix_shared_expert.cu or src/ilu_gdn_prep.cu, where kernel_copied held its 8 copies at the
+	// verifications of 12:44:35, 12:52:52 and 13:03:33
+	copies := ""
+	if held := copiedHeldLinesOf(unitID); len(held) > 0 {
+		if calls := kernelCopiedCalls(u.dir, held); len(calls) > 0 {
+			copies = fmt.Sprintf(partSharedCopiesFmt, len(held), strings.Join(calls, "\n"))
+		}
+	}
+	return fmt.Sprintf(partSharedFmt, mirrorSharedFmt, len(files), b.String(), len(u.base), copies)
 }
 
 // %[1]s the reference definition whose row was taken out

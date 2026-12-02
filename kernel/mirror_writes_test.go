@@ -1288,3 +1288,32 @@ func TestTheCopiesAreMeasuredAtTheAttemptsStart(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/02 12:27:48 to 13:03:14 the parts started told that a line taken out of a shared file is
+// written back, and none changed the files of the 8 copies: a part starts knowing the copies it
+// may take out, where each is launched and what to call instead
+func TestAPartStartsKnowingTheCopiesItMayTakeOut(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer noteCopiedHeld("uint", nil)
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		PortMapPath("uint"):           "a\tb\tc\n",
+		"src/ix_gdn.cu":               "__global__ void gdn_step_kernel(float* s, int n) {}\nvoid ix_gdn_step(float* s, int n) {\n  gdn_step_kernel<<<1, 1>>>(s, n);\n}\n",
+		"src/kernels/gpu/gdn_core.cu": "__global__ void gdn_step_kernel(float* s, int n) {}\nvoid gdn_step(float* s, int n) {\n  gdn_step_kernel<<<1, 1>>>(s, n);\n}\n",
+	})
+	noteMirrorConv("uint", dir, "a3e69c50", "")
+	if got := partSharedBlock("uint"); strings.Contains(got, "kernel_copied holds") {
+		t.Fatalf("no copy held, yet:\n%s", got)
+	}
+	noteCopiedHeld("uint", []string{"  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, int)"})
+	got := partSharedBlock("uint")
+	for _, want := range []string{
+		"the lines of the 1 kernel(s) kernel_copied holds",
+		"src/ix_gdn.cu gdn_step_kernel: launched at src/ix_gdn.cu:3 (in ix_gdn_step); pcd027bc02f's gdn_step_kernel in src/kernels/gpu/gdn_core.cu is launched by gdn_step",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("lacks %q:\n%s", want, got)
+		}
+	}
+}

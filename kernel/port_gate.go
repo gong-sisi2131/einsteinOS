@@ -1741,15 +1741,24 @@ func copiedKernelSet(copied []string) map[string]bool {
 // (copiedKernelSet), which the commands of its conversations are measured against between
 // verifications.
 var (
-	copiedHeldMu sync.Mutex
-	copiedHeld   = map[string]map[string]bool{}
+	copiedHeldMu    sync.Mutex
+	copiedHeld      = map[string]map[string]bool{}
+	copiedHeldLines = map[string][]string{} // unit -> kernel_copied's lines
 )
 
 // noteCopiedHeld records the kernels kernel_copied holds at a verification of unitID.
 func noteCopiedHeld(unitID string, copied []string) {
 	copiedHeldMu.Lock()
 	copiedHeld[unitID] = copiedKernelSet(copied)
+	copiedHeldLines[unitID] = append([]string(nil), copied...)
 	copiedHeldMu.Unlock()
+}
+
+// copiedHeldLinesOf: kernel_copied's lines at unitID's last verification.
+func copiedHeldLinesOf(unitID string) []string {
+	copiedHeldMu.Lock()
+	defer copiedHeldMu.Unlock()
+	return copiedHeldLines[unitID]
 }
 
 // copiedHeldOf: the kernels kernel_copied held at unitID's last verification, each as
