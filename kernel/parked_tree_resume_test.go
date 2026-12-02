@@ -1,8 +1,11 @@
 package kernel
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 12/02 14:36:57 the attempt continuing the tree parked at 14:07:01 for kernel_unported and
@@ -29,5 +32,24 @@ func TestAnAttemptContinuingAParkedTreeStartsFromItsRejection(t *testing.T) {
 	c := parkedTreeFailure(VerifyResult{Compile: "fail", BuildOut: "src/core/weights.cpp:520:5: error"}, "w", "")
 	if c.Kind != "compile_fail" || c.Text != "src/core/weights.cpp:520:5: error" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// 12/02 14:36:57 the park recorded at 14:07:01 held its gate alone: the newest whole gates' text
+// written for the unit is what the continuing attempt starts from
+func TestTheNewestGatesTextIsReadForAParkWithoutIt(t *testing.T) {
+	d := t.TempDir()
+	was := gatesTextDir
+	gatesTextDir = func() string { return d }
+	defer func() { gatesTextDir = was }()
+	writeGatesText("u", "kernel_unported: old", time.Date(2026, 12, 2, 13, 50, 12, 0, time.UTC))
+	writeGatesText("u", "kernel_unported: 12 file(s)\nkernel_copied: 8 kernel(s)\n  src/ix_gdn.cu gdn_step_kernel\nport_extra: 3", time.Date(2026, 12, 2, 14, 7, 1, 0, time.UTC))
+	os.WriteFile(filepath.Join(d, "u-compile-20261202-150000.txt"), []byte("error"), 0o644)
+	got := newestGatesText("u")
+	if !strings.HasPrefix(got, "kernel_unported: 12") {
+		t.Fatalf("%q", got)
+	}
+	if c := gateSection(got, gateKindsOf(got), "kernel_copied"); c != "kernel_copied: 8 kernel(s)\n  src/ix_gdn.cu gdn_step_kernel" {
+		t.Fatalf("%q", c)
 	}
 }

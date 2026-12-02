@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -477,6 +478,13 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 	fail := plan.ResumeFrom(unit.ID)
 	if ip, ok := plan.InProgress[unit.ID]; ok && fail.BaseRef == ip.BaseRef {
 		log.Printf("dev_from_theorems: %s unit %s: its last attempt was stopped before it ended — continuing from the tree it had rejected at %s (gate=%q)", r.repo, unit.ID, ip.BaseRef, ip.Kind)
+		// a park the plan recorded without its gates' text: the newest whole text written for
+		// the unit (gatesTextDir) is what the parked tree was rejected for
+		if ip.Kind != "" && ip.Text == "" {
+			if text := newestGatesText(unit.ID); text != "" {
+				fail.Text, fail.Copies = text, gateSection(text, gateKindsOf(text), "kernel_copied")
+			}
+		}
 	}
 	// a unit another unit's review faulted starts from that verdict, as a fix attempt, on
 	// the branch as it stands (its own code is already there)
@@ -1551,4 +1559,43 @@ func gateSection(text string, kinds []string, kind string) string {
 		}
 	}
 	return strings.TrimRight(text[start:end], "\n")
+}
+
+// newestGatesText: the whole gates' text the newest verification of unitID wrote
+// (writeGatesText), or "". 12/02 14:36:57 the park recorded at 14:07:01 held its gate alone,
+// and the text of uintegration01529aaa82b9-20261202-140701.txt — kernel_copied's 8 copies and
+// where each is launched — was read by no conversation of the attempt that continued it.
+func newestGatesText(unitID string) string {
+	d := gatesTextDir()
+	if d == "" {
+		return ""
+	}
+	names, _ := filepath.Glob(filepath.Join(d, unitID+"-2*.txt"))
+	var best string
+	for _, n := range names {
+		if strings.Contains(filepath.Base(n), "-compile-") {
+			continue
+		}
+		if filepath.Base(n) > filepath.Base(best) {
+			best = n
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	b, err := os.ReadFile(best)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// gateKindsOf: the gates whose texts a joined gates' text holds, each at the start of a line as
+// "<kind>: ".
+func gateKindsOf(text string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`(?m)^([a-z][a-z0-9_]+): `).FindAllStringSubmatch(text, -1) {
+		out = append(out, m[1])
+	}
+	return out
 }
