@@ -1737,6 +1737,29 @@ func copiedKernelSet(copied []string) map[string]bool {
 	return out
 }
 
+// copiedHeld: per integration unit, the kernels kernel_copied held at its last verification
+// (copiedKernelSet), which the commands of its conversations are measured against between
+// verifications.
+var (
+	copiedHeldMu sync.Mutex
+	copiedHeld   = map[string]map[string]bool{}
+)
+
+// noteCopiedHeld records the kernels kernel_copied holds at a verification of unitID.
+func noteCopiedHeld(unitID string, copied []string) {
+	copiedHeldMu.Lock()
+	copiedHeld[unitID] = copiedKernelSet(copied)
+	copiedHeldMu.Unlock()
+}
+
+// copiedHeldOf: the kernels kernel_copied held at unitID's last verification, each as
+// "<file>\t<name>".
+func copiedHeldOf(unitID string) map[string]bool {
+	copiedHeldMu.Lock()
+	defer copiedHeldMu.Unlock()
+	return copiedHeld[unitID]
+}
+
 // kernelCopiedCalls: for each line of kernel_copied, where the workspace launches the copy (file:line
 // and the function the launch is in) and what launches the ported kernel in its file — the
 // functions there whose bodies launch it, and the headers declaring them: the calls to change and

@@ -1048,7 +1048,7 @@ const (
 	// %[1]s the conversation, %[2]s its part, %[3]d rows, %[4]s the map
 	mirrorUncountedLogFmt = "mirror: a command of %[1]s (%[2]s) put %[3]d row(s) into %[4]s that no gate counts — taken out again"
 	// %[1]d rows, %[2]s the map, %[3]s them
-	mirrorUncountedFmt = "\n[THE UNIT'S PORT MAP — measured on this machine]\nthe kernel took out again %[1]d row(s) this command put into %[2]s, rows no gate counts: column 1 and 2 are neither a definition of the unit's reference files, nor missing:<group> of a group the planner's missing lines give, nor a reference kernel another unit's port map ports:\n%[3]s"
+	mirrorUncountedFmt = "\n[THE UNIT'S PORT MAP — measured on this machine]\nthe kernel took out again %[1]d row(s) this command put into %[2]s, rows no gate counts: column 1 and 2 are neither a definition of the unit's reference files, nor missing:<group> of a group the planner's missing lines give, nor a reference kernel another unit's port map ports, or column 3 and 4 name a kernel kernel_copied held at the last verification:\n%[3]s"
 )
 
 // takeOutUncountedRows: the rows a command put into the integration unit's port map whose
@@ -1095,6 +1095,7 @@ func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, d
 // unit's map in ws ports (kernel_unported's count) — and those rows, each as "<col1> <col2> <col3> <col4>"; a line of held is kept as it is.
 func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held map[string]bool) (string, []string) {
 	ported := integrationPortedRefs(ws, unitID)
+	copies := copiedHeldOf(unitID)
 	// kernel_unported counts a row by its column 2 alone — a reference kernel another unit's map
 	// ports, whatever reference file column 1 names: 12/01 06:04:38 the attempt's start took out
 	// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid_kernel and 13 rows
@@ -1117,6 +1118,15 @@ func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held
 		// gate_kernel, a group no missing line of the planner's names, was kept for its column 2,
 		// and port_ref_file_unknown and port_extra named it and two rows like it
 		byName := portedName[col2] && !strings.HasPrefix(col1, integrationMissingPrefix)
+		// a row writing into a kernel kernel_copied held at the last verification counts for no
+		// gate, kernel_unported asking none for it: 12/02 11:18:24 to 11:39:50 the rows
+		// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid,
+		// …linear_attn.A_log gdn_step_kernel → src/ix_gdn.cu gdn_step_kernel and 24 like them
+		// were kept for column 2, and port_extra and port_ref_file_unknown named them in turn
+		if c := strings.Split(strings.TrimRight(l, "\r"), "\t"); !refs[k] && len(c) >= 4 && copies[strings.TrimSpace(c[2])+"\t"+symbolBase(strings.TrimSpace(c[3]))] {
+			out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))
+			continue
+		}
 		if refs[k] || byName || plannerMissingRow(unitID, col1) {
 			keep = append(keep, l)
 			continue

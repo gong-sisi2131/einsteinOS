@@ -1174,3 +1174,31 @@ func TestAnAttemptStartsWithNoLaterRowPortIncompleteDoesNotCount(t *testing.T) {
 		t.Fatalf("%q %q", got, gone)
 	}
 }
+
+// 12/02 11:18:24 to 11:39:50 rows writing into the copies kernel_copied held were kept for their
+// column 2, and port_extra and port_ref_file_unknown named them in turn: a row writing into a kernel
+// kernel_copied held at the last verification counts for no gate, whatever its columns 1 and 2
+func TestARowIntoAKernelKernelCopiedHeldCountsForNoGate(t *testing.T) {
+	defer registerPortSymbols("uint", nil)
+	defer delete(integrationAnswers, "uint")
+	defer noteCopiedHeld("uint", nil)
+	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight", What: "embedding"}}}
+	dir := t.TempDir()
+	pm := ".einsteinOS/port/uint.tsv"
+	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
+	intoCopy := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"
+	intoOther := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn_bf16.cu\tgdn_step_bf16_kernel"
+	missingIntoCopy := "missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_gdn.cu\tgdn_step_kernel"
+	putTree(t, dir, map[string]string{
+		pm:                                 own + "\n" + intoCopy + "\n" + intoOther + "\n" + missingIntoCopy + "\n",
+		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
+		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_step_kernel(float* s) {}\n",
+	})
+	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
+	noteCopiedHeld("uint", []string{"  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*)"})
+	gone := startMapRowsNoGateCounts(dir, "uint")
+	got, _ := os.ReadFile(filepath.Join(dir, pm))
+	if string(got) != own+"\n"+intoOther+"\n" || len(gone) != 2 {
+		t.Fatalf("%q %q", got, gone)
+	}
+}

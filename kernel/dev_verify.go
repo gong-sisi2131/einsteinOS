@@ -733,6 +733,7 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 	var copied, rateLines, weak []string
 	if len(req.Tests) > 0 {
 		copied = integrationCopiedKernels(ws, unitID, unitKernels(ws, changed))
+		noteCopiedHeld(unitID, copied)
 		weak = weakDefinitions(ws, changed)
 		rateLines = scriptRateLines(ws, unitID)
 		// the integration unit's kernels: their rows are checked against the planner's missing
