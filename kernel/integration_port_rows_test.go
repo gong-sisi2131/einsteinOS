@@ -1116,3 +1116,20 @@ func TestAParameterGivenADefaultHidesNoCopy(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/02 04:17:17 kernel_copied named the ported kernel's file and no way to call it: each copy is
+// given where it is launched and what launches the ported kernel, declared where
+func TestACopyIsGivenItsLaunchesAndWhatLaunchesThePortedKernel(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		"src/kernels/gpu/gdn_core.cu":   "__global__ void gdn_step_kernel(float* s) {}\nint gdn_step(float* s, void* st) {\n  gdn_step_kernel<<<1, 1>>>(s);\n  return 0;\n}\n",
+		"include/baloon/kg_kernels.hpp": "int gdn_step(float* s, void* st);\n",
+		"src/ix_gdn.cu":                 "__global__ void gdn_step_kernel(float* s) {}\n\nint ix_gdn_step(float* s) {\n  gdn_step_kernel<<<1, 1>>>(s);\n  return 0;\n}\n",
+	})
+	line := "  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*)"
+	got := kernelCopiedCalls(ws, []string{line})
+	want := "  src/ix_gdn.cu gdn_step_kernel: launched at src/ix_gdn.cu:4 (in ix_gdn_step); pcd027bc02f's gdn_step_kernel in src/kernels/gpu/gdn_core.cu is launched by gdn_step, declared in include/baloon/kg_kernels.hpp"
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%q", got)
+	}
+}

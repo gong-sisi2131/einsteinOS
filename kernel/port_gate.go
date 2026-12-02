@@ -1124,7 +1124,9 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 				if a < kernelCopiedAlike {
 					continue
 				}
-				if a > bestAlike || (a == bestAlike && o.name == symbolBase(k) && best.name != symbolBase(k)) {
+				// among equals, its own name first, then a name its name holds (scale_kernel of
+				// _ilu_scale_kernel, 12/02 04:17:17, alike as much with pcd027bc02f's broadcast_kernel)
+				if a > bestAlike || (a == bestAlike && nameKin(o.name, k) > nameKin(best.name, k)) {
 					best, bestAlike = o, a
 				}
 			}
@@ -1141,6 +1143,17 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 	}
 	sort.Strings(out)
 	return out
+}
+
+// nameKin: 2 for the name of k itself, 1 for a name k's name holds, 0 else.
+func nameKin(name, k string) int {
+	switch b := symbolBase(k); {
+	case name == b:
+		return 2
+	case name != "" && strings.Contains(b, name):
+		return 1
+	}
+	return 0
 }
 
 // kernelCopiedAlike: how alike a kernel's body is with a ported kernel's of the same parameter
@@ -1692,4 +1705,139 @@ func enclosingFunc(t string, i int) string {
 		}
 	}
 	return name
+}
+
+// %[1]s the copy's file, %[2]s the copy, %[3]s where it is launched, %[4]s the unit, %[5]s the
+// ported kernel, %[6]s its file, %[7]s what launches it there
+const kernelCopiedCallFmt = "  %[1]s %[2]s: launched %[3]s; %[4]s's %[5]s in %[6]s is launched %[7]s"
+
+// %[1]s the files:lines and the functions
+const kernelCopiedAtFmt = "at %[1]s"
+
+// %[1]s the functions, %[2]s the headers declaring them
+const kernelCopiedByFmt = "by %[1]s, declared in %[2]s"
+
+// %[1]s the functions
+const kernelCopiedByUndeclaredFmt = "by %[1]s, which no header of the workspace declares"
+
+const kernelCopiedNowhere = "nowhere in the workspace's sources"
+
+const kernelCopiedByNone = "by no function of its file"
+
+var kernelCopiedFullLineRe = regexp.MustCompile(`^\s+(\S+) (\S+) — (\S+) ports it into (\S+), both taking \(.*?\)(?: — its body that of (\S+))?$`)
+
+// kernelCopiedCalls: for each line of kernel_copied, where the workspace launches the copy (file:line
+// and the function the launch is in) and what launches the ported kernel in its file — the
+// functions there whose bodies launch it, and the headers declaring them: the calls to change and
+// what to call instead, measured. 12/02 04:17:17 kernel_copied had held the integration unit's
+// copies two verifications in a row and nine before since 12/01 17:53:38, its lines naming the
+// ported kernel's file and no way to call it, and the conversations renamed the copies, gave them a
+// parameter more and defined them anew, and called none.
+func kernelCopiedCalls(ws string, copied []string) []string {
+	if len(copied) == 0 {
+		return nil
+	}
+	texts := map[string]string{}
+	var headers []string
+	filepath.WalkDir(ws, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(ws, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") && rel != "." {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(p) {
+		case ".cu", ".cuh", ".cpp", ".cc", ".h", ".hpp":
+		default:
+			return nil
+		}
+		if isTestPath(rel) {
+			return nil
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			texts[rel] = stripCComments(string(b))
+			if e := filepath.Ext(p); e == ".h" || e == ".hpp" || e == ".cuh" {
+				headers = append(headers, rel)
+			}
+		}
+		return nil
+	})
+	sort.Strings(headers)
+	files := make([]string, 0, len(texts))
+	for f := range texts {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	// launches: the file:line (function) of each launch of k
+	launches := func(k string, in []string) []string {
+		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(k) + `\s*<<<`)
+		var out []string
+		for _, f := range in {
+			t := texts[f]
+			for _, m := range re.FindAllStringIndex(t, -1) {
+				at := fmt.Sprintf("%s:%d", f, strings.Count(t[:m[0]], "\n")+1)
+				if fn := enclosingFunc(t, m[0]); fn != "" {
+					at += " (in " + fn + ")"
+				}
+				out = append(out, at)
+			}
+		}
+		return out
+	}
+	var out []string
+	for _, l := range copied {
+		m := kernelCopiedFullLineRe.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		file, k, unit, theirFile, theirName := m[1], m[2], m[3], m[4], m[5]
+		if theirName == "" {
+			theirName = symbolBase(k)
+		}
+		// the ported kernel's own file launches the ported kernel, of the same name or not
+		var others []string
+		for _, f := range files {
+			if f != theirFile {
+				others = append(others, f)
+			}
+		}
+		at := kernelCopiedNowhere
+		if ls := launches(symbolBase(k), others); len(ls) > 0 {
+			at = fmt.Sprintf(kernelCopiedAtFmt, shortList(ls, 4))
+		}
+		by := kernelCopiedByNone
+		fns := map[string]bool{}
+		if t, ok := texts[theirFile]; ok {
+			re := regexp.MustCompile(`\b` + regexp.QuoteMeta(theirName) + `\s*<<<`)
+			for _, mm := range re.FindAllStringIndex(t, -1) {
+				if fn := enclosingFunc(t, mm[0]); fn != "" {
+					fns[fn] = true
+				}
+			}
+		}
+		if len(fns) > 0 {
+			names := sortedKeys(fns)
+			var decl []string
+			for _, h := range headers {
+				for _, fn := range names {
+					if regexp.MustCompile(`\b` + regexp.QuoteMeta(fn) + `\s*\([^;{}]*\)\s*(?:noexcept\s*)?;`).MatchString(texts[h]) {
+						decl = append(decl, h)
+						break
+					}
+				}
+			}
+			if len(decl) > 0 {
+				by = fmt.Sprintf(kernelCopiedByFmt, strings.Join(names, ", "), shortList(decl, 3))
+			} else {
+				by = fmt.Sprintf(kernelCopiedByUndeclaredFmt, strings.Join(names, ", "))
+			}
+		}
+		out = append(out, fmt.Sprintf(kernelCopiedCallFmt, file, k, at, unit, theirName, theirFile, by))
+	}
+	return out
 }
