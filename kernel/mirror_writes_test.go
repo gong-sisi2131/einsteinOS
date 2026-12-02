@@ -1202,3 +1202,60 @@ func TestARowIntoAKernelKernelCopiedHeldCountsForNoGate(t *testing.T) {
 		t.Fatalf("%q %q", got, gone)
 	}
 }
+
+// 12/02 10:46:09 to 11:47 the copies kernel_copied held stood in files the mirror held when the
+// conversations began, which a part could only add lines to: a part takes out of such a file the
+// definition, a declaration and the launches of a kernel kernel_copied held at the last
+// verification, and calls the ported kernel; any other line it takes out is written back
+func TestAPartTakesOutACopyKernelCopiedHeld(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer noteCopiedHeld("uint", nil)
+	dir := t.TempDir()
+	f := "src/ix_gdn.cu"
+	was := "#include \"kg_kernels.hpp\"\n" +
+		"__global__ void gdn_step_kernel(float* s, const float* q,\n" +
+		"                                int n) {\n" +
+		"  if (threadIdx.x < n) { s[threadIdx.x] += q[threadIdx.x]; }\n" +
+		"}\n" +
+		"void ix_gdn_step(float* s, const float* q, int n) {\n" +
+		"  gdn_step_kernel<<<1, 128>>>(s, q,\n" +
+		"                              n);\n" +
+		"  keep_this();\n" +
+		"}\n"
+	putTree(t, dir, map[string]string{f: was})
+	noteMirrorConv("uint", dir, "fec2ca52", "")
+	noteMirrorConv("uint", dir, "5a4cab30", "prefill_kernels: x")
+	noteCopiedHeld("uint", []string{"  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, const float*, int)"})
+	called := "#include \"kg_kernels.hpp\"\n" +
+		"void ix_gdn_step(float* s, const float* q, int n) {\n" +
+		"  gdn_step(s, q, n);\n" +
+		"  keep_this();\n" +
+		"}\n"
+	out := MirrorCommand("5a4cab30", func() string { os.WriteFile(filepath.Join(dir, f), []byte(called), 0o644); return "" })
+	if b, _ := os.ReadFile(filepath.Join(dir, f)); string(b) != called {
+		t.Fatalf("the copy taken out was written back: %q\n%s", b, out)
+	}
+	out = MirrorCommand("5a4cab30", func() string {
+		os.WriteFile(filepath.Join(dir, f), []byte(strings.Replace(called, "  keep_this();\n", "", 1)), 0o644)
+		return ""
+	})
+	if b, _ := os.ReadFile(filepath.Join(dir, f)); string(b) != called || !strings.Contains(out, "shared by all its parts") {
+		t.Fatalf("a line of no copy taken out was kept: %q\n%s", b, out)
+	}
+}
+
+func TestCopiedKernelLinesAreItsDefinitionDeclarationAndLaunches(t *testing.T) {
+	text := "template <int B>\n__global__ void k(float* x) {\n  x[0] = 1;\n}\n__global__ void k(float* x);\n__global__ void other(float* x) {}\nvoid f() {\n  k<<<1,1>>>(x);\n  other<<<1,1>>>(x);\n}\n"
+	got := copiedKernelLines(text, "a.cu", map[string]bool{"a.cu\tk": true, "b.cu\tother": true})
+	for _, l := range []string{"template <int B>", "__global__ void k(float* x) {", "  x[0] = 1;", "}", "__global__ void k(float* x);", "  k<<<1,1>>>(x);"} {
+		if !got[l] {
+			t.Fatalf("%q not taken: %v", l, got)
+		}
+	}
+	for _, l := range []string{"__global__ void other(float* x) {}", "  other<<<1,1>>>(x);", "void f() {"} {
+		if got[l] {
+			t.Fatalf("%q taken: %v", l, got)
+		}
+	}
+}

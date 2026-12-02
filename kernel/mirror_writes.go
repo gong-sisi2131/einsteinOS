@@ -1447,8 +1447,18 @@ func (u *mirrorUnit) takesOutOnlyAttemptLines(f, conv string) bool {
 		}
 	}
 	out, _ := lineChanges(string(was), string(now))
+	copyLines := copiedKernelLines(string(was), f, copiedHeldOf(u.unit))
 	for _, l := range out {
 		if k := portRowKey(l); k != "" && still[k] && first[k] != l {
+			continue
+		}
+		// a line of a kernel kernel_copied held at the last verification — its definition, a
+		// declaration of it, a launch of it — taken out: the copy taken out and the ported kernel
+		// called in its place. 12/02 10:46:09 to 11:47 the copies stood in src/ix_gdn.cu,
+		// src/ix_bf16_gemv.cu, src/ix_shared_expert.cu and src/ilu_gdn_prep.cu, files the
+		// mirror held when the conversations began, which a part could only add lines to: the
+		// parts appended to them and wrote rows of the port map
+		if copyLines[l] {
 			continue
 		}
 		if nowN[l] < baseN[l] {
@@ -1523,6 +1533,88 @@ func mirrorWritesSince(unitID string, t time.Time) []string {
 			f += " (removed)"
 		}
 		out = append(out, fmt.Sprintf("%s %s (%s) %s", w.At.Format("15:04:05"), shortID(w.Conv), partName(u.part[w.Conv]), f))
+	}
+	return out
+}
+
+// copiedKernelLines: the lines of text, the file f, that belong to a kernel copies holds for f
+// ("<file>\t<name>", copiedKernelSet) — its definition from the line of __global__ (and a
+// template line above it) to its closing brace, a declaration of it, and each statement launching
+// it (<name><<<…>>>(…);) to its semicolon.
+func copiedKernelLines(text, f string, copies map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	if len(copies) == 0 || text == "" {
+		return out
+	}
+	lineStart := func(i int) int { return strings.LastIndex(text[:i], "\n") + 1 }
+	lineEnd := func(i int) int {
+		if j := strings.Index(text[i:], "\n"); j >= 0 {
+			return i + j
+		}
+		return len(text)
+	}
+	take := func(from, to int) {
+		for _, l := range strings.Split(text[lineStart(from):lineEnd(to)], "\n") {
+			if strings.TrimSpace(l) != "" {
+				out[l] = true
+			}
+		}
+	}
+	for k := range copies {
+		file, name, _ := strings.Cut(k, "\t")
+		if file != f || name == "" {
+			continue
+		}
+		q := regexp.QuoteMeta(name)
+		for _, m := range regexp.MustCompile(`__global__[^{;]*?\b`+q+`\s*\(`).FindAllStringIndex(text, -1) {
+			from := m[0]
+			if ls := lineStart(from); ls > 0 {
+				if prev := text[lineStart(ls-1) : ls-1]; strings.HasPrefix(strings.TrimSpace(prev), "template") {
+					from = ls - 1
+				}
+			}
+			pc := matchParen(text, m[1]-1)
+			if pc < 0 {
+				continue
+			}
+			rest := strings.TrimLeft(text[pc+1:], " \t\r\n")
+			end := len(text) - len(rest)
+			switch {
+			case strings.HasPrefix(rest, ";"):
+			case strings.HasPrefix(rest, "{"):
+				d := 0
+				for i := end; i < len(text); i++ {
+					if text[i] == '{' {
+						d++
+					} else if text[i] == '}' {
+						if d--; d == 0 {
+							end = i
+							break
+						}
+					}
+				}
+			default:
+				continue
+			}
+			take(from, end)
+		}
+		for _, m := range regexp.MustCompile(`\b`+q+`\s*<<<`).FindAllStringIndex(text, -1) {
+			end := m[1]
+			d := 0
+			for i := m[1]; i < len(text); i++ {
+				switch text[i] {
+				case '(':
+					d++
+				case ')':
+					d--
+				}
+				if text[i] == ';' && d <= 0 {
+					end = i
+					break
+				}
+			}
+			take(m[0], end)
+		}
 	}
 	return out
 }
