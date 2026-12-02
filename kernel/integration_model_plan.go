@@ -1885,7 +1885,7 @@ func devBranchTheory(clone, tree, branch string) []byte {
 
 // moreUnclaimed: whether the parts of answer a that would be started (offPathParts) leave more of
 // the model's text path's groups named by none (unclaimedPathGroups) than those of prev, with
-// both counts; an answer starting no part, or no prev, is not judged.
+// both counts; an answer starting no part leaves every group named by none; no prev is not judged.
 func moreUnclaimed(ms ModelShape, perUnit map[string][]string, treeHas func(string) bool, a, prev string) (bool, int, int) {
 	n := func(ans string) int {
 		if ans == "" {
@@ -1893,7 +1893,9 @@ func moreUnclaimed(ms ModelShape, perUnit map[string][]string, treeHas func(stri
 		}
 		keep, _ := offPathParts(ms, parseIntegrationModelIn(ans, ms, perUnit, treeHas).Parts)
 		if len(keep) == 0 {
-			return -1
+			// no part started names none of the path's groups: 12/02 00:40:09 an answer of no part
+			// was taken over the last one's nine, and the attempt started no part
+			keep = []string{""}
 		}
 		return len(unclaimedPathGroups(ms, keep))
 	}

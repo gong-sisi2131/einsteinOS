@@ -979,4 +979,8 @@ func TestAnAnswerNamingFewerGroupsThanTheLastIsNotTaken(t *testing.T) {
 	if more, _, _ := moreUnclaimed(ms, nil, none, vague, ""); more {
 		t.Fatal("judged with no last answer")
 	}
+	// 12/02 00:40:09 an answer of no part was taken over the last one's nine
+	if more, now, was := moreUnclaimed(ms, nil, none, "op: lm_head.weight pcd bf16_f32_mmvf_kernel\n", last); !more || now <= was {
+		t.Fatalf("an answer of no part was taken: %v %d %d", more, now, was)
+	}
 }
