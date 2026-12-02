@@ -54,7 +54,7 @@ func TestEachConversationKeepsTheAccountItWasCreatedOn(t *testing.T) {
 		t.Fatalf("%q %v", a, err)
 	}
 	// the second account is written while the kernel runs, and A's quota is spent
-	os.WriteFile(accounts, []byte("# more\norgB\t'b=2; x=y'\n"), 0o600)
+	os.WriteFile(accounts, []byte("export CLAUDE_WEB_BASE_URL='"+srv.URL+"'\nexport CLAUDE_WEB_MODEL='claude-sonnet-4-6'\nexport CLAUDE_WEB_EFFORT='medium'\nexport CLAUDE_WEB_COOKIE='b=2; x=y'\nexport CLAUDE_WEB_ORG_ID='orgB'\n\n\n\ngoogle web\n"), 0o600)
 	// what Completion does on the proxy's refusal naming the reset (its retries sleep for real)
 	if all := c.acc.spend("orgA", time.Now().Add(100*time.Hour)); !all.IsZero() {
 		t.Fatalf("orgB unread: %v", all)
@@ -72,14 +72,14 @@ func TestEachConversationKeepsTheAccountItWasCreatedOn(t *testing.T) {
 	}
 	mu.Unlock()
 	// another client of the process — the kernel makes one per conversation — sends b as orgB
-	if org, _ := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"}).acc.of(b); org != "orgB" {
+	if _, org, _ := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"}).account(b); org != "orgB" {
 		t.Fatalf("another client: %s", org)
 	}
 	// after a restart the binding is read back
 	allAccounts = &webAccounts{conv: map[string]string{}}
 	c2 := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
 	SetAccountsFile(accounts, binds)
-	if org, cookie := c2.acc.of(b); org != "orgB" || cookie != "b=2; x=y" {
+	if _, org, cookie := c2.account(b); org != "orgB" || cookie != "b=2; x=y" {
 		t.Fatalf("after a restart: %s %s", org, cookie)
 	}
 	// with one account's quota spent the kernel's quota is not spent; with both, it is
@@ -88,5 +88,59 @@ func TestEachConversationKeepsTheAccountItWasCreatedOn(t *testing.T) {
 	}
 	if all := c.acc.spend("orgB", time.Now().Add(2*time.Hour)); all.IsZero() {
 		t.Fatalf("every account spent and the kernel told nothing")
+	}
+}
+
+// the accounts as the person keeps them — export blocks with a name between — are read whole, a
+// base URL holding for the accounts after it, the run's model and effort passed over; and the
+// accounts take turns: A spent goes to B, B spent goes back to A once A's reset has come
+func TestTheAccountsAreReadAsExportedAndTakeTurns(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "accounts")
+	os.WriteFile(f, []byte(`export CLAUDE_WEB_BASE_URL='https://c.zd878.club'
+export CLAUDE_WEB_MODEL='claude-sonnet-4-6'
+export CLAUDE_WEB_EFFORT='medium'
+export CLAUDE_WEB_COOKIE='_ga=GA1; lastActiveOrg=2e4d; signin-locale=zh-Hans'
+export CLAUDE_WEB_ORG_ID='2e4d1343-9f2f-489b-8c12-fd57f855cb4b'
+
+
+
+google web
+
+
+export CLAUDE_WEB_COOKIE="share-session=18ak; cf_clearance=CnYK"
+export CLAUDE_WEB_ORG_ID='bec48565-6af3-4fda-ae9b-24e51088ab93'
+`), 0o600)
+	got := readAccountsFile(f)
+	want := []webAccount{
+		{org: "2e4d1343-9f2f-489b-8c12-fd57f855cb4b", cookie: "_ga=GA1; lastActiveOrg=2e4d; signin-locale=zh-Hans", base: "https://c.zd878.club"},
+		{org: "bec48565-6af3-4fda-ae9b-24e51088ab93", cookie: "share-session=18ak; cf_clearance=CnYK", base: "https://c.zd878.club"},
+	}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("%+v", got)
+	}
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	newWebAccounts("bec48565-6af3-4fda-ae9b-24e51088ab93", "env")
+	SetAccountsFile(f, "")
+	a := allAccounts
+	if len(a.list) != 2 || a.list[0].cookie != "share-session=18ak; cf_clearance=CnYK" {
+		t.Fatalf("the exported account is the file's once: %+v", a.list)
+	}
+	// A spent: B; B spent too: whichever comes back first; A's reset past: A again
+	a.spend(a.list[0].org, time.Now().Add(time.Hour))
+	if _, org, _ := a.forNew(); org != a.list[1].org {
+		t.Fatalf("A spent: %s", org)
+	}
+	if all := a.spend(a.list[1].org, time.Now().Add(2*time.Hour)); all.IsZero() {
+		t.Fatalf("both spent")
+	}
+	if _, org, _ := a.forNew(); org != a.list[0].org {
+		t.Fatalf("both spent, A back first: %s", org)
+	}
+	a.list[0].spentUntil = time.Now().Add(-time.Minute)
+	if _, org, _ := a.forNew(); org != a.list[0].org {
+		t.Fatalf("A's reset past: %s", org)
 	}
 }

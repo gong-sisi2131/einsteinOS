@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 // comes back once spent.
 type webAccount struct {
 	org, cookie string
+	base        string // the proxy's URL when the account's is not the client's ("" — the client's)
 	spentUntil  time.Time
 }
 
@@ -60,27 +62,48 @@ func newWebAccounts(org, cookie string) *webAccounts {
 	return a
 }
 
-// readAccountsFile: the accounts of a file, one a line — the organization, white space, the
-// cookie to the end of the line; # starts a comment line.
-func readAccountsFile(path string) [][2]string {
+// accountEnvRe: a line of the accounts file — "export CLAUDE_WEB_COOKIE='…'", the way the
+// person keeps the accounts they export, the export word optional.
+var accountEnvRe = regexp.MustCompile(`^\s*(?:export\s+)?(CLAUDE_WEB_[A-Z_]+)=(.*)$`)
+
+// accountValue: an assignment's value without its shell quotes.
+func accountValue(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) >= 2 && (v[0] == '\'' && v[len(v)-1] == '\'' || v[0] == '"' && v[len(v)-1] == '"') {
+		return v[1 : len(v)-1]
+	}
+	return v
+}
+
+// readAccountsFile: the accounts of a file written as the person keeps them — each account its
+// export lines, CLAUDE_WEB_ORG_ID and CLAUDE_WEB_COOKIE, CLAUDE_WEB_BASE_URL beside them when its
+// proxy is another; an account is complete once its organization and cookie are both read, a
+// base URL holding for the accounts after it; every other line (a name like "google web", a
+// blank, CLAUDE_WEB_MODEL and CLAUDE_WEB_EFFORT, which are the run's) is passed over. A line
+// "<organization> <cookie>" is an account too.
+func readAccountsFile(path string) []webAccount {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	var out [][2]string
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	var out []webAccount
+	var org, cookie, base string
+	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
+		if m := accountEnvRe.FindStringSubmatch(line); m != nil {
+			switch m[1] {
+			case "CLAUDE_WEB_ORG_ID":
+				org = accountValue(m[2])
+			case "CLAUDE_WEB_COOKIE":
+				cookie = accountValue(m[2])
+			case "CLAUDE_WEB_BASE_URL":
+				base = strings.TrimRight(accountValue(m[2]), "/")
+			}
+		} else if f := strings.Fields(line); len(f) >= 2 && !strings.HasPrefix(f[0], "#") && strings.Count(f[0], "-") == 4 {
+			org, cookie = f[0], accountValue(strings.TrimSpace(line[strings.Index(line, f[0])+len(f[0]):]))
 		}
-		i := strings.IndexAny(line, " \t")
-		if i <= 0 {
-			continue
-		}
-		org, cookie := line[:i], strings.TrimSpace(line[i:])
-		cookie = strings.Trim(cookie, `'"`)
-		if cookie != "" {
-			out = append(out, [2]string{org, cookie})
+		if org != "" && cookie != "" {
+			out = append(out, webAccount{org: org, cookie: cookie, base: base})
+			org, cookie = "", ""
 		}
 	}
 	return out
@@ -92,16 +115,13 @@ func (a *webAccounts) reload() {
 	if a.file == "" {
 		return
 	}
-	for _, oc := range readAccountsFile(a.file) {
-		known := false
-		for _, w := range a.list {
-			if w.org == oc[0] {
-				w.cookie, known = oc[1], true
-			}
+	for _, r := range readAccountsFile(a.file) {
+		if w := a.byOrg(r.org); w != nil {
+			w.cookie, w.base = r.cookie, r.base
+			continue
 		}
-		if !known {
-			a.list = append(a.list, &webAccount{org: oc[0], cookie: oc[1]})
-		}
+		r := r
+		a.list = append(a.list, &r)
 	}
 }
 
@@ -138,29 +158,48 @@ func (a *webAccounts) pick() *webAccount {
 	return soonest
 }
 
-// of: the account convID was created on; one created before its binding was kept, the first.
-func (a *webAccounts) of(convID string) (org, cookie string) {
+// of: the account convID was created on — its proxy's URL ("" for the client's), organization
+// and cookie; one created before its binding was kept, the first.
+func (a *webAccounts) of(convID string) (base, org, cookie string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if w := a.byOrg(a.conv[convID]); w != nil {
-		return w.org, w.cookie
+		return w.base, w.org, w.cookie
 	}
 	if len(a.list) == 0 {
-		return "", ""
+		return "", "", ""
 	}
-	return a.list[0].org, a.list[0].cookie
+	return a.list[0].base, a.list[0].org, a.list[0].cookie
 }
 
 // forNew: the account the next conversation is started on.
-func (a *webAccounts) forNew() (org, cookie string) {
+func (a *webAccounts) forNew() (base, org, cookie string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reload()
 	w := a.pick()
 	if w == nil {
-		return "", ""
+		return "", "", ""
 	}
-	return w.org, w.cookie
+	return w.base, w.org, w.cookie
+}
+
+// account: convID's account, its proxy's URL the client's when the account names none.
+func (c *Client) account(convID string) (base, org, cookie string) {
+	base, org, cookie = c.acc.of(convID)
+	if base == "" {
+		base = c.baseURL
+	}
+	return
+}
+
+// newAccount: the account a new conversation is started on, as account.
+func (c *Client) newAccount() (base, org, cookie string) {
+	base, org, cookie = c.acc.forNew()
+	if base == "" {
+		base = c.baseURL
+	}
+	return
 }
 
 // bind keeps that convID was created in org.

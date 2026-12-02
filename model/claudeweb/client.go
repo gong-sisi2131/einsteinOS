@@ -59,9 +59,9 @@ func NewClient(cfg ClientConfig) *Client {
 // Completion sends a completion request and returns the raw SSE response body.
 // The caller is responsible for closing the body.
 func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadCloser, error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -245,9 +245,9 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 }
 
 func (c *Client) CreateConversation(name, modelName string) (string, error) {
-	orgID, cookie := c.acc.forNew()
+	base, orgID, cookie := c.newAccount()
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations",
-		c.baseURL, orgID)
+		base, orgID)
 
 	body, err := json.Marshal(map[string]interface{}{
 		"name":  name,
@@ -295,13 +295,13 @@ func (c *Client) CreateConversation(name, modelName string) (string, error) {
 }
 
 func (c *Client) DownloadConversation(convID string) (string, error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	// tree=True: return the full message tree, not just the last leaf.
 	// rendering_mode=messages: raw message format with tool_use/tool_result.
 	// render_all_tools=true: include tool_use input (create_file file_text).
 	// consistency=strong: don't return stale cache if remote just wrote.
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", err
@@ -411,9 +411,9 @@ func (c *Client) DownloadConversation(convID string) (string, error) {
 // DownloadConversationRaw returns the raw JSON body of a conversation.
 // same request as DownloadConversation but no parsing — caller handles it.
 func (c *Client) DownloadConversationRaw(convID string) ([]byte, error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -437,9 +437,9 @@ func (c *Client) DownloadConversationRaw(convID string) ([]byte, error) {
 // DownloadFile downloads a file from the remote sandbox (create_file outputs).
 // uses the wiggle/download-file endpoint. parameters only, no text content.
 func (c *Client) DownloadFile(convID, filePath string) ([]byte, error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/conversations/%s/wiggle/download-file?path=%s",
-		c.baseURL, orgID, convID, filePath)
+		base, orgID, convID, filePath)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -462,9 +462,9 @@ func (c *Client) DownloadFile(convID, filePath string) ([]byte, error) {
 }
 
 func (c *Client) StopResponse(convID string) error {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/stop_response",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 	body, _ := json.Marshal(map[string]string{})
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
@@ -546,9 +546,9 @@ func (c *Client) DownloadLastTools(convID string) ([]RecoveredTool, error) {
 // this is the endpoint the real browser client uses for SSE recovery.
 // returns: pending (still generating), error state, or idle (done).
 func (c *Client) CompletionStatus(convID string) (pending bool, isError bool, err error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion_status?poll=false",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -589,9 +589,9 @@ func (c *Client) CompletionStatus(convID string) (pending bool, isError bool, er
 // and return_dangling_human_message=true — the parameters the real browser client
 // uses after SSE recovery, which ensures the latest assistant message is included.
 func (c *Client) DownloadConversationEventual(convID string) ([]byte, error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=eventual&return_dangling_human_message=true",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -620,9 +620,9 @@ func (c *Client) DownloadConversationEventual(convID string) ([]byte, error) {
 //   - false, nil: remote is idle (accepted the probe or returned non-busy error)
 //   - false, err: network error, inconclusive
 func (c *Client) ProbeConvBusy(convID string) (bool, error) {
-	orgID, cookie := c.acc.of(convID)
+	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
-		c.baseURL, orgID, convID)
+		base, orgID, convID)
 
 	probeReq := map[string]interface{}{
 		"prompt":         "continue",
