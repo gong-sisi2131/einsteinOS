@@ -243,6 +243,14 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 	if in.PortFiles != nil {
 		var files []string
 		held := map[string][]string{}
+		// a kernel kernel_copied holds is the copy of a kernel another unit ported, to be taken
+		// out and the ported one called: no row of the map is asked for it. 12/02 11:39:50
+		// kernel_unported and kernel_copied both held src/ix_gdn.cu gdn_step_kernel,
+		// src/ix_bf16_gemv.cu bf16_gemv_naive_kernel and bf16_gemv_split_kernel, beta_sigmoid of
+		// src/ilu_gdn_prep.cu and src/ix_shared_expert.cu _ilu_scale_kernel and _ilu_swiglu_kernel;
+		// from 10:46:09 the conversations answered kernel_unported's row for them — port_ref_file_unknown
+		// failed on 9 rows, port_extra on 15 — and changed none of the copies' files
+		copies := copiedKernelSet(in.Copied)
 		for f, ks := range in.Kernels {
 			if len(ks) == 0 || isTestPath(f) || (in.RowKernels == nil && in.PortFiles[f]) {
 				continue
@@ -256,6 +264,9 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 				// file: 11/26 17:3x src/kernels/gpu/ew_ops.cu was held for
 				// rms_norm_bf16w_inplace_kernel alone, and one counting row for any other kernel
 				// of the file would have let that one through with no row naming it
+				if in.RowKernels != nil && copies[f+"\t"+symbolBase(k)] {
+					continue
+				}
 				if !in.OtherPorted[f][symbolBase(k)] && !(in.RowKernels != nil && in.RowKernels[f][symbolBase(k)]) {
 					own = append(own, k)
 				}

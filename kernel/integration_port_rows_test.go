@@ -1133,3 +1133,40 @@ func TestACopyIsGivenItsLaunchesAndWhatLaunchesThePortedKernel(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/02 11:39:50 kernel_unported and kernel_copied both held src/ix_gdn.cu gdn_step_kernel: the
+// copy is to be taken out and the ported kernel called, and kernel_unported asks no row for it
+func TestKernelUnportedAsksNoRowForAKernelKernelCopiedHolds(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/pA.tsv":     "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
+		"src/kernels/gpu/gdn_core.cu": "__global__ void gdn_step_kernel(float* s, int n) {}\n",
+		".einsteinOS/port/uint.tsv":   "",
+	})
+	files, rows, refused := integrationPortRows(ws, "uint", readPortMap(ws, "uint"))
+	in := GateInput{UnitID: "uint", PortFiles: files, RowKernels: rows, PortFilesRefused: refused,
+		Kernels: map[string][]string{"src/ix_gdn.cu": {"gdn_step_kernel", "gdn_bf16_gates_kernel"}},
+		Copied:  []string{"  src/ix_gdn.cu gdn_step_kernel — pA ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, int)"}}
+	kinds, texts := unitGatesAll(in)
+	var unported, copied string
+	for i, k := range kinds {
+		switch k {
+		case "kernel_unported":
+			unported = texts[i]
+		case "kernel_copied":
+			copied = texts[i]
+		}
+	}
+	if !strings.Contains(unported, "src/ix_gdn.cu (gdn_bf16_gates_kernel)") || strings.Contains(unported, "gdn_step_kernel") {
+		t.Fatalf("kernel_unported: %q", unported)
+	}
+	if !strings.Contains(copied, "src/ix_gdn.cu gdn_step_kernel") {
+		t.Fatalf("kernel_copied: %q", copied)
+	}
+	in.Kernels = map[string][]string{"src/ix_gdn.cu": {"gdn_step_kernel"}}
+	for _, k := range func() []string { k, _ := unitGatesAll(in); return k }() {
+		if k == "kernel_unported" {
+			t.Fatal("a file whose one kernel kernel_copied holds is held by kernel_unported")
+		}
+	}
+}

@@ -1726,6 +1726,17 @@ const kernelCopiedByNone = "by no function of its file"
 
 var kernelCopiedFullLineRe = regexp.MustCompile(`^\s+(\S+) (\S+) — (\S+) ports it into (\S+), both taking \(.*?\)(?: — its body that of (\S+))?$`)
 
+// copiedKernelSet: the kernels the lines of kernel_copied hold, each as "<file>\t<name>".
+func copiedKernelSet(copied []string) map[string]bool {
+	out := map[string]bool{}
+	for _, l := range copied {
+		if m := kernelCopiedFullLineRe.FindStringSubmatch(l); m != nil {
+			out[m[1]+"\t"+symbolBase(m[2])] = true
+		}
+	}
+	return out
+}
+
 // kernelCopiedCalls: for each line of kernel_copied, where the workspace launches the copy (file:line
 // and the function the launch is in) and what launches the ported kernel in its file — the
 // functions there whose bodies launch it, and the headers declaring them: the calls to change and
