@@ -102,6 +102,18 @@ func main() {
 	}
 	claudeweb.SetAPIWindowPath(apiWindowPath)
 
+	// more accounts: CLAUDE_WEB_ACCOUNTS names a file, one account a line — the organization,
+	// white space, the cookie — read again whenever a conversation is started or an account's
+	// quota is spent; which account each conversation is in is kept across a restart
+	accountsBind := os.Getenv("EINSTEINOS_CONV_ACCOUNTS")
+	if accountsBind == "" {
+		if home, herr := os.UserHomeDir(); herr == nil {
+			accountsBind = home + "/.einsteinos/conv_accounts.json"
+		}
+	}
+	claudeweb.NewClient(claudeweb.ClientConfig{OrgID: cfg.orgID, Cookie: cfg.cookie})
+	claudeweb.SetAccountsFile(os.Getenv("CLAUDE_WEB_ACCOUNTS"), accountsBind)
+
 	// the conversation tree survives a restart: who started whom, what is done
 	regPath := os.Getenv("EINSTEINOS_CONV_REGISTRY")
 	if regPath == "" {

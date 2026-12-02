@@ -32,8 +32,7 @@ type Client struct {
 	stats      connStats
 	lastOK     atomic.Int64 // unix nanos of the last request that got a response (conn_warm.go)
 	baseURL    string
-	orgID      string
-	cookie     string
+	acc        *webAccounts // the accounts, and the one each conversation is in (accounts.go)
 	httpClient *http.Client
 }
 
@@ -52,8 +51,7 @@ func NewClient(cfg ClientConfig) *Client {
 	apiWin.setAccount(windowAccount(cfg.Cookie)) // the window counts this account's requests
 	return &Client{
 		baseURL:    cfg.BaseURL,
-		orgID:      cfg.OrgID,
-		cookie:     cfg.Cookie,
+		acc:        newWebAccounts(cfg.OrgID, cfg.Cookie),
 		httpClient: hc,
 	}
 }
@@ -61,8 +59,9 @@ func NewClient(cfg ClientConfig) *Client {
 // Completion sends a completion request and returns the raw SSE response body.
 // The caller is responsible for closing the body.
 func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadCloser, error) {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -81,7 +80,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("anthropic-client-platform", "web_claude_ai")
 	httpReq.Header.Set("anthropic-client-version", "1.0.0")
-	httpReq.Header.Set("Cookie", c.cookie)
+	httpReq.Header.Set("Cookie", cookie)
 	httpReq = httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), c.stats.trace()))
 
 	maxRetries := 6
@@ -110,7 +109,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 			httpReq.Header.Set("Content-Type", "application/json")
 			httpReq.Header.Set("anthropic-client-platform", "web_claude_ai")
 			httpReq.Header.Set("anthropic-client-version", "1.0.0")
-			httpReq.Header.Set("Cookie", c.cookie)
+			httpReq.Header.Set("Cookie", cookie)
 			httpReq = httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), c.stats.trace()))
 		}
 
@@ -144,8 +143,11 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 				if isProxyThrottle(errStr) {
 					apiWin.throttled() // the window lets out no more than the proxy took (api_window.go)
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
-						// the account's quota is spent until then: no unit is started meanwhile
-						kernel.SetProxyQuotaSpent(time.Now().Add(waitDur))
+						// the account's quota is spent until then: new conversations go to another
+						// account (accounts.go), and no unit is started only while every account's is
+						if all := c.acc.spend(orgID, time.Now().Add(waitDur)); !all.IsZero() {
+							kernel.SetProxyQuotaSpent(all)
+						}
 						log.Printf("claudeweb: proxy throttle, sleeping %v until quota resets", waitDur)
 						watch.pause()
 						sleepWithHeartbeat(waitDur)
@@ -206,7 +208,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("anthropic-client-platform", "web_claude_ai")
 		httpReq.Header.Set("anthropic-client-version", "1.0.0")
-		httpReq.Header.Set("Cookie", c.cookie)
+		httpReq.Header.Set("Cookie", cookie)
 		httpReq = httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), c.stats.trace()))
 		watch.pause()
 		slot := apiWin.acquire()
@@ -243,8 +245,9 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 }
 
 func (c *Client) CreateConversation(name, modelName string) (string, error) {
+	orgID, cookie := c.acc.forNew()
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations",
-		c.baseURL, c.orgID)
+		c.baseURL, orgID)
 
 	body, err := json.Marshal(map[string]interface{}{
 		"name":  name,
@@ -259,7 +262,7 @@ func (c *Client) CreateConversation(name, modelName string) (string, error) {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("anthropic-client-platform", "web_claude_ai")
 
 	resp, err := c.httpClient.Do(req)
@@ -287,21 +290,23 @@ func (c *Client) CreateConversation(name, modelName string) (string, error) {
 	if convID == "" {
 		return "", fmt.Errorf("no conversation id in response: %s", truncBody(respBody))
 	}
+	c.acc.bind(convID, orgID)
 	return convID, nil
 }
 
 func (c *Client) DownloadConversation(convID string) (string, error) {
+	orgID, cookie := c.acc.of(convID)
 	// tree=True: return the full message tree, not just the last leaf.
 	// rendering_mode=messages: raw message format with tool_use/tool_result.
 	// render_all_tools=true: include tool_use input (create_file file_text).
 	// consistency=strong: don't return stale cache if remote just wrote.
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
@@ -406,13 +411,14 @@ func (c *Client) DownloadConversation(convID string) (string, error) {
 // DownloadConversationRaw returns the raw JSON body of a conversation.
 // same request as DownloadConversation but no parsing — caller handles it.
 func (c *Client) DownloadConversationRaw(convID string) ([]byte, error) {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
@@ -431,13 +437,14 @@ func (c *Client) DownloadConversationRaw(convID string) ([]byte, error) {
 // DownloadFile downloads a file from the remote sandbox (create_file outputs).
 // uses the wiggle/download-file endpoint. parameters only, no text content.
 func (c *Client) DownloadFile(convID, filePath string) ([]byte, error) {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/conversations/%s/wiggle/download-file?path=%s",
-		c.baseURL, c.orgID, convID, filePath)
+		c.baseURL, orgID, convID, filePath)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Accept", "*/*")
 
 	resp, err := c.httpClient.Do(req)
@@ -455,15 +462,16 @@ func (c *Client) DownloadFile(convID, filePath string) ([]byte, error) {
 }
 
 func (c *Client) StopResponse(convID string) error {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/stop_response",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 	body, _ := json.Marshal(map[string]string{})
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("anthropic-client-platform", "web_claude_ai")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -538,8 +546,9 @@ func (c *Client) DownloadLastTools(convID string) ([]RecoveredTool, error) {
 // this is the endpoint the real browser client uses for SSE recovery.
 // returns: pending (still generating), error state, or idle (done).
 func (c *Client) CompletionStatus(convID string) (pending bool, isError bool, err error) {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion_status?poll=false",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -550,7 +559,7 @@ func (c *Client) CompletionStatus(convID string) (pending bool, isError bool, er
 	}
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("anthropic-client-platform", "web_claude_ai")
 
 	resp, err := c.httpClient.Do(req)
@@ -580,13 +589,14 @@ func (c *Client) CompletionStatus(convID string) (pending bool, isError bool, er
 // and return_dangling_human_message=true — the parameters the real browser client
 // uses after SSE recovery, which ensures the latest assistant message is included.
 func (c *Client) DownloadConversationEventual(convID string) ([]byte, error) {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=eventual&return_dangling_human_message=true",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
@@ -610,8 +620,9 @@ func (c *Client) DownloadConversationEventual(convID string) ([]byte, error) {
 //   - false, nil: remote is idle (accepted the probe or returned non-busy error)
 //   - false, err: network error, inconclusive
 func (c *Client) ProbeConvBusy(convID string) (bool, error) {
+	orgID, cookie := c.acc.of(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
-		c.baseURL, c.orgID, convID)
+		c.baseURL, orgID, convID)
 
 	probeReq := map[string]interface{}{
 		"prompt":         "continue",
@@ -642,7 +653,7 @@ func (c *Client) ProbeConvBusy(convID string) (bool, error) {
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-client-platform", "web_claude_ai")
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

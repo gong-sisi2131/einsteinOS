@@ -30,6 +30,7 @@ var localUploadsDir = "/mnt/user-data/uploads"
 // UploadFile uploads data as name to conversation convID and returns the id to list in the
 // completion's "files".
 func (c *Client) UploadFile(convID, name string, data []byte) (string, error) {
+	orgID, cookie := c.acc.of(convID)
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
 	fw, err := w.CreateFormFile("file", name)
@@ -40,14 +41,14 @@ func (c *Client) UploadFile(convID, name string, data []byte) (string, error) {
 	w.WriteField("client_upload_id", generateUUID())
 	w.WriteField("reuse_first_upload", "true")
 	w.Close()
-	url := fmt.Sprintf("%s/api/organizations/%s/conversations/%s/wiggle/upload-file", c.baseURL, c.orgID, convID)
+	url := fmt.Sprintf("%s/api/organizations/%s/conversations/%s/wiggle/upload-file", c.baseURL, orgID, convID)
 	req, err := http.NewRequest("POST", url, &body)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("Cookie", cookie)
 	req.Header.Set("anthropic-client-platform", "web_claude_ai")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
