@@ -659,6 +659,16 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 			break
 		}
 		gi := unitGateInput(ws, unitID, req, changed, res.Build, res.Test, res.NoToolchain)
+		// the copies the verification measured, for the commands until the next one: kept here
+		// and not in unitGateInput, which the port map's check runs too (dev_run.go) with the
+		// files changed since the mirror was primed — 12/02 the attempt of 12:20:51 continued the
+		// parked tree, none of the copies' files changed since, every change of the map measured
+		// none and set none kept, and at 13:30:44 the row src/kernels/cuda/gdn.cu gdn_step_kernel
+		// → src/ix_gdn.cu gdn_step_kernel a command put back was kept, kernel_copied holding the
+		// 8 at the verification of 13:38:21
+		if len(req.Tests) > 0 {
+			noteCopiedHeld(unitID, gi.Copied)
+		}
 		if kinds, texts := unitGatesAll(gi); len(kinds) > 0 {
 			res.Gates, res.Gate, res.GateText = kinds, kinds[0], strings.Join(texts, "\n")
 		}
@@ -733,7 +743,6 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 	var copied, rateLines, weak []string
 	if len(req.Tests) > 0 {
 		copied = integrationCopiedKernels(ws, unitID, unitKernels(ws, changed))
-		noteCopiedHeld(unitID, copied)
 		weak = weakDefinitions(ws, changed)
 		rateLines = scriptRateLines(ws, unitID)
 		// the integration unit's kernels: their rows are checked against the planner's missing

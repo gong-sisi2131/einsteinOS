@@ -1170,3 +1170,19 @@ func TestKernelUnportedAsksNoRowForAKernelKernelCopiedHolds(t *testing.T) {
 		}
 	}
 }
+
+// 12/02 13:30:44 the port map's check, run on the files changed since the mirror was primed,
+// measured no copy of the parked tree and the copies kept were set to none: the check leaves
+// them as the last verification measured them
+func TestThePortMapsCheckKeepsTheCopiesTheVerificationMeasured(t *testing.T) {
+	defer noteCopiedHeld("uint", nil)
+	line := "  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, int)"
+	noteCopiedHeld("uint", []string{line})
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{".einsteinOS/port/uint.tsv": ""})
+	req := UnitRequirements{Tests: []RefTest{{}}}
+	unitGateInput(ws, "uint", req, []string{".einsteinOS/port/uint.tsv"}, ProcTrace{}, ProcTrace{}, NoToolchainBuild{})
+	if !copiedHeldOf("uint")["src/ix_gdn.cu\tgdn_step_kernel"] {
+		t.Fatalf("the check reset the copies: %v", copiedHeldOf("uint"))
+	}
+}
