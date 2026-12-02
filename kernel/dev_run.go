@@ -695,6 +695,13 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			portReq := r.shown(unit)
 			cancelAfterIntegrationParts(unit.ID)
 			registerPortSymbols(unit.ID, portReq.Symbols)
+			// the copies the tree continued from holds, measured before any verification of the
+			// attempt: its rows into them and its parts' lines of them go by them (mirror_writes.go)
+			noteMirrorBranch(unit.ID, cloneDir, "origin/"+r.branch)
+			if held := startCopiedKernels(mirror, unit.ID); len(held) > 0 {
+				noteCopiedHeld(unit.ID, held)
+				log.Printf(startCopiedLogFmt, r.repo, unit.ID, len(held))
+			}
 			// the map continued from holds no row no gate counts (mirror_writes.go)
 			if gone := startMapRowsNoGateCounts(mirror, unit.ID); len(gone) > 0 {
 				log.Printf(startMapRowsLogFmt, r.repo, unit.ID, len(gone), PortMapPath(unit.ID), strings.Join(gone, "; "))

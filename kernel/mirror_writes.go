@@ -1618,3 +1618,45 @@ func copiedKernelLines(text, f string, copies map[string]bool) map[string]bool {
 	}
 	return out
 }
+
+// %[1]s the repository, %[2]s the unit, %[3]d the copies
+const startCopiedLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt kernel_copied holds %[3]d kernel(s) of the mirror"
+
+// startCopiedKernels: the lines of kernel_copied for the mirror at the start of the integration
+// unit's attempt — the kernels of its files that differ from the branch the unit started from —
+// for its rows and its parts' commands to go by before a verification measures them (copiedHeld):
+// 12/02 10:46:09, the first verification of the attempt, came 10 minutes and more after its
+// conversations began on the tree parked with its 8 copies. Nothing where the branch is unknown.
+func startCopiedKernels(mirror, unitID string) []string {
+	if _, _, _, known := mirrorBranchFile(unitID, ""); !known {
+		return nil
+	}
+	var changed []string
+	filepath.WalkDir(mirror, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(mirror, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") && rel != "." {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(p) {
+		case ".cu", ".cuh", ".cpp", ".cc", ".h", ".hpp":
+		default:
+			return nil
+		}
+		now, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		if b, has, _, _ := mirrorBranchFile(unitID, rel); !has || !bytes.Equal(b, now) {
+			changed = append(changed, rel)
+		}
+		return nil
+	})
+	return integrationCopiedKernels(mirror, unitID, unitKernels(mirror, changed))
+}

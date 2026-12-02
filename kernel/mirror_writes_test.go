@@ -1259,3 +1259,32 @@ func TestCopiedKernelLinesAreItsDefinitionDeclarationAndLaunches(t *testing.T) {
 		}
 	}
 }
+
+// 12/02 10:46:09, the attempt's first verification, came after its conversations had begun on the
+// tree parked with its 8 copies: the copies are measured from the mirror at the attempt's start
+func TestTheCopiesAreMeasuredAtTheAttemptsStart(t *testing.T) {
+	clone := t.TempDir()
+	body := "__global__ void gdn_step_kernel(float* s, const float* q, int n) {\n  int i = blockIdx.x * blockDim.x + threadIdx.x;\n  if (i < n) { s[i] = s[i] * 0.5f + q[i] * q[i] - 1.0f; }\n}\n"
+	branch := map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
+		"src/kernels/gpu/gdn_core.cu":      body,
+	}
+	putTree(t, clone, branch)
+	for _, c := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "b"}} {
+		if out, err := exec.Command("git", append([]string{"-C", clone}, c...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	mirror := t.TempDir()
+	putTree(t, mirror, branch)
+	putTree(t, mirror, map[string]string{"src/ix_gdn.cu": strings.Replace(body, "gdn_step_kernel", "ix_step_kernel", 1)})
+	if got := startCopiedKernels(mirror, "uint"); len(got) != 0 {
+		t.Fatalf("no branch known: %q", got)
+	}
+	noteMirrorBranch("uint", clone, "main")
+	defer func() { mirrorBranchMu.Lock(); delete(mirrorBranch, "uint"); mirrorBranchMu.Unlock() }()
+	got := startCopiedKernels(mirror, "uint")
+	if len(got) != 1 || !strings.Contains(got[0], "src/ix_gdn.cu ix_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu") {
+		t.Fatalf("%q", got)
+	}
+}
