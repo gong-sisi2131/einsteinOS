@@ -400,3 +400,17 @@ func TestAUnitThatWritesNothingHasItsExistingCodeVerified(t *testing.T) {
 		t.Fatalf("existing code fails: %+v", o)
 	}
 }
+
+// 12/02 05:31:18 the undefined references of concurrent_main, load_main and overlap_main took the
+// 80 lines, and the error the build failed on was not among them
+func TestTheCompilersErrorIsGivenBeforeTheLinkersWithinTheCap(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&b, "concurrent_main.cpp:(.text+0x%x): undefined reference to `baloon::rt::device_count%d()'\n\n\n", i, i)
+	}
+	b.WriteString("tests/k39_integration/moe_parity.cu:439:13: error: redefinition of 'test_bf16_moe_step'\nstatic void test_bf16_moe_step() {\n            ^\n")
+	got := compileErrorLines(b.String(), compileErrorLinesMax)
+	if !strings.HasPrefix(got, "tests/k39_integration/moe_parity.cu:439:13: error: redefinition") {
+		t.Fatalf("%.200q", got)
+	}
+}

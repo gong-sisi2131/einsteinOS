@@ -1231,14 +1231,27 @@ func compileErrorLines(out string, max int) string {
 		i = end
 		k := w.String()
 		if count[k] == 0 {
-			if n >= max {
-				continue
-			}
 			order = append(order, k)
-			n += strings.Count(k, "\n")
 		}
 		count[k]++
 	}
+	// the compiler's errors before the linker's, the lines given up to max: 12/02 05:31:18 the
+	// output's undefined references of concurrent_main, load_main and overlap_main — a build that
+	// passed held them too — took the 80 lines, and the one error the build failed on,
+	// tests/k39_integration/moe_parity.cu:439:13: error: redefinition of 'test_bf16_moe_step', at
+	// the output's line 128, was named to no conversation as a file of its error lines
+	sort.SliceStable(order, func(a, b int) bool {
+		return compilerErrorRe.MatchString(order[a]) && !compilerErrorRe.MatchString(order[b])
+	})
+	var kept []string
+	for _, k := range order {
+		if n >= max {
+			break
+		}
+		kept = append(kept, k)
+		n += strings.Count(k, "\n")
+	}
+	order = kept
 	var b strings.Builder
 	for _, k := range order {
 		b.WriteString(k)
@@ -1248,6 +1261,9 @@ func compileErrorLines(out string, max int) string {
 	}
 	return b.String()
 }
+
+// compilerErrorRe: an error line the compiler gives a source file, file:line:col: error:.
+var compilerErrorRe = regexp.MustCompile(`\.(?:cu|cuh|cpp|cc|c|hpp|h):\d+:\d+: (?:fatal )?error:`)
 
 // %[1]d how many times the lines above were in the output
 const compileErrorRepeatFmt = "(the %[1]d times build.sh's output holds the lines above)\n"
