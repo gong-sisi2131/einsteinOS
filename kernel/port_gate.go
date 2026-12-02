@@ -1094,7 +1094,7 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 			if portedAt[f+"\x00"+symbolBase(k)] {
 				continue
 			}
-			mine, ok := kernelParamTypes(mt, k)
+			mine, ok := kernelRequiredParamTypes(mt, k)
 			if !ok {
 				continue
 			}
@@ -1109,7 +1109,7 @@ func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []
 				if !ok {
 					continue
 				}
-				if t, ok := kernelParamTypes(ot, o.name); !ok || strings.Join(t, ", ") != strings.Join(mine, ", ") {
+				if t, ok := kernelRequiredParamTypes(ot, o.name); !ok || strings.Join(t, ", ") != strings.Join(mine, ", ") {
 					continue
 				}
 				// the body, not the name: 12/01 12:51:34 the unit's conversation pointed the map's

@@ -194,6 +194,19 @@ var (
 // text, in order, each without its parameter's name, its default and __restrict__ — "const
 // float*", "int" — and whether the kernel was found with its parameter list closed.
 func kernelParamTypes(src, name string) ([]string, bool) {
+	return kernelParams(src, name, false)
+}
+
+// kernelRequiredParamTypes: kernelParamTypes less the parameters given a default value — a
+// launch with the arguments of a kernel of the other types launches it. 12/02 04:17:17
+// src/ilu_gdn_prep.cu defined beta_sigmoid(float* b, int n, int _c = 0) and l2_norm(float* x,
+// int cols, float eps, int _c = 0), pcd027bc02f's beta_sigmoid(float*, int) and l2_norm(float*,
+// int, float) with one parameter more, and kernel_copied compared them not.
+func kernelRequiredParamTypes(src, name string) ([]string, bool) {
+	return kernelParams(src, name, true)
+}
+
+func kernelParams(src, name string, required bool) ([]string, bool) {
 	src = blockCommentRe.ReplaceAllString(src, " ")
 	src = lineCommentRe.ReplaceAllString(src, " ")
 	src = launchBoundsRe.ReplaceAllString(src, " ")
@@ -234,6 +247,9 @@ func kernelParamTypes(src, name string) ([]string, bool) {
 	var out []string
 	for _, p := range params {
 		if i := strings.Index(p, "="); i >= 0 {
+			if required {
+				continue
+			}
 			p = p[:i]
 		}
 		var toks []string

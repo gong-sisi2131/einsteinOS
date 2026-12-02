@@ -1100,3 +1100,19 @@ func TestAKernelIsACopyByItsBodyNotItsName(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/02 04:17:17 beta_sigmoid(float* b, int n, int _c = 0) of src/ilu_gdn_prep.cu was not compared
+// with pcd027bc02f's beta_sigmoid(float*, int): a parameter given a default is no other type
+func TestAParameterGivenADefaultHidesNoCopy(t *testing.T) {
+	body := "{\n  int i = blockIdx.x * blockDim.x + threadIdx.x;\n  if (i >= n) return;\n  float v = b[i];\n  v = 1.0f / (1.0f + expf(-v));\n  b[i] = v * 0.5f + 0.25f;\n}\n"
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/pcd027bc02f.tsv":  "src/kernels/cuda/native_gdn_preprocess.cu\tbeta_sigmoid\tsrc/kernels/gpu/gdn_native_pre.cu\tbeta_sigmoid\n",
+		"src/kernels/gpu/gdn_native_pre.cu": "__global__ void beta_sigmoid(float* __restrict__ b, int n) " + body,
+		"src/ilu_gdn_prep.cu":               "__global__ void beta_sigmoid(float* __restrict__ b, int n, int _c = 0) " + body,
+	})
+	got := integrationCopiedKernels(ws, "uint", unitKernels(ws, []string{"src/ilu_gdn_prep.cu"}))
+	if len(got) != 1 || !strings.Contains(got[0], "src/ilu_gdn_prep.cu beta_sigmoid — pcd027bc02f") {
+		t.Fatalf("%q", got)
+	}
+}
