@@ -984,3 +984,19 @@ func TestAnAnswerNamingFewerGroupsThanTheLastIsNotTaken(t *testing.T) {
 		t.Fatalf("an answer of no part was taken: %v %d %d", more, now, was)
 	}
 }
+
+// 12/02 00:40:09 and 03:23:36 the planner wrote "part session_graphs: …" and "partfile
+// session_graphs src/core/session.cpp", no colon after the word, and the kernel read part 0
+func TestAPartLineWithoutItsColonIsRead(t *testing.T) {
+	for in, want := range map[string]string{
+		"part session_graphs: runs one token through all 40 layers": "part: session_graphs: runs one token through all 40 layers",
+		"partfile session_graphs src/core/session.cpp":              "partfile: session_graphs src/core/session.cpp",
+		"part: gdn: the GDN block":                                  "part: gdn: the GDN block",
+		"part of the answer says nothing":                           "part of the answer says nothing",
+		"partfile: gdn src/ix_gdn.cu":                               "partfile: gdn src/ix_gdn.cu",
+	} {
+		if got := partLineColon(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}

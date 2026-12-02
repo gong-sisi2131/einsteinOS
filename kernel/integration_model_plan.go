@@ -411,6 +411,7 @@ func parseIntegrationModelIn(out string, ms ModelShape, perUnit map[string][]str
 	for _, raw := range strings.Split(out, "\n") {
 		l := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "- "))
 		l = strings.TrimSpace(strings.Trim(l, "`"))
+		l = partLineColon(l)
 		switch {
 		case strings.HasPrefix(l, "op:"):
 			f := strings.Fields(strings.TrimPrefix(l, "op:"))
@@ -1901,4 +1902,23 @@ func moreUnclaimed(ms ModelShape, perUnit map[string][]string, treeHas func(stri
 	}
 	now, was := n(a), n(prev)
 	return now >= 0 && was >= 0 && now > was, now, was
+}
+
+// partNoColonRe: a part or partfile line written without the colon after its word — "part
+// <name>: <text>", "partfile <name> <path>" — the name one word.
+var partNoColonRe = regexp.MustCompile(`^(part|partfile)\s+([A-Za-z_][\w.-]*)(:\s*\S|\s+\S)`)
+
+// partLineColon: l with the colon after part or partfile put in where the line has none, so it
+// is read as the line it is. 12/02 00:40:09 and 03:23:36 the planner wrote its five parts as
+// "part session_graphs: runs one token through all 40 layers …" and its partfiles as "partfile
+// session_graphs src/core/session.cpp", the kernel read part 0, and the attempts started no part.
+func partLineColon(l string) string {
+	m := partNoColonRe.FindStringSubmatch(l)
+	if m == nil {
+		return l
+	}
+	if m[1] == "part" && !strings.HasPrefix(m[3], ":") {
+		return l // "part <word> <word>" with no colon after the name is no part line
+	}
+	return m[1] + ": " + strings.TrimSpace(l[len(m[1]):])
 }
