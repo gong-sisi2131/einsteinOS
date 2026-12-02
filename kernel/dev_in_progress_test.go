@@ -49,7 +49,7 @@ func TestARejectedTreeOfAFirstAttemptIsWhereARestartContinues(t *testing.T) {
 	// an attempt that has not ended is later than the last that did (which cleared it): a fix
 	// attempt stopped after parking continues from its park, not from the failure before it
 	q.LastFailure = map[string]DevFailure{unit: {Kind: "integration_correctness_unmeasured", BaseRef: "elsewhere"}}
-	if f := q.ResumeFrom(unit); f.BaseRef != devWipBranch(dev, unit) || f.Kind != "integration_correctness_unmeasured" {
+	if f := q.ResumeFrom(unit); f.BaseRef != devWipBranch(dev, unit) || f.Kind != "port_extra" { // what the park was rejected for (12/02 14:36:57)
 		t.Fatalf("a stopped fix attempt does not continue from its park: %+v", f)
 	}
 	delete(q.InProgress, unit)

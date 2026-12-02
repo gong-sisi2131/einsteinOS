@@ -616,6 +616,11 @@ func (p *DevPlan) ResumeFrom(id string) DevFailure {
 	// clears it): its parked tree is where the unit continues
 	if ip, ok := p.InProgress[id]; ok && ip.BaseRef != "" {
 		f.BaseRef, f.BaseSHA = ip.BaseRef, ip.BaseSHA
+		// what the parked tree was rejected for is later than the last ended attempt's
+		// (parkedTreeFailure in dev_run.go)
+		if ip.Kind != "" || ip.Text != "" {
+			f.Kind, f.Text, f.Copies = ip.Kind, ip.Text, ip.Copies
+		}
 	}
 	return f
 }

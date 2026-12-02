@@ -643,7 +643,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				if err := commitDelta(cloneDir, r.devRepo, baseRef, wip, mirror, changed, removed, msg); err != nil {
 					log.Printf("dev_preverify: %s unit %s: the rejected tree was not parked on %s: %v", r.repo, unit.ID, wip, err)
 				} else {
-					plan.NoteInProgress(unit.ID, DevFailure{Kind: o.Result.Gate, BaseRef: wip, BaseSHA: KernelPushed(r.devRepo, wip)})
+					plan.NoteInProgress(unit.ID, parkedTreeFailure(o.Result, wip, KernelPushed(r.devRepo, wip)))
 					if err := mirrorKnowsPark(mirror, cloneDir, wip, KernelPushed(r.devRepo, wip)); err != nil {
 						log.Printf("dev_preverify: %s unit %s: the mirror was not given %s: %v", r.repo, unit.ID, wip, err)
 					}
@@ -1511,4 +1511,44 @@ const mirrorHoldsWorkFmt = "dev_from_theorems: %[1]s unit %[2]s: conversation %[
 func mirrorHoldsWork(mirror string, base fileDigest) bool {
 	changed, removed, err := treeDelta(mirror, base)
 	return err == nil && (len(changed) > 0 || len(removed) > 0)
+}
+
+// parkedTreeFailure: what the verification that rejected a parked tree measured — its gate and the
+// gates' text, kernel_copied's own text apart (Copies) — for the attempt that continues the tree
+// after a restart to start from (DevPlan.ResumeFrom). 12/02 14:36:57 the attempt continuing
+// einsteinOS/dev-c880662efd-wip-uintegration01529aaa82b9-cont, rejected at 14:07:01 for
+// kernel_unported and kernel_copied, was started told "上一次 compile_fail" with the errors of
+// src/ilu_gdn_prep.cu:147 an attempt long ended had had, and its conversation never read a line of
+// kernel_copied: it mapped bf16_f32_mmvf_kernel and rows_dot_kernel and wrote its done line.
+func parkedTreeFailure(res VerifyResult, wip, sha string) DevFailure {
+	f := DevFailure{Kind: res.Gate, Text: res.GateText, BaseRef: wip, BaseSHA: sha}
+	if res.Compile == "fail" {
+		f.Kind, f.Text = "compile_fail", res.BuildOut
+	}
+	f.Copies = gateSection(res.GateText, res.Gates, "kernel_copied")
+	return f
+}
+
+// gateSection: the text of one gate, kind, among the gates' joined text of kinds (unitGatesAll's
+// order, each text starting "<kind>: "), or "".
+func gateSection(text string, kinds []string, kind string) string {
+	start := -1
+	if strings.HasPrefix(text, kind+": ") {
+		start = 0
+	} else if i := strings.Index(text, "\n"+kind+": "); i >= 0 {
+		start = i + 1
+	}
+	if start < 0 {
+		return ""
+	}
+	end := len(text)
+	for _, k := range kinds {
+		if k == kind {
+			continue
+		}
+		if i := strings.Index(text[start:], "\n"+k+": "); i >= 0 && start+i < end {
+			end = start + i
+		}
+	}
+	return strings.TrimRight(text[start:end], "\n")
 }
