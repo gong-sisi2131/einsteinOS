@@ -130,8 +130,8 @@ func readAccountsFile(path string) []webAccount {
 }
 
 // reload reads the accounts file again: an account written into it is added, a known account
-// takes its new cookie and proxy, and an account taken out of it — the run's own excepted — is
-// started no new conversation in, its conversations still sent with what was last read for it; a
+// takes its new cookie and proxy, and an account not in it — the run's own too — is started no new
+// conversation in, its conversations still sent with what was last read for it; a
 // file that cannot be read or holds no account (an editor's half-written save) changes nothing.
 // The caller holds a.mu. 12/03 the person, an account's quota spent while the run went on, asked
 // what an edit of the file then does.
@@ -158,10 +158,18 @@ func (a *webAccounts) reload() {
 		a.list = append(a.list, &r)
 		log.Printf(accountAddedLogFmt, r.org)
 	}
+	// the file is what the accounts are: the run's own account (CLAUDE_WEB_ORG_ID) not in it is
+	// left like any other. 12/03 11:05:42 the person's file held 80008ad8 and 58cd53e2, the run was
+	// started with 36fe9383, no longer signed in, and the first conversation was started there and
+	// answered with a page
 	for _, w := range a.list {
-		if !w.env && !in[w.org] && !w.dropped {
+		if !in[w.org] && !w.dropped {
 			w.dropped = true
-			log.Printf(accountDroppedLogFmt, w.org)
+			if w.env {
+				log.Printf(accountRunNotInFileLogFmt, w.org)
+			} else {
+				log.Printf(accountDroppedLogFmt, w.org)
+			}
 		}
 	}
 }
@@ -171,6 +179,8 @@ const (
 	accountAddedLogFmt   = "claudeweb: account %[1]s read from the accounts file — new conversations may start in it"
 	accountDroppedLogFmt = "claudeweb: account %[1]s is no longer in the accounts file — no new conversation starts in it; its conversations keep it"
 	accountBackLogFmt    = "claudeweb: account %[1]s is in the accounts file again"
+	// %[1]s the run's account
+	accountRunNotInFileLogFmt = "claudeweb: account %[1]s, the run's (CLAUDE_WEB_ORG_ID), is not in the accounts file — new conversations start only in the file's accounts; its conversations keep it"
 )
 
 func (a *webAccounts) orgs() []string {

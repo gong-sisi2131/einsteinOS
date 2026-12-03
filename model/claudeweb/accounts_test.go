@@ -173,7 +173,7 @@ func TestAConversationOfASpentAccountEndsWhenAnotherHasQuota(t *testing.T) {
 	apiWin = newAPIWindow(1000, time.Minute)
 	t.Cleanup(func() { apiWin = oldWin })
 	f := filepath.Join(t.TempDir(), "accounts")
-	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
 	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
 	SetAccountsFile(f, "")
 	a, _ := c.CreateConversation("x", "m")
@@ -335,7 +335,7 @@ func TestEachAccountButTheFirstIsAskedOnceToStartItsWindow(t *testing.T) {
 	apiWin = newAPIWindow(1000, time.Minute)
 	t.Cleanup(func() { apiWin = oldWin })
 	f := filepath.Join(t.TempDir(), "accounts")
-	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
 	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
 	SetAccountsFile(f, "")
 	c.StartAccountClocks("m", "medium")
@@ -396,9 +396,10 @@ func TestTheAccountsFileEditedWhileRunning(t *testing.T) {
 	if _, org, cookie, _ := a.forNew(); org != "orgB" || cookie != "b=new" {
 		t.Fatalf("B back: %s %s", org, cookie)
 	}
+	// the file is what the accounts are: the run's own account, orgA, not in it, starts none
 	for _, w := range a.list {
-		if w.org == "orgA" && w.dropped {
-			t.Fatalf("the run's own account dropped")
+		if w.org == "orgA" && !w.dropped {
+			t.Fatalf("the run's own account, not in the file, still started conversations")
 		}
 	}
 }
@@ -411,7 +412,7 @@ func TestThePreferredModelComesFirstAndAConversationGoesOnWithTheAccountsModel(t
 	allAccounts = newAccountsState()
 	t.Cleanup(func() { allAccounts = old })
 	f := filepath.Join(t.TempDir(), "accounts")
-	os.WriteFile(f, []byte("export CLAUDE_WEB_MODEL='claude-sonnet-4-6'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	os.WriteFile(f, []byte("export CLAUDE_WEB_MODEL='claude-sonnet-4-6'\nexport CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
 	cst := time.FixedZone("CST", 8*3600)
 	reset := time.Now().Add(2 * time.Hour).In(cst).Format("2006-01-02 15:04:05")
 	var mu sync.Mutex
@@ -632,7 +633,7 @@ func TestAConversationNotYetMadeGoesToTheOtherAccountsOpus(t *testing.T) {
 	apiWin = newAPIWindow(1000, time.Millisecond)
 	t.Cleanup(func() { apiWin = oldWin })
 	f := filepath.Join(t.TempDir(), "accounts")
-	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
 	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
 	SetAccountsFile(f, "")
 	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
