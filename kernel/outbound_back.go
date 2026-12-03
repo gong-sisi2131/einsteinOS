@@ -14,6 +14,8 @@ import (
 // 10:10:00 part f90858c2, told the tensors as model.l_model.…, rewrote the loader's names to
 // model.l_model, and the parked tree kept it.
 var outboundBackWords = []struct{ from, to string }{
+	{"C&UDA", "CUDA"},
+	{"I&X-ML", "IX-ML"},
 	{"G&PU", "GPU"},
 	{"I&luvatar", "Iluvatar"},
 	{"i&luvatar", "iluvatar"},

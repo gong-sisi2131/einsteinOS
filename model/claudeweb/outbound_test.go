@@ -26,8 +26,8 @@ func TestTheRefusedMessageIsSentAsTheAnsweredOne(t *testing.T) {
 	b, errB := os.ReadFile("/mnt/user-data/uploads/1133success_response.md")
 	// the refused one as saved has CRLF line ends, the answered one LF
 	crlf := func(b []byte) string { return strings.ReplaceAll(string(b), "\r\n", "\n") }
-	// (the answered one too held the driver stack's row, taken out of both since)
-	if errA == nil && errB == nil && outbound(crlf(a)) != outboundDriverRowRe.ReplaceAllString(crlf(b), "") {
+	// (the answered one too held the driver stack's row, written with &s in both since)
+	if errA == nil && errB == nil && outbound(crlf(a)) != outboundDriverRowRe.ReplaceAllStringFunc(crlf(b), ampersandWords) {
 		t.Fatalf("the whole refused message is not turned into the answered one")
 	}
 }
@@ -80,30 +80,21 @@ func TestWhatAConversationRunsIsReadBackFromTheOutboundWords(t *testing.T) {
 	}
 }
 
-// 12/03 the person's two hardware tables: with the driver stack's row refused, without it answered —
-// the row's text is taken out, the line left, and every other row is as it was
-func TestTheDriverStacksRowIsTakenOut(t *testing.T) {
-	head := "| Fact | Value |\n|---|---|\n" +
-		"| G&PU vendor/model | I&luvatar B*I-V&100 (PCI ID 1e3e:0001), 32,768 MiB per G&PU, 250 W cap |\n" +
-		"| G&PU count | 4 visible in the container (G&PU0–3 at PCI 4B, 4C, 4D and 4E; `/dev/i&luvatar0-3`). 8 on the host PCI bus (the other 4 are at 9B, 9C, 9D and 9E). |\n" +
-		"| G&PU UUIDs | dd57a287-…, c79c54b2-…, a142b541-…, ddfe736b-… |\n"
-	tail := "| Interconnect | All pairs are PIX (at most one PCIe bridge between them), with no NVLink-style fabric. All 4 G&PUs are on NUMA node 1 with CPU affinity 16–31 and 80–95. |\n" +
-		"| NIC | Mellanox (15b3) dual-port at PCI 16:00.0 and 16:00.1 |\n" +
-		"| CPU | 2× Intel Xeon Gold 6530: 32 cores per socket, 2 threads per core, 128 logical CPUs, 4 NUMA nodes |\n" +
-		"| Memory | 503 GiB (527,921,108 kB), no swap, no hugepages |\n" +
-		"| Kernel / OS | Linux 5.15.0-119-generic (#129-Ubuntu), Ubuntu 20.04.6 LTS |\n" +
-		"| Environment | Docker container, 3.5 TB overlay root |\n| Go | go1.27.3 linux/amd64 |\n"
-	refused := head + "| Driver stack | IX-ML 3.2.3, driver 3.2.1, CUDA-compat 10.2, `i&luvatar` kernel module |\n" + tail
-	answered := head + "\n" + tail
-	if got := outbound(refused); got != answered {
+// 12/03 the person's two hardware tables, refused with the driver stack's row and answered without
+// it: each word of that row is written with an & after its first letter, as G&PU is — a word that
+// holds one already (i&luvatar) left — and every other row is as it was
+func TestTheDriverStacksRowHasEachWordWrittenWithAnAmpersand(t *testing.T) {
+	head := "| Fact | Value |\n|---|---|\n| G&PU UUIDs | dd57a287-…, c79c54b2-… |\n"
+	tail := "| Memory | 503 GiB (527,921,108 kB), no swap, no hugepages |\n"
+	in := head + "| Driver stack | IX-ML 3.2.3, driver 3.2.1, CUDA-compat 10.2, `i&luvatar` kernel module |\n" + tail
+	want := head + "| D&river s&tack | I&X-ML 3.2.3, d&river 3.2.1, C&UDA-compat 10.2, `i&luvatar` k&ernel m&odule |\n" + tail
+	if got := outbound(in); got != want {
 		t.Fatalf("%q", got)
 	}
-	// its name in bold, and the words not yet written as sent
-	if got := outbound("| **Driver stack** | IX-ML 3.2.3, driver 3.2.1, CUDA-compatible API 10.2 |\n| **Memory** | 503 GiB |\n"); got != "\n| **Memory** | 503 GiB |\n" {
+	if got := outbound("| **Driver stack** | IX-ML 3.2.3, driver 3.2.1, CUDA-compatible API 10.2 |\n"); got != "| **D&river s&tack** | I&X-ML 3.2.3, d&river 3.2.1, C&UDA-compatible A&PI 10.2 |\n" {
 		t.Fatalf("%q", got)
 	}
-	// a line that only speaks of a driver stack, not the table's row, is left
 	if got := outbound("the driver stack is IX-ML\n"); got != "the driver stack is IX-ML\n" {
-		t.Fatalf("%q", got)
+		t.Fatalf("a line not the table's row: %q", got)
 	}
 }

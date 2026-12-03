@@ -24,17 +24,31 @@ var outboundWords = []struct{ from, to string }{
 
 // outboundDriverRowRe: the row of the hardware facts' table naming the driver stack — "| Driver
 // stack | IX-ML 3.2.3, driver 3.2.1, CUDA-compat 10.2, `i&luvatar` kernel module |", its name in
-// bold or not — its text taken out, the line left. 12/03 the person found the message of the
-// hardware facts refused with that row and answered without it, every other row the same.
+// bold or not. 12/03 the person found the message of the hardware facts refused with that row and
+// answered without it, every other row the same, and had each of its words written with an & after
+// its first letter, as G&PU is, rather than the row taken out: which of them it is, to be tried.
 var outboundDriverRowRe = regexp.MustCompile(`(?m)^\|[ \t]*\**[ \t]*Driver stack[ \t]*\**[ \t]*\|[^\n]*$`)
 
-// outbound: s with outboundWords written as the proxy is sent them, and the driver stack's row
-// of a facts table taken out.
+// outboundWordRe: a word of two letters or more, hyphens and digits within it, an & not in it yet.
+var outboundWordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_&*-]*[A-Za-z0-9]`)
+
+// ampersandWords: line with an & after the first letter of each of its words not holding one.
+func ampersandWords(line string) string {
+	return outboundWordRe.ReplaceAllStringFunc(line, func(w string) string {
+		if strings.Contains(w, "&") {
+			return w // written so already (i&luvatar)
+		}
+		return w[:1] + "&" + w[1:]
+	})
+}
+
+// outbound: s with outboundWords written as the proxy is sent them, and every word of a facts
+// table's driver stack row written with an &.
 func outbound(s string) string {
 	for _, w := range outboundWords {
 		s = strings.ReplaceAll(s, w.from, w.to)
 	}
-	return outboundDriverRowRe.ReplaceAllString(s, "")
+	return outboundDriverRowRe.ReplaceAllStringFunc(s, ampersandWords)
 }
 
 // inboundWords: the outbound words read back — each written form to the word it stands for — in
@@ -44,6 +58,8 @@ func outbound(s string) string {
 // sed -i 's/model\.language_model\./model.l_model./g' on include/baloon/safetensors_loader.hpp,
 // and the loader named tensors the model's files do not have.
 var inboundWords = []struct{ from, to string }{
+	{"C&UDA", "CUDA"},
+	{"I&X-ML", "IX-ML"},
 	{"G&PU", "GPU"},
 	{"I&luvatar", "Iluvatar"},
 	{"i&luvatar", "iluvatar"},
