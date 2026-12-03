@@ -1,0 +1,87 @@
+package kernel
+
+import (
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The integration unit's end-to-end run, measured while only the gates of its port map's
+// bookkeeping fail. The evaluation on the model runs only once every gate passes (dev_verify.go),
+// and from 11/29 to 12/03 the unit's verifications passed compile and smoke and were held, attempt
+// after attempt, by kernel_unported and kernel_copied alone: no run of e2e.sh, and no tokens per
+// second, was measured in all that time, nor whether the port's runner generated at all.
+
+// e2ePreviewGates: the gates that, failing alone, leave the end-to-end run to be measured.
+var e2ePreviewGates = map[string]bool{"kernel_unported": true, "kernel_copied": true}
+
+// e2ePreviewEvery: how seldom the run is measured for one unit while those gates fail.
+var e2ePreviewEvery = 30 * time.Minute
+
+var (
+	e2ePreviewMu   sync.Mutex
+	e2ePreviewLast = map[string]time.Time{}
+	// e2ePreviewRun runs the unit's e2e.sh (a variable for tests)
+	e2ePreviewRun = evalRunE2E
+)
+
+const (
+	// %[1]s the unit, %[2]s the gates failing, %[3]s what the run measured
+	e2ePreviewLogFmt = "dev_verify: unit %[1]s: end-to-end run measured while %[2]s fail — the unit does not pass on it: %[3]s"
+	// %[1]s the gates failing, %[2]s what the run measured
+	e2ePreviewTextFmt = "[THE END-TO-END RUN, MEASURED WHILE %[1]s FAIL — the unit does not pass on it]\n%[2]s"
+	// %[1]g the rate, %[2]s its unit, %[3]d prompt tokens, %[4]d generated tokens
+	e2ePreviewRateFmt = "%[1]g %[2]s, measured by the kernel; prompt %[3]d token(s), generated %[4]d"
+	// %[1]s the first gate of the evaluation the run would fail, %[2]s its text
+	e2ePreviewGateFmt = "no rate measured; the evaluation would fail %[1]s: %[2]s"
+)
+
+// e2ePreview runs the unit's end-to-end script when compile and smoke passed and every failed
+// gate is one of e2ePreviewGates, at most once in e2ePreviewEvery, and says what it measured —
+// the kernel's rate, or the first gate of the evaluation the run fails ("" when not run).
+func e2ePreview(ws, unitID string, res VerifyResult) string {
+	if integrationEval(unitID) == nil || res.Compile != "pass" || res.Smoke != "pass" || len(res.Gates) == 0 {
+		return ""
+	}
+	for _, g := range res.Gates {
+		if !e2ePreviewGates[g] {
+			return ""
+		}
+	}
+	e2ePreviewMu.Lock()
+	if t, ok := e2ePreviewLast[unitID]; ok && time.Since(t) < e2ePreviewEvery {
+		e2ePreviewMu.Unlock()
+		return ""
+	}
+	e2ePreviewLast[unitID] = time.Now()
+	e2ePreviewMu.Unlock()
+	br := e2ePreviewRun(ws, unitID)
+	measured := ""
+	for _, m := range br.Metrics {
+		if m.Label == e2eMeasuredLabel {
+			measured = fmt.Sprintf(e2ePreviewRateFmt, m.Value, m.Unit, len(br.PromptIDs), len(br.GeneratedIDs))
+		}
+	}
+	if measured == "" {
+		perUnit := e2eUsedPortKernels(ws, unitID)
+		for _, g := range []func() (string, string){
+			func() (string, string) { return e2eGate(br) },
+			func() (string, string) { return e2ePortGate(br, perUnit) },
+			func() (string, string) { return e2eLoaderGate(br, perUnit) },
+			func() (string, string) { return e2eRateGate(br) },
+		} {
+			if k, t := g(); k != "" {
+				measured = fmt.Sprintf(e2ePreviewGateFmt, k, truncStr(t, 1500))
+				break
+			}
+		}
+	}
+	if measured == "" {
+		measured = "no rate measured"
+	}
+	gates := strings.Join(res.Gates, ", ")
+	log.Printf(e2ePreviewLogFmt, unitID, gates, truncStr(measured, 400))
+	return fmt.Sprintf(e2ePreviewTextFmt, gates, measured)
+}

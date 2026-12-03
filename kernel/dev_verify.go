@@ -694,6 +694,10 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 		}
 		// the integration unit: the port against the reference and the integration before,
 		// on this machine (eval_integration.go)
+		// the end-to-end run, measured while only the port map's bookkeeping holds it (e2e_preview.go)
+		if p := e2ePreview(ws, unitID, res); p != "" {
+			res.GateText = strings.TrimRight(res.GateText, "\n") + "\n" + p
+		}
 		if fn := integrationEval(unitID); fn != nil && res.Gate == "" {
 			// the verification's own line comes when the evaluation returns, which can be
 			// hours later: what was measured until here is logged now
