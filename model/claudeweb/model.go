@@ -1075,6 +1075,15 @@ rounds:
 		// a refusal with nothing in it from the preferred model: the conversation is sent the same
 		// message again with its account's own model (accounts.go)
 		if stopReason == "refusal" && len(collectedTools) == 0 && textBuf.Len() == 0 && convID != "" {
+			// the refused message, as it was sent, goes whole to a diag branch (exit_diag.go)
+			m.mu.Lock()
+			refModel, refEffort := m.modelName, m.effort
+			m.mu.Unlock()
+			rec := exitDiagRecord(childRole, convID, "refusal", st.rounds, st.totalTools, st.consecutiveContinues,
+				fmt.Sprintf(refusalDiagTextFmt, refusalCategory, refusalRetryModel),
+				kernel.NewDiagRequest(refModel, refEffort, exitDiagKind(webReq.CreateConversationParams != nil, st.consecutiveContinues), webReq.Prompt))
+			rec.MessageWhole = webReq.Prompt
+			log.Printf(refusalDiagLogFmt, truncate(convID, 8), refusalCategory, len(webReq.Prompt), startExitDiag(rec))
 			if next, ok := m.client.ModelAfterRefusal(convID, refusalRetryModel); ok {
 				log.Printf(refusalModelSwitchFmt, truncate(convID, 8), refusalCategory, next)
 				webReq.CreateConversationParams = nil

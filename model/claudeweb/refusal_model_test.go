@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +59,7 @@ func TestARefusedRoundIsSentAgainWithTheAccountsModel(t *testing.T) {
 	apiWin = newAPIWindow(1000, time.Minute)
 	t.Cleanup(func() { apiWin = oldWin })
 	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	before, _ := filepath.Glob(filepath.Join(os.TempDir(), "einsteinos_diag", "*.message.md"))
 	m := NewModel(NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"}), "claude-sonnet-4-6", "medium")
 	kernel.SetForkRole("detect_dev")
 	req := m.newCompletionRequest("the task")
@@ -78,4 +81,27 @@ func TestARefusedRoundIsSentAgainWithTheAccountsModel(t *testing.T) {
 		!strings.Contains(sent[1], "the task") || !strings.Contains(got.String(), "answered") {
 		t.Fatalf("%q %q", sent, got.String())
 	}
+	// the refused message, as sent, is kept whole for the person to try its words (no dev
+	// repository named here: on this machine)
+	after, _ := filepath.Glob(filepath.Join(os.TempDir(), "einsteinos_diag", "*.message.md"))
+	found := false
+	for _, f := range after {
+		if !containsStr(before, f) {
+			if b, _ := os.ReadFile(f); strings.Contains(string(b), "the task") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no whole message kept: %v", after)
+	}
+}
+
+func containsStr(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
 }

@@ -67,3 +67,10 @@ func diagSuffix(diag string) string {
 	}
 	return " diag=" + diag
 }
+
+const (
+	// %[1]s the refusal's category, %[2]s the model its retry_suggestion names
+	refusalDiagTextFmt = "stop_reason refusal, category %[1]s, retry_suggestion model %[2]s"
+	// %[1]s the conversation, %[2]s the category, %[3]d the message's bytes, %[4]s the diag branch
+	refusalDiagLogFmt = "claudeweb: conversation %[1]s: its message was refused (category %[2]s) — the message as sent, %[3]d bytes, is kept whole at diag=%[4]s"
+)
