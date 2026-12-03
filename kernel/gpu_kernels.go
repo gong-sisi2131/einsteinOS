@@ -319,11 +319,28 @@ var fileScopeVarRe = regexp.MustCompile(`^\s*(?:\[\[[^\]]*\]\]\s*)*(?:(?:static|
 // class and block — at file or namespace scope — as its namespace path and name, with how many
 // times; comments and strings aside.
 func fileScopeVarKeys(src string) map[string]int {
-	src = blockCommentRe.ReplaceAllString(src, " ")
-	src = lineCommentRe.ReplaceAllString(src, " ")
 	out := map[string]int{}
+	for _, d := range fileScopeVarLines(src) {
+		out[d.key]++
+	}
+	return out
+}
+
+// fileScopeVar: the line (from 0) a file-scope variable is defined on, and its namespace and name.
+type fileScopeVar struct {
+	line int
+	key  string
+}
+
+// fileScopeVarLines: the file-scope variables of src, as fileScopeVarKeys reads them, each with
+// its line.
+func fileScopeVarLines(src string) []fileScopeVar {
+	// comments out, the lines kept where they are
+	src = blockCommentRe.ReplaceAllStringFunc(src, func(c string) string { return strings.Repeat("\n", strings.Count(c, "\n")) })
+	src = lineCommentRe.ReplaceAllString(src, " ")
+	var out []fileScopeVar
 	var stack []string // "ns:<name>" for a namespace's brace, "" for any other
-	for _, line := range strings.Split(src, "\n") {
+	for i, line := range strings.Split(src, "\n") {
 		inBlock := false
 		for _, k := range stack {
 			if k == "" {
@@ -336,7 +353,7 @@ func fileScopeVarKeys(src string) map[string]int {
 				for _, k := range stack {
 					ns = append(ns, strings.TrimPrefix(k, "ns:"))
 				}
-				out[strings.Join(ns, "::")+"::"+m[1]]++
+				out = append(out, fileScopeVar{line: i, key: strings.Join(ns, "::") + "::" + m[1]})
 			}
 		}
 		t := strings.TrimSpace(line)

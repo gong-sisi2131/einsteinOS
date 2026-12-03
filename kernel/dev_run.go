@@ -539,6 +539,10 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		if back := otherMapsToBranch(cloneDir, mirror, r.branch, unit.ID); len(back) > 0 {
 			log.Printf(otherMapsToBranchLogFmt, r.repo, unit.ID, len(back), strings.Join(back, " "), "origin/"+r.branch)
 		}
+		// a variable defined twice word for word does not compile (drop_redefinitions.go)
+		if dropped := dropRepeatedDefinitions(mirror); len(dropped) > 0 {
+			log.Printf(dropRepeatedLogFmt, r.repo, unit.ID, len(dropped), strings.Join(dropped, "; "))
+		}
 	}
 	// a clone the conversation makes into the mirror gives it this commit's tree here too
 	if sha := gitHeadOf(cloneDir); sha != "" {
