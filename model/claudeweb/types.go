@@ -122,8 +122,20 @@ type MessageDeltaEvent struct {
 }
 
 type MessageDelta struct {
-	StopReason   *string `json:"stop_reason"`
-	StopSequence *string `json:"stop_sequence"`
+	StopReason   *string      `json:"stop_reason"`
+	StopSequence *string      `json:"stop_sequence"`
+	StopDetails  *StopDetails `json:"stop_details,omitempty"`
+}
+
+// StopDetails: why a message stopped, as the server says it — for a refusal its category, its
+// explanation, and the model it suggests the message be sent with.
+type StopDetails struct {
+	Type            string `json:"type"`
+	Category        string `json:"category"`
+	Explanation     string `json:"explanation"`
+	RetrySuggestion *struct {
+		Model string `json:"model"`
+	} `json:"retry_suggestion,omitempty"`
 }
 
 // message_stop

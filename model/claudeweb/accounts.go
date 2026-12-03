@@ -678,15 +678,17 @@ func (a *webAccounts) saveSpent() {
 // %[1]d accounts, %[2]s the file
 const quotaReadLogFmt = "claudeweb: the spent quotas of %[1]d account(s) read from %[2]s — new conversations start where quota is"
 
-// %[1]s the conversation, %[2]s the model it is sent with now
-const refusalModelSwitchFmt = "claudeweb: conversation %[1]s: the preferred model refused its message with nothing said — the message is sent again with %[2]s"
+// %[1]s the conversation, %[2]s the refusal's category, %[3]s the model it is sent with now
+const refusalModelSwitchFmt = "claudeweb: conversation %[1]s: the preferred model refused its message with nothing said (category %[2]q) — the message is sent again with %[3]s"
 
 // ModelAfterRefusal: for a conversation sent with the preferred model whose round was refused with
-// nothing said (stop_reason "refusal"), the account's next model with quota, the conversation sent
-// with it from now on; false for any other conversation. 12/03 06:35:34 to 06:36:09 opus refused,
+// nothing said (stop_reason "refusal"), the model the refusal suggests (its retry_suggestion) or
+// else the account's next model with quota, the conversation sent with it from now on; false for
+// any other conversation. 12/03 06:44:00 Opus 5.5 refused 2828ec7e with category frontier_llm and
+// suggested claude-opus-5. 12/03 06:35:34 to 06:36:09 opus refused,
 // with an empty answer, the first message of six conversations of dev_fix_17 in a row, each
 // ended after its text rounds, and the attempt was verified having written nothing.
-func (c *Client) ModelAfterRefusal(convID string) (string, bool) {
+func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
 	a := c.acc
 	a.mu.Lock()
 	cur := a.model[convID]
@@ -697,10 +699,13 @@ func (c *Client) ModelAfterRefusal(convID string) (string, bool) {
 	}
 	now := time.Now()
 	next := ""
+	// the model the server suggests, when it is not the one refused and its quota is not spent
+	if suggested != "" && suggested != cur && !w.spentUntil(suggested).After(now) {
+		next = suggested
+	}
 	for _, m := range a.models(w) {
-		if m != cur && m != "" && !w.spentUntil(m).After(now) {
+		if next == "" && m != cur && m != "" && !w.spentUntil(m).After(now) {
 			next = m
-			break
 		}
 	}
 	a.mu.Unlock()

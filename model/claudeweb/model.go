@@ -855,6 +855,8 @@ rounds:
 		var parentMsgUUID string
 		_ = parentMsgUUID
 		var stopReason string
+		// a refusal's category and the model the server suggests sending the message with
+		var refusalCategory, refusalRetryModel string
 		eager := newEagerRunner(func(name, input string) string { return m.shadowExecute(convID, name, input) })
 		defer eager.close()
 		sandboxOut := map[string]string{} // tool_use id -> the sandbox's stdout, when streamed
@@ -975,6 +977,12 @@ rounds:
 					if ev.Delta.StopReason != nil {
 						stopReason = *ev.Delta.StopReason
 					}
+					if d := ev.Delta.StopDetails; d != nil {
+						refusalCategory = d.Category
+						if d.RetrySuggestion != nil {
+							refusalRetryModel = d.RetrySuggestion.Model
+						}
+					}
 				}
 
 			case "message_stop":
@@ -1067,8 +1075,8 @@ rounds:
 		// a refusal with nothing in it from the preferred model: the conversation is sent the same
 		// message again with its account's own model (accounts.go)
 		if stopReason == "refusal" && len(collectedTools) == 0 && textBuf.Len() == 0 && convID != "" {
-			if next, ok := m.client.ModelAfterRefusal(convID); ok {
-				log.Printf(refusalModelSwitchFmt, truncate(convID, 8), next)
+			if next, ok := m.client.ModelAfterRefusal(convID, refusalRetryModel); ok {
+				log.Printf(refusalModelSwitchFmt, truncate(convID, 8), refusalCategory, next)
 				webReq.CreateConversationParams = nil
 				round--
 				continue

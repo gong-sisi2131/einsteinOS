@@ -672,7 +672,7 @@ func TestARefusalOfThePreferredModelMovesTheConversationToTheAccountsModel(t *te
 	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
 	allAccounts.bind("r1", "orgA")
 	allAccounts.setModel("r1", "claude-opus-5-5")
-	if m, ok := c.ModelAfterRefusal("r1"); !ok || m != "claude-sonnet-4-6" {
+	if m, ok := c.ModelAfterRefusal("r1", ""); !ok || m != "claude-sonnet-4-6" {
 		t.Fatalf("%s %v", m, ok)
 	}
 	req := &CompletionRequest{Model: "claude-opus-5-5", Effort: "high"}
@@ -680,11 +680,11 @@ func TestARefusalOfThePreferredModelMovesTheConversationToTheAccountsModel(t *te
 	if req.Model != "claude-sonnet-4-6" || req.Effort != "high" {
 		t.Fatalf("%+v", req)
 	}
-	if _, ok := c.ModelAfterRefusal("r1"); ok {
+	if _, ok := c.ModelAfterRefusal("r1", ""); ok {
 		t.Fatalf("moved again from the account's own model")
 	}
 	allAccounts.bind("r2", "orgA")
-	if _, ok := c.ModelAfterRefusal("r2"); ok {
+	if _, ok := c.ModelAfterRefusal("r2", ""); ok {
 		t.Fatalf("a conversation with no model of its own moved")
 	}
 }

@@ -37,7 +37,7 @@ func TestARefusedRoundIsSentAgainWithTheAccountsModel(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		evs := []struct{ name, data string }{
-			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"refusal"}}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"frontier_llm","explanation":"Opus 5.5 的安全防护机制标记了此消息。","retry_suggestion":{"model":"claude-opus-5","thinking":{"type":"effort_and_mode","effort":"medium","mode":"auto"}}}}}`},
 			{"message_stop", `{"type":"message_stop"}`},
 		}
 		if req.Model != "claude-opus-5-5" {
@@ -73,7 +73,8 @@ func TestARefusedRoundIsSentAgainWithTheAccountsModel(t *testing.T) {
 		}, true)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sent) < 2 || !strings.HasPrefix(sent[0], "claude-opus-5-5|") || !strings.HasPrefix(sent[1], "claude-sonnet-4-6|") ||
+	// the model the refusal suggests: claude-opus-5
+	if len(sent) < 2 || !strings.HasPrefix(sent[0], "claude-opus-5-5|") || !strings.HasPrefix(sent[1], "claude-opus-5|") ||
 		!strings.Contains(sent[1], "the task") || !strings.Contains(got.String(), "answered") {
 		t.Fatalf("%q %q", sent, got.String())
 	}
