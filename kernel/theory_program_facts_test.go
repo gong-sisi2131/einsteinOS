@@ -107,3 +107,18 @@ func TestAnAnswerIsTheAssistantTextOfTheMessageThatEndedWithTheDoneMarker(t *tes
 		t.Fatal("an answer without a marker")
 	}
 }
+
+// 11/30 02:20:52 the facts were written from theory conversation (no id), and 12/03 11:20:48 the
+// theory holding them gave 0 rate programs: a fact line naming its conversation (no id) is read back
+func TestAFactLineOfAConversationWithNoIDIsReadBack(t *testing.T) {
+	mods := theoryModules(factsTheory)
+	rate, reads := parseTheoryFacts("rate: generate_driver\nreads: weight_loader canonical_quant_pack\n", mods)
+	out, _ := insertTheoryFacts(factsTheory, "(no id)", rate, reads)
+	r2, rd2 := theoryProgramFactsIn(out)
+	if strings.Join(r2, " ") != "generate_driver" || len(rd2) != 1 || rd2[0] != [2]string{"weight_loader", "canonical_quant_pack"} {
+		t.Fatalf("%v %v", r2, rd2)
+	}
+	if ps := theoryRatePrograms(out); len(ps) != 1 || ps[0].Target != "generate_driver" || strings.Join(rateSources(ps[0]), " ") != "src/program/generate.cpp" {
+		t.Fatalf("%+v", ps)
+	}
+}

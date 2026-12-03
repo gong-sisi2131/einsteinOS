@@ -44,7 +44,11 @@ const (
 
 var (
 	theoryFactAnswerRe = regexp.MustCompile(`(?m)^\s*(rate|reads):\s*(\S+)(?:\s+(\S+))?\s*$`)
-	theoryFactInTextRe = regexp.MustCompile(`PROGRAM FACT \(the kernel read it from theory conversation (\S+)\): (.*)`)
+	// the conversation as the line names it — an id, or "(no id)": 11/30 02:20:52 the facts were
+	// written from theory conversation (no id), and from then on no fact line was read back, the
+	// conversation's name holding a space — 12/03 11:20:48 the theory of 269288 bytes, its facts
+	// written, gave 0 rate programs
+	theoryFactInTextRe = regexp.MustCompile(`PROGRAM FACT \(the kernel read it from theory conversation (.+?)\): (.*)`)
 	theoryFactReadsRe  = regexp.MustCompile(`^this module's program reads the model from files the programs of module (\S+) write$`)
 )
 
