@@ -260,3 +260,20 @@ func SetAccountsFile(path, bindPath string) {
 	a.mu.Unlock()
 	log.Printf(accountsLogFmt, n, strings.Join(orgs, " "))
 }
+
+// %[1]s the conversation, %[2]s its account, %[3]s how long its quota is spent
+const accountSpentEndFmt = "claudeweb: conversation %[1]s: its account %[2]s has no quota for %[3]s and another has — the conversation ends here; what it wrote stays downloadable (downloadConv)"
+
+// AccountSpentError: a conversation's account has spent its quota while another account has
+// quota — the conversation ends rather than waiting. 12/03 00:29:28 account 234960c9's quota was
+// spent until 03:30 with 36fe9383's unspent, and part 59938fcc slept 3h0m31s in 234960c9 while
+// its attempt waited on it.
+type AccountSpentError struct {
+	Org  string
+	Wait time.Duration
+	Body string
+}
+
+func (e *AccountSpentError) Error() string {
+	return "account " + e.Org + " quota spent for " + e.Wait.Truncate(time.Second).String() + ", another account has quota: " + truncBody([]byte(e.Body))
+}

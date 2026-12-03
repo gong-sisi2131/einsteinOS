@@ -145,9 +145,15 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
 						// the account's quota is spent until then: new conversations go to another
 						// account (accounts.go), and no unit is started only while every account's is
-						if all := c.acc.spend(orgID, time.Now().Add(waitDur)); !all.IsZero() {
-							kernel.SetProxyQuotaSpent(all)
+						all := c.acc.spend(orgID, time.Now().Add(waitDur))
+						if all.IsZero() {
+							// another account has quota: the conversation, which lives in this one's
+							// organization, ends here rather than sleeping, and the kernel's next
+							// conversations go to that account; what it wrote stays downloadable
+							log.Printf(accountSpentEndFmt, convID, orgID, waitDur.Truncate(time.Second))
+							return nil, &AccountSpentError{Org: orgID, Wait: waitDur, Body: errStr}
 						}
+						kernel.SetProxyQuotaSpent(all)
 						log.Printf("claudeweb: proxy throttle, sleeping %v until quota resets", waitDur)
 						watch.pause()
 						sleepWithHeartbeat(waitDur)

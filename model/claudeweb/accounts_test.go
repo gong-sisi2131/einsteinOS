@@ -1,6 +1,7 @@
 package claudeweb
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -142,5 +143,50 @@ export CLAUDE_WEB_ORG_ID='bec48565-6af3-4fda-ae9b-24e51088ab93'
 	a.list[0].spentUntil = time.Now().Add(-time.Minute)
 	if _, org, _ := a.forNew(); org != a.list[0].org {
 		t.Fatalf("A's reset past: %s", org)
+	}
+}
+
+// 12/03 00:29:28 part 59938fcc slept 3h0m31s in account 234960c9 while 36fe9383 had quota: a
+// conversation whose account is spent ends at once when another account has quota, and the
+// next conversation goes to that account
+func TestAConversationOfASpentAccountEndsWhenAnotherHasQuota(t *testing.T) {
+	cst := time.FixedZone("CST", 8*3600)
+	reset := time.Now().Add(3 * time.Hour).In(cst).Format("2006-01-02 15:04:05")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat_conversations"):
+			io.WriteString(w, `{"uuid":"conv-`+strings.Split(r.URL.Path, "/")[3]+`"}`)
+		case strings.HasSuffix(r.URL.Path, "/completion"):
+			w.WriteHeader(429)
+			io.WriteString(w, `{"error":{"message":"当前车队模型【claude-sonnet-4-6-medium-thinking】提问次数已达上限，请 `+reset+` 后重试或换车使用。"}}`)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}))
+	defer srv.Close()
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Minute)
+	t.Cleanup(func() { apiWin = oldWin })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	a, _ := c.CreateConversation("x", "m")
+	done := make(chan error, 1)
+	go func() { _, err := c.Completion(a, &CompletionRequest{}); done <- err }()
+	select {
+	case err := <-done:
+		var spent *AccountSpentError
+		if !errors.As(err, &spent) || spent.Org != "orgA" || spent.Wait < 2*time.Hour {
+			t.Fatalf("%v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the conversation waited for its account")
+	}
+	if b, _ := c.CreateConversation("y", "m"); b != "conv-orgB" {
+		t.Fatalf("the next conversation: %s", b)
 	}
 }
