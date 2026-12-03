@@ -80,6 +80,10 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
 		base, orgID, convID)
 
+	// the message is sent written as outboundWords has it (outbound.go)
+	if req != nil {
+		req.Prompt = outbound(req.Prompt)
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("marshal request: %w", err)
