@@ -229,6 +229,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	closed := closedDirectionsBlock(e2eClosedDirections(tree, unit.ID, book))
 	rateProgs := theoryRatePrograms(string(theory))
 	RegisterIntegrationRatePrograms(unit.ID, rateProgs)
+	log.Printf(rateProgramsLogFmt, unit.ID, len(rateProgs), len(theory), rateProgramsShown(rateProgs))
 	modReads := moduleReadsFacts(tree, string(theory))
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
@@ -1779,6 +1780,23 @@ func rateSources(p RateProgram) []string {
 
 // theoryRatePrograms: the modules the theory's program facts say print the rate tokens are
 // generated at (theory_program_facts.go), each with its module's sources.
+// %[1]s the unit, %[2]d rate programs, %[3]d the theory's bytes, %[4]s each with its sources
+const rateProgramsLogFmt = "dev_from_theorems: integration unit %[1]s: %[2]d program(s) of the theory print the rate tokens are generated at, read from its program facts (the theory, %[3]d bytes): %[4]s"
+
+// rateProgramsShown: each rate program with its sources, "none" for none. 12/03 09:34:07 the
+// end-to-end run's text named no rate program, and nothing in the log said whether the theory's
+// program facts had named one when the planner was asked.
+func rateProgramsShown(ps []RateProgram) string {
+	if len(ps) == 0 {
+		return "none"
+	}
+	var out []string
+	for _, p := range ps {
+		out = append(out, p.Target+" ("+strings.Join(rateSources(p), " ")+")")
+	}
+	return strings.Join(out, "; ")
+}
+
 func theoryRatePrograms(theory string) []RateProgram {
 	rate, _ := theoryProgramFactsIn(theory)
 	srcs := map[string][]string{}

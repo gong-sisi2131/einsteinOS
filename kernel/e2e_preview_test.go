@@ -96,3 +96,12 @@ func TestNoRateProgramKnownIsSaid(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestTheRateProgramsAreShownWithTheirSources(t *testing.T) {
+	if got := rateProgramsShown(nil); got != "none" {
+		t.Fatalf("%q", got)
+	}
+	if got := rateProgramsShown([]RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}); got != "generate_driver (src/program/generate.cpp)" {
+		t.Fatalf("%q", got)
+	}
+}
