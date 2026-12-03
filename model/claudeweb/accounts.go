@@ -27,6 +27,8 @@ type webAccount struct {
 	org, cookie string
 	base        string // the proxy's URL when the account's is not the client's ("" — the client's)
 	spentUntil  time.Time
+	env         bool // the account the run was started with (CLAUDE_WEB_ORG_ID), never dropped
+	dropped     bool // taken out of the accounts file: no new conversation is started in it
 }
 
 // webAccounts: the accounts a Client sends with, the organization each conversation was created
@@ -62,7 +64,7 @@ func newWebAccounts(org, cookie string) *webAccounts {
 		w.cookie = cookie
 		return a
 	}
-	a.list = append(a.list, &webAccount{org: org, cookie: cookie})
+	a.list = append(a.list, &webAccount{org: org, cookie: cookie, env: true})
 	return a
 }
 
@@ -113,21 +115,48 @@ func readAccountsFile(path string) []webAccount {
 	return out
 }
 
-// reload adds the accounts of the file not yet known, and takes a known account's new cookie;
-// the caller holds a.mu.
+// reload reads the accounts file again: an account written into it is added, a known account
+// takes its new cookie and proxy, and an account taken out of it — the run's own excepted — is
+// started no new conversation in, its conversations still sent with what was last read for it; a
+// file that cannot be read or holds no account (an editor's half-written save) changes nothing.
+// The caller holds a.mu. 12/03 the person, an account's quota spent while the run went on, asked
+// what an edit of the file then does.
 func (a *webAccounts) reload() {
 	if a.file == "" {
 		return
 	}
-	for _, r := range readAccountsFile(a.file) {
+	read := readAccountsFile(a.file)
+	if len(read) == 0 {
+		return
+	}
+	in := map[string]bool{}
+	for _, r := range read {
+		in[r.org] = true
 		if w := a.byOrg(r.org); w != nil {
-			w.cookie, w.base = r.cookie, r.base
+			if w.dropped {
+				log.Printf(accountBackLogFmt, w.org)
+			}
+			w.cookie, w.base, w.dropped = r.cookie, r.base, false
 			continue
 		}
 		r := r
 		a.list = append(a.list, &r)
+		log.Printf(accountAddedLogFmt, r.org)
+	}
+	for _, w := range a.list {
+		if !w.env && !in[w.org] && !w.dropped {
+			w.dropped = true
+			log.Printf(accountDroppedLogFmt, w.org)
+		}
 	}
 }
+
+const (
+	// %[1]s the account
+	accountAddedLogFmt   = "claudeweb: account %[1]s read from the accounts file — new conversations may start in it"
+	accountDroppedLogFmt = "claudeweb: account %[1]s is no longer in the accounts file — no new conversation starts in it; its conversations keep it"
+	accountBackLogFmt    = "claudeweb: account %[1]s is in the accounts file again"
+)
 
 func (a *webAccounts) orgs() []string {
 	var out []string
@@ -152,6 +181,9 @@ func (a *webAccounts) pick() *webAccount {
 	now := time.Now()
 	var soonest *webAccount
 	for _, w := range a.list {
+		if w.dropped {
+			continue
+		}
 		if !w.spentUntil.After(now) {
 			return w
 		}

@@ -354,3 +354,49 @@ func TestEachAccountButTheFirstIsAskedOnceToStartItsWindow(t *testing.T) {
 		t.Fatalf("the kernel's next conversation goes to %s", org)
 	}
 }
+
+// the accounts file edited while the run goes on: an account put in is taken for the next
+// conversation, one taken out starts no new conversation while its own conversations keep it, a
+// half-written (empty) file changes nothing, and the run's own account is never dropped
+func TestTheAccountsFileEditedWhileRunning(t *testing.T) {
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	put := func(s string) { os.WriteFile(f, []byte(s), 0o600) }
+	put("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n")
+	c := NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	a := allAccounts
+	a.bind("conv-of-b", "orgB")
+	a.spend("orgA", time.Now().Add(3*time.Hour))
+	a.spend("orgB", time.Now().Add(4*time.Minute))
+	// B taken out, C put in: the next conversation goes to C
+	put("google web\nexport CLAUDE_WEB_COOKIE='c=3'\nexport CLAUDE_WEB_ORG_ID='orgC'\n")
+	if _, org, _ := a.forNew(); org != "orgC" {
+		t.Fatalf("after the edit: %s", org)
+	}
+	if _, org, cookie := c.account("conv-of-b"); org != "orgB" || cookie != "b=2" {
+		t.Fatalf("B's conversation: %s %s", org, cookie)
+	}
+	// C spent too, B out of the file: no new conversation goes to B even though its reset is first
+	a.spend("orgC", time.Now().Add(2*time.Hour))
+	if _, org, _ := a.forNew(); org == "orgB" {
+		t.Fatalf("a conversation started in the account taken out")
+	}
+	// an empty save changes nothing; the run's own account was never dropped
+	put("")
+	if _, org, _ := a.forNew(); org != "orgC" {
+		t.Fatalf("after an empty save: %s", org)
+	}
+	// B put back, with a new cookie: it is taken again, its reset the soonest
+	put("export CLAUDE_WEB_ORG_ID='orgB'\nexport CLAUDE_WEB_COOKIE='b=new'\nexport CLAUDE_WEB_COOKIE='c=3'\nexport CLAUDE_WEB_ORG_ID='orgC'\n")
+	if _, org, cookie := a.forNew(); org != "orgB" || cookie != "b=new" {
+		t.Fatalf("B back: %s %s", org, cookie)
+	}
+	for _, w := range a.list {
+		if w.org == "orgA" && w.dropped {
+			t.Fatalf("the run's own account dropped")
+		}
+	}
+}
