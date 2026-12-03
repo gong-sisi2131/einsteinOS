@@ -89,3 +89,10 @@ func TestARateProgramWithNoCounterpartIsSaid(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/03 09:34:07 the run's text said nothing of the rate program: with none known, it says so
+func TestNoRateProgramKnownIsSaid(t *testing.T) {
+	if got := e2eRateCounterpartText(t.TempDir(), nil, EvalBenchRun{}); got != e2eRateNoneKnown {
+		t.Fatalf("%q", got)
+	}
+}

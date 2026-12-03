@@ -387,6 +387,10 @@ func integrationRatePrograms(unitID string) []RateProgram {
 	return integrationRateProgs[unitID]
 }
 
+// e2eRateNoneKnown: what the run's text says when no program of the theory is known to print
+// the rate (the theory's program facts read when the planner was asked name none).
+const e2eRateNoneKnown = "\nno program of the theory is known to print the rate it generates tokens at: the theory's program facts, as read when the planner was asked, name none"
+
 // %[1]s the theory's module, %[2]s its sources, %[3]s the programs that ran
 const e2eRateCounterpartNoneFmt = "\nthe program of the theory's module %[1]s (%[2]s), which prints the rate it generates tokens at, has no counterpart in the port: no port map maps its main; the workspace's executables the run's processes ran: %[3]s"
 
@@ -401,7 +405,9 @@ const e2eRateCounterpartNotRunFmt = "\n%[1]s, in the port the counterpart of the
 // ran in none, which no gate text said.
 func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) string {
 	if len(progs) == 0 {
-		return ""
+		// no rate program known: said. 12/03 09:34:07 the run's text said nothing of the rate
+		// program, and no line of it named generate_cli
+		return e2eRateNoneKnown
 	}
 	ran := map[string]bool{}
 	var names []string
