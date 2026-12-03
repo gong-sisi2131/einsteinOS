@@ -425,6 +425,9 @@ func (m *Model) shadowExecute(convID, toolName, inputJSON string) string {
 	// each command run here is noted where it outlives the machine, when that is set: 11/24 13:22:04
 	// the node rebooted with a conversation's command started at 13:21:32 and not logged further
 	kernel.CrashNote(fmt.Sprintf("conversation %s runs %s here: %.300s", shortConv(convID), toolName, inputJSON))
+	// what the conversation writes is read back from the outbound words before it runs here
+	// (outbound.go): the model's files hold the real names
+	inputJSON = inbound(inputJSON)
 	out := kernel.MirrorCommand(convID, func() string { return m.shadowExecuteRaw(convID, toolName, inputJSON) })
 	kernel.CrashNote(fmt.Sprintf("conversation %s: its %s here ended", shortConv(convID), toolName))
 	// what this machine prints is shown to a conversation whose prompt is masked the way its

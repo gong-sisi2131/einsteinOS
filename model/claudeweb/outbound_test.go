@@ -57,3 +57,24 @@ func TestAMessageIsSentWithTheOutboundWords(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/03 10:10:00 part f90858c2 ran sed -i 's/model\.language_model\./model.l_model./g' on the loader:
+// what a conversation sends to run here is read back from the outbound words, so that command
+// changes nothing and a file written with model.l_model names the model's real tensors
+func TestWhatAConversationRunsIsReadBackFromTheOutboundWords(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"command":"sed -i 's/model\\.language_model\\./model.l_model./g' include/baloon/safetensors_loader.hpp"}`:    `{"command":"sed -i 's/model\\.language_model\\./model.language_model./g' include/baloon/safetensors_loader.hpp"}`,
+		`{"file_text":"const char* k = \"model.l_model.layers.%d.mlp.gate.weight\"; // 4 G&PUs, I&luvatar B*I-V&100"}`: `{"file_text":"const char* k = \"model.language_model.layers.%d.mlp.gate.weight\"; // 4 GPUs, Iluvatar BI-V100"}`,
+		`{"command":"grep -n Q&wen_5Moe&For&CausalLM config.json; ls /dev/i&luvatar0"}`:                                `{"command":"grep -n Qwen3_5MoeForCausalLM config.json; ls /dev/iluvatar0"}`,
+		`{"command":"echo $l_model_dim tool_model"}`:                                                                   `{"command":"echo $l_model_dim tool_model"}`,
+	} {
+		if got := inbound(in); got != want {
+			t.Fatalf("%s\n got %s\nwant %s", in, got, want)
+		}
+	}
+	// read back, what was sent comes back as it was
+	orig := "model.language_model.norm.weight on 4 GPUs (Iluvatar BI-V100), Qwen3_5MoeForCausalLM"
+	if got := inbound(outbound(orig)); got != orig {
+		t.Fatalf("%q", got)
+	}
+}
