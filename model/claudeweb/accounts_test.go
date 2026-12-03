@@ -719,3 +719,35 @@ func TestANewConversationsFilesGoToTheAccountItIsStartedIn(t *testing.T) {
 		t.Fatalf("kept as %s", org)
 	}
 }
+
+// 12/03 07:16 to 07:50 the requests of both accounts went through the first account's window, nine
+// in ten minutes: each account's requests go through a window of its own
+func TestEachAccountsRequestsGoThroughItsOwnWindow(t *testing.T) {
+	oldWin := apiWin
+	apiWin = newAPIWindow(9, time.Minute)
+	t.Cleanup(func() { apiWin = oldWin })
+	otherWinsMu.Lock()
+	oldOthers := otherWins
+	otherWins = map[string]*apiWindow{}
+	otherWinsMu.Unlock()
+	t.Cleanup(func() { otherWinsMu.Lock(); otherWins = oldOthers; otherWinsMu.Unlock() })
+	a, b := "share-session=aaa; x=1", "share-session=bbb; y=2"
+	apiWin.setAccount(windowAccount(a))
+	if windowFor(a) != apiWin {
+		t.Fatalf("the first account's requests not through its window")
+	}
+	wb := windowFor(b)
+	if wb == apiWin || windowFor(b) != wb || wb.limit != 9 {
+		t.Fatalf("the second account's window: %p %p", wb, apiWin)
+	}
+	for i := 0; i < 9; i++ {
+		apiWin.acquire()
+	}
+	done := make(chan bool, 1)
+	go func() { wb.acquire(); done <- true }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("the second account waited for the first's window")
+	}
+}

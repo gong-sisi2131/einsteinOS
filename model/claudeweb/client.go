@@ -178,7 +178,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		// 5m7s wait for a slot was judged "no byte from the stream for 5m0s" and the
 		// request, not yet sent, was cancelled.
 		watch.pause()
-		slot := apiWin.acquire()
+		slot := windowFor(cookie).acquire()
 		watch.touch()
 		resp, err := c.httpClient.Do(httpReq)
 		if err == nil {
@@ -186,7 +186,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		}
 		if err != nil {
 			if requestNeverSent(err) {
-				apiWin.refund(slot)
+				windowFor(cookie).refund(slot)
 			}
 			lastErr = fmt.Errorf("http request: %w", err)
 			log.Printf("claudeweb: attempt %d http error: %v", attempt, err)
@@ -201,7 +201,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 
 			if isRateLimit(errStr) {
 				if isProxyThrottle(errStr) {
-					apiWin.throttled() // the window lets out no more than the proxy took (api_window.go)
+					windowFor(cookie).throttled() // the window lets out no more than the proxy took (api_window.go)
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
 						// the account's quota is spent until then: new conversations go to another
 						// account (accounts.go), and no unit is started only while every account's is
@@ -276,7 +276,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		}
 
 		kernel.ProxyAccountAnswered()
-		apiWin.answered()
+		windowFor(cookie).answered()
 		return &progressBody{ReadCloser: resp.Body, w: watch}, nil
 	}
 
@@ -297,7 +297,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		httpReq.Header.Set("Cookie", cookie)
 		httpReq = httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), c.stats.trace()))
 		watch.pause()
-		slot := apiWin.acquire()
+		slot := windowFor(cookie).acquire()
 		watch.touch()
 		resp, err := c.httpClient.Do(httpReq)
 		if err == nil {
@@ -305,7 +305,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		}
 		if err != nil {
 			if requestNeverSent(err) {
-				apiWin.refund(slot)
+				windowFor(cookie).refund(slot)
 			}
 			lastErr = fmt.Errorf("http request: %w", err)
 			log.Printf("claudeweb: slow retry %d/3 http error: %v", slowAttempt+1, err)
@@ -322,7 +322,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 			continue
 		}
 		kernel.ProxyAccountAnswered()
-		apiWin.answered()
+		windowFor(cookie).answered()
 		return &progressBody{ReadCloser: resp.Body, w: watch}, nil
 	}
 

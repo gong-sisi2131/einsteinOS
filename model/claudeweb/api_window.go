@@ -116,6 +116,47 @@ func SetAPIWindowPath(path string) {
 	defer apiWin.mu.Unlock()
 	apiWin.path = path
 	apiWin.mergeFromDiskLocked()
+	otherWinsMu.Lock()
+	otherWinsBase = path
+	otherWinsMu.Unlock()
+}
+
+// The proxy counts each account's questions: a request goes through its account's window. 12/03
+// 07:16 to 07:50 the run's conversations were in two accounts, 2e4d1343 and 36fe9383, and every
+// request of both went through the one window of the first, nine in ten minutes, the requests
+// waiting up to 1m31s for a slot while the other account's nine went unused.
+var (
+	otherWinsMu   sync.Mutex
+	otherWins     = map[string]*apiWindow{}
+	otherWinsBase string
+)
+
+// windowFor: the window of the account cookie is — apiWin for the account it counts (or for a
+// cookie the proxy's accounts cannot be told apart by), a window of its own, kept in a file of
+// its own beside apiWin's, for any other.
+func windowFor(cookie string) *apiWindow {
+	acct := windowAccount(cookie)
+	apiWin.mu.Lock()
+	mine := apiWin.account
+	apiWin.mu.Unlock()
+	if acct == "" || acct == mine || mine == "" {
+		return apiWin
+	}
+	otherWinsMu.Lock()
+	defer otherWinsMu.Unlock()
+	if w, ok := otherWins[acct]; ok {
+		return w
+	}
+	w := newAPIWindow(apiWin.limit, apiWin.dur)
+	w.account = acct
+	if otherWinsBase != "" {
+		w.path = strings.TrimSuffix(otherWinsBase, ".json") + "_" + acct + ".json"
+		w.mu.Lock()
+		w.mergeFromDiskLocked()
+		w.mu.Unlock()
+	}
+	otherWins[acct] = w
+	return w
 }
 
 // windowAccount: the account a cookie is, as the proxy tells accounts apart — its share-session
