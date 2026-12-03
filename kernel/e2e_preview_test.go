@@ -76,3 +76,16 @@ func TestTheEndToEndRunsTextIsWholeAndNamesTheRateProgramNotRun(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/03 08:37:05 no port map mapped the main of src/program/generate.cpp, and the run's text said
+// nothing of the rate program: a rate program with no counterpart is said, with its sources
+func TestARateProgramWithNoCounterpartIsSaid(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{".einsteinOS/port/uint.tsv": "src/kernels/gdn.cu\tgdn_step\tsrc/ix_gdn.cu\tgdn_step\n"})
+	got := e2eRateCounterpartText(ws, []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp", "src/program/main.cpp"}}},
+		EvalBenchRun{Programs: map[string]string{"/tmp/x/build/kv_q8_parity": "a", "/tmp/x/build/ref-device": "b"}})
+	want := "\nthe program of the theory's module generate_driver (src/program/generate.cpp src/program/main.cpp), which prints the rate it generates tokens at, has no counterpart in the port: no port map maps its main; the workspace's executables the run's processes ran: kv_q8_parity ref-device"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+}

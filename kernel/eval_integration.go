@@ -387,6 +387,9 @@ func integrationRatePrograms(unitID string) []RateProgram {
 	return integrationRateProgs[unitID]
 }
 
+// %[1]s the theory's module, %[2]s its sources, %[3]s the programs that ran
+const e2eRateCounterpartNoneFmt = "\nthe program of the theory's module %[1]s (%[2]s), which prints the rate it generates tokens at, has no counterpart in the port: no port map maps its main; the workspace's executables the run's processes ran: %[3]s"
+
 // %[1]s the counterpart, %[2]s the theory's module, %[3]s the programs that ran
 const e2eRateCounterpartNotRunFmt = "\n%[1]s, in the port the counterpart of the program of the theory's module %[2]s, which prints the rate it generates tokens at, ran as no executable of the run's processes; the workspace's executables they ran: %[3]s"
 
@@ -427,6 +430,13 @@ func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) str
 		var cs []string
 		for _, f := range rateSources(p) {
 			cs = append(cs, counterparts[f]...)
+		}
+		if len(cs) == 0 {
+			// no port map gives its main a counterpart: said, with its sources and what ran. 12/03
+			// 08:37:05 the run's text said nothing of the rate program, no row mapping the main of
+			// src/program/generate.cpp, and src/driver/generate_cli.cpp, built, ran in no process
+			fmt.Fprintf(&out, e2eRateCounterpartNoneFmt, p.Target, strings.Join(rateSources(p), " "), shown)
+			continue
 		}
 		for _, c := range cs {
 			if seen[c] {
