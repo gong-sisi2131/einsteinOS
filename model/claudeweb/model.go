@@ -1137,6 +1137,10 @@ rounds:
 				setupResult := kernel.PRDriverSetup(task)
 				log.Printf("claudeweb: pr_setup done: %s", truncate(setupResult, 200))
 
+				// from the PR's steps on, new conversations start with the PR's model while an
+				// account has quota of it, then with each account's own (accounts.go)
+				SetPreferredModel(envOrDefault("CLAUDE_WEB_PR_MODEL", prModelDefault), envOrDefault("CLAUDE_WEB_PR_EFFORT", prEffortDefault), m.modelName)
+
 				var stepResults []string
 				for i := 0; i < 20; i++ {
 					log.Printf("claudeweb: pr_step_loop i=%d calling PRDriverStep(0)", i)

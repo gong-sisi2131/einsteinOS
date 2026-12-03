@@ -63,10 +63,18 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 	// account a new conversation is started on, and the conversation is kept as that account's
 	if req != nil && req.CreateConversationParams != nil {
 		if _, bound := c.acc.candidates(convID); !bound {
-			_, org, _ := c.acc.forNew()
+			_, org, _, mdl := c.acc.forNew()
 			c.acc.bind(convID, org)
-			log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org)
+			if mdl != "" {
+				c.acc.setModel(convID, mdl)
+			}
+			log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org, mdl)
 		}
+	}
+	effort := ""
+	if req != nil {
+		effort = req.Effort
+		c.acc.applyModel(convID, req, effort)
 	}
 	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
@@ -154,15 +162,29 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
 						// the account's quota is spent until then: new conversations go to another
 						// account (accounts.go), and no unit is started only while every account's is
-						all := c.acc.spend(orgID, time.Now().Add(waitDur))
-						if all.IsZero() {
+						all := c.acc.spend(orgID, req.Model, time.Now().Add(waitDur))
+						if next, ok := c.acc.nextModel(orgID, req.Model); ok {
+							// another model of the same account has quota: the conversation goes on
+							// with it, keeping all it holds
+							log.Printf(convModelSwitchFmt, convID[:min(8, len(convID))], orgID, req.Model, next)
+							c.acc.setModel(convID, next)
+							c.acc.applyModel(convID, req, effort)
+							if b, merr := json.Marshal(req); merr == nil {
+								body = b
+							}
+							lastErr = &RateLimitError{Body: errStr}
+							continue
+						}
+						if all.IsZero() && waitDur > accountSpentEndAfter {
 							// another account has quota: the conversation, which lives in this one's
 							// organization, ends here rather than sleeping, and the kernel's next
 							// conversations go to that account; what it wrote stays downloadable
 							log.Printf(accountSpentEndFmt, convID, orgID, waitDur.Truncate(time.Second))
 							return nil, &AccountSpentError{Org: orgID, Wait: waitDur, Body: errStr}
 						}
-						kernel.SetProxyQuotaSpent(all)
+						if !all.IsZero() {
+							kernel.SetProxyQuotaSpent(all)
+						}
 						log.Printf("claudeweb: proxy throttle, sleeping %v until quota resets", waitDur)
 						watch.pause()
 						sleepWithHeartbeat(waitDur)

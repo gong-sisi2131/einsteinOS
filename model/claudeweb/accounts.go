@@ -25,32 +25,40 @@ import (
 // comes back once spent.
 type webAccount struct {
 	org, cookie string
-	base        string // the proxy's URL when the account's is not the client's ("" — the client's)
-	spentUntil  time.Time
-	env         bool // the account the run was started with (CLAUDE_WEB_ORG_ID), never dropped
-	dropped     bool // taken out of the accounts file: no new conversation is started in it
+	base        string               // the proxy's URL when the account's is not the client's ("" — the client's)
+	model       string               // the account's model (its CLAUDE_WEB_MODEL in the file; "" — the run's)
+	spent       map[string]time.Time // model -> until when the account's quota of it is spent
+	env         bool                 // the account the run was started with (CLAUDE_WEB_ORG_ID), never dropped
+	dropped     bool                 // taken out of the accounts file: no new conversation is started in it
 }
 
 // webAccounts: the accounts a Client sends with, the organization each conversation was created
 // in, and where the bindings are kept across a restart.
 type webAccounts struct {
-	mu       sync.Mutex
-	list     []*webAccount
-	conv     map[string]string // conversation -> organization
-	file     string            // CLAUDE_WEB_ACCOUNTS: more accounts, read again when one is spent
-	bindPath string            // where conv is kept
+	mu sync.Mutex
+	// prefer, preferEffort: the model a new conversation is started with while an account has
+	// quota of it (SetPreferredModel); runModel: the run's model, an account's when it names none
+	prefer, preferEffort, runModel string
+	model                          map[string]string // conversation -> the model it is sent with
+	list                           []*webAccount
+	conv                           map[string]string // conversation -> organization
+	file                           string            // CLAUDE_WEB_ACCOUNTS: more accounts, read again when one is spent
+	bindPath                       string            // where conv is kept
 }
 
 // %[1]d accounts, %[2]s their organizations
 const accountsLogFmt = "claudeweb: %[1]d account(s) to start conversations on: %[2]s"
 
-// %[1]s the organization, %[2]s until when
-const accountSpentLogFmt = "claudeweb: account %[1]s: quota spent until %[2]s — new conversations go to another account; this account's conversations wait for it"
+// %[1]s the organization, %[2]s the model ("" — every model), %[3]s until when
+const accountSpentLogFmt = "claudeweb: account %[1]s: quota of %[2]q spent until %[3]s — new conversations go to another account or model"
 
 // allAccounts: the accounts of every Client of the process — the kernel makes one per
 // conversation it runs (examples/claudeweb newConversation), and an account's spent quota and a
 // conversation's account are the same whichever Client sends.
 var allAccounts = &webAccounts{conv: map[string]string{}}
+
+// newAccountsState: an empty allAccounts (tests).
+func newAccountsState() *webAccounts { return &webAccounts{conv: map[string]string{}} }
 
 // newWebAccounts: allAccounts, with org's account in it (its cookie the one given).
 func newWebAccounts(org, cookie string) *webAccounts {
@@ -93,7 +101,7 @@ func readAccountsFile(path string) []webAccount {
 		return nil
 	}
 	var out []webAccount
-	var org, cookie, base string
+	var org, cookie, base, mdl string
 	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r", ""), "\n") {
 		if m := accountEnvRe.FindStringSubmatch(line); m != nil {
 			switch m[1] {
@@ -103,12 +111,14 @@ func readAccountsFile(path string) []webAccount {
 				cookie = accountValue(m[2])
 			case "CLAUDE_WEB_BASE_URL":
 				base = strings.TrimRight(accountValue(m[2]), "/")
+			case "CLAUDE_WEB_MODEL":
+				mdl = accountValue(m[2])
 			}
 		} else if f := strings.Fields(line); len(f) >= 2 && !strings.HasPrefix(f[0], "#") && strings.Count(f[0], "-") == 4 {
 			org, cookie = f[0], accountValue(strings.TrimSpace(line[strings.Index(line, f[0])+len(f[0]):]))
 		}
 		if org != "" && cookie != "" {
-			out = append(out, webAccount{org: org, cookie: cookie, base: base})
+			out = append(out, webAccount{org: org, cookie: cookie, base: base, model: mdl})
 			org, cookie = "", ""
 		}
 	}
@@ -136,7 +146,7 @@ func (a *webAccounts) reload() {
 			if w.dropped {
 				log.Printf(accountBackLogFmt, w.org)
 			}
-			w.cookie, w.base, w.dropped = r.cookie, r.base, false
+			w.cookie, w.base, w.model, w.dropped = r.cookie, r.base, r.model, false
 			continue
 		}
 		r := r
@@ -175,23 +185,63 @@ func (a *webAccounts) byOrg(org string) *webAccount {
 	return nil
 }
 
-// pick: the account a new conversation is started on — the first whose quota is not spent, else
-// the one whose quota comes back first; the caller holds a.mu.
-func (a *webAccounts) pick() *webAccount {
+// models: the models a conversation in w is sent with, in turn — the preferred one, then the
+// account's own; the caller holds a.mu.
+func (a *webAccounts) models(w *webAccount) []string {
+	own := w.model
+	if own == "" {
+		own = a.runModel
+	}
+	var out []string
+	if a.prefer != "" {
+		out = append(out, a.prefer)
+	}
+	if own != "" && own != a.prefer {
+		out = append(out, own)
+	}
+	if len(out) == 0 {
+		out = append(out, "")
+	}
+	return out
+}
+
+// spentUntil: until when w's quota of model is spent (the zero time while it has quota); a
+// refusal not knowing its model ("") spends every model.
+func (w *webAccount) spentUntil(model string) time.Time {
+	t := w.spent[model]
+	if u := w.spent[""]; u.After(t) {
+		t = u
+	}
+	return t
+}
+
+// pick: the account and model a new conversation is started with — the preferred model in the
+// first account with quota of it, then each account's own model in the first with quota of it;
+// every quota spent, the account and model whose quota comes back first. The caller holds a.mu.
+func (a *webAccounts) pick() (*webAccount, string) {
 	now := time.Now()
 	var soonest *webAccount
-	for _, w := range a.list {
-		if w.dropped {
-			continue
-		}
-		if !w.spentUntil.After(now) {
-			return w
-		}
-		if soonest == nil || w.spentUntil.Before(soonest.spentUntil) {
-			soonest = w
+	var soonestModel string
+	for rank := 0; rank < 2; rank++ {
+		for _, w := range a.list {
+			if w.dropped {
+				continue
+			}
+			ms := a.models(w)
+			if rank >= len(ms) {
+				continue
+			}
+			m := ms[rank]
+			t := w.spentUntil(m)
+			if !t.After(now) {
+				return w, m
+			}
+			if soonest == nil || t.Before(soonest.spentUntil(soonestModel)) {
+				soonest, soonestModel = w, m
+			}
 		}
 	}
-	return soonest
+	return soonest, soonestModel
 }
 
 // of: the account convID was created on — its proxy's URL ("" for the client's), organization
@@ -208,16 +258,17 @@ func (a *webAccounts) of(convID string) (base, org, cookie string) {
 	return a.list[0].base, a.list[0].org, a.list[0].cookie
 }
 
-// forNew: the account the next conversation is started on.
-func (a *webAccounts) forNew() (base, org, cookie string) {
+// forNew: the account the next conversation is started on, and the model it is started with
+// ("" — the one the request names).
+func (a *webAccounts) forNew() (base, org, cookie, model string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reload()
-	w := a.pick()
+	w, m := a.pick()
 	if w == nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
-	return w.base, w.org, w.cookie
+	return w.base, w.org, w.cookie, m
 }
 
 // account: convID's account, its proxy's URL the client's when the account names none. A
@@ -238,7 +289,7 @@ func (c *Client) account(convID string) (base, org, cookie string) {
 
 // newAccount: the account a new conversation is started on, as account.
 func (c *Client) newAccount() (base, org, cookie string) {
-	base, org, cookie = c.acc.forNew()
+	base, org, cookie, _ = c.acc.forNew()
 	if base == "" {
 		base = c.baseURL
 	}
@@ -266,23 +317,102 @@ func (a *webAccounts) bind(convID, org string) {
 	}
 }
 
-// spend records that org's quota is spent until t, and returns when the quota of every account
-// is spent until — the zero time while one has quota.
-func (a *webAccounts) spend(org string, t time.Time) time.Time {
+// spend records that org's quota of model ("" — every model) is spent until t, and returns
+// when the quota of every account and model is spent until — the zero time while one has quota.
+func (a *webAccounts) spend(org, model string, t time.Time) time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if w := a.byOrg(org); w != nil {
-		w.spentUntil = t
-		log.Printf(accountSpentLogFmt, org, t.Format("2006-01-02 15:04:05"))
+		if w.spent == nil {
+			w.spent = map[string]time.Time{}
+		}
+		w.spent[model] = t
+		log.Printf(accountSpentLogFmt, org, model, t.Format("2006-01-02 15:04:05"))
 	}
 	a.reload()
-	if w := a.pick(); w != nil && !w.spentUntil.After(time.Now()) {
-		return time.Time{}
-	} else if w != nil {
-		return w.spentUntil
+	w, m := a.pick()
+	if w == nil {
+		return t
 	}
-	return t
+	if u := w.spentUntil(m); u.After(time.Now()) {
+		return u
+	}
+	return time.Time{}
 }
+
+// setModel keeps that convID is sent with model.
+func (a *webAccounts) setModel(convID, model string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.model == nil {
+		a.model = map[string]string{}
+	}
+	a.model[convID] = model
+}
+
+// applyModel sends req with the model convID is sent with, and with the preferred effort when
+// that is the preferred model, else effort (the one the request came with); a conversation with no model of its own is sent as req has it.
+func (a *webAccounts) applyModel(convID string, req *CompletionRequest, effort string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m := a.model[convID]
+	if m == "" {
+		return
+	}
+	req.Model = m
+	if req.CreateConversationParams != nil {
+		req.CreateConversationParams.Model = m
+	}
+	req.Effort = effort // the effort the request came with, for any model but the preferred
+	if m == a.prefer && a.preferEffort != "" {
+		req.Effort = a.preferEffort
+	}
+}
+
+// nextModel: a model of org's account with quota now, after model, for a conversation of it
+// whose model's quota is spent — the conversation is sent on with it, keeping all it holds.
+func (a *webAccounts) nextModel(org, model string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	w := a.byOrg(org)
+	if w == nil {
+		return "", false
+	}
+	now := time.Now()
+	for _, m := range a.models(w) {
+		if m != model && m != "" && !w.spentUntil(m).After(now) {
+			return m, true
+		}
+	}
+	return "", false
+}
+
+// SetPreferredModel: the model and effort a new conversation is started with while an account
+// has quota of it, each account's own model after; runModel is the run's (CLAUDE_WEB_MODEL).
+// 12/03 the person: once the PR's steps begin, the conversations are opus 5.5 at medium, 20
+// questions in 3 hours of an account, its window not sonnet's; opus spent, the model the
+// accounts are configured with.
+func SetPreferredModel(prefer, effort, runModel string) {
+	a := allAccounts
+	a.mu.Lock()
+	a.prefer, a.preferEffort, a.runModel = prefer, effort, runModel
+	a.mu.Unlock()
+	if prefer != "" {
+		log.Printf(preferredModelLogFmt, prefer, effort, runModel)
+	}
+}
+
+// %[1]s the model, %[2]s its effort, %[3]s the run's model
+const preferredModelLogFmt = "claudeweb: new conversations start with %[1]s at %[2]s while an account has quota of it, then with each account's model (the run's: %[3]s)"
+
+// %[1]s the conversation, %[2]s its account, %[3]s the spent model, %[4]s the model it goes on with
+const convModelSwitchFmt = "claudeweb: conversation %[1]s: account %[2]s has no quota of %[3]s — the conversation goes on with %[4]s, keeping all it holds"
+
+// accountSpentEndAfter: a conversation whose account's every model is spent ends — another
+// account having quota — only when the quota comes back later than this; sooner, it waits.
+// 12/03 03:0x a conversation of 36fe9383 ended for a wait of 3m39s, and the person set it at
+// 30 minutes.
+const accountSpentEndAfter = 30 * time.Minute
 
 // SetAccountsFile: more accounts than the one the clients are made with, read from path now and
 // whenever a new conversation is started or an account's quota is spent, so an account written
@@ -397,8 +527,8 @@ func (c *Client) readConversation(convID, query, what string) ([]byte, error) {
 	return nil, lastErr
 }
 
-// %[1]s the conversation, %[2]s the account it is started in
-const newConvAccountFmt = "claudeweb: conversation %[1]s is started in account %[2]s"
+// %[1]s the conversation, %[2]s the account it is started in, %[3]s its model ("" — the request's)
+const newConvAccountFmt = "claudeweb: conversation %[1]s is started in account %[2]s with model %[3]q"
 
 // %[1]s the account, %[2]s the conversation
 const accountClockLogFmt = "claudeweb: account %[1]s: conversation %[2]s asked once, so the account's quota window starts now and comes back the sooner when the first account's is spent"
@@ -440,4 +570,18 @@ func (c *Client) StartAccountClocks(modelName, effort string) {
 			log.Printf(accountClockLogFmt, w.org, conv)
 		}()
 	}
+}
+
+// the PR's model and effort (CLAUDE_WEB_PR_MODEL, CLAUDE_WEB_PR_EFFORT override them)
+const (
+	prModelDefault  = "claude-opus-5-5"
+	prEffortDefault = "medium"
+)
+
+// envOrDefault: the environment's value of name, or def when it is unset or empty.
+func envOrDefault(name, def string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return def
 }
