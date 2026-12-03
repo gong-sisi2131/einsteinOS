@@ -200,3 +200,34 @@ func TestNoConversationOfTheUnitChangesAnotherUnitsMap(t *testing.T) {
 		}
 	}
 }
+
+// 12/03 01:50:44 weight_loader appended to src/ilu_gdn_prep.cu kernels the file already defined
+// with the same parameters, and the compiles of 01:52:37 and 01:57:49 failed on six
+// redefinitions: such a command is written back and told so; an overload with other parameter
+// types, or a declaration, is kept
+func TestACommandRedefiningAKernelOfTheFileIsWrittenBack(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	orig := "__global__ void _ilu_l2_norm(float* __restrict__ x, int cols, float eps, int /*_tag*/ = 0) {\n  x[0] = 0;\n}\n"
+	putTree(t, dir, map[string]string{"src/ilu_gdn_prep.cu": orig})
+	noteMirrorConv("uint", dir, "fb2a8fd3", "")
+	noteMirrorConv("uint", dir, "0d21b174", "weight_loader: loads")
+	p := filepath.Join(dir, "src/ilu_gdn_prep.cu")
+	out := MirrorCommand("0d21b174", func() string {
+		os.WriteFile(p, []byte(orig+"// ADD-ONLY\n__global__ void _ilu_l2_norm(float* x, int cols, float eps, int _t = 0) {\n  x[1] = 0;\n}\n"), 0o644)
+		return ""
+	})
+	if b, _ := os.ReadFile(p); string(b) != orig {
+		t.Fatalf("kept: %q", b)
+	}
+	if !strings.Contains(out, "src/ilu_gdn_prep.cu (it would define 1 kernel(s) the file already defines with the same parameter types, which does not compile: _ilu_l2_norm(float*, int, float, int))") {
+		t.Fatalf("%q", out)
+	}
+	// an overload of other parameter types and a declaration are kept, by the unit's conversation
+	more := orig + "__global__ void _ilu_l2_norm(float* x, int cols);\n__global__ void _ilu_l2_norm(double* x, int cols) {\n}\n"
+	MirrorCommand("fb2a8fd3", func() string { os.WriteFile(p, []byte(more), 0o644); return "" })
+	if b, _ := os.ReadFile(p); string(b) != more {
+		t.Fatalf("an overload written back: %q", b)
+	}
+}

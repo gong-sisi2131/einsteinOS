@@ -394,6 +394,38 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 	// name and parameter types of a kernel another unit ports, and kernel_copied held 16 kernels at
 	// 02:42:40, 5 at 11/30 04:54:00
 	out = append(out, u.undoNewCopies(before, after, out)...)
+	// no conversation of the unit defines in a file a kernel of a name and parameter types the
+	// file already defines: 12/03 01:50:44 weight_loader appended to src/ilu_gdn_prep.cu, a shared
+	// file it could only add to, _ilu_beta_sigmoid, _ilu_l2_norm and four more kernels the file
+	// defined with the same parameters, and the compiles of 01:52:37 and 01:57:49 failed on six
+	// redefinitions
+	for _, w := range mirrorDiff(before, after) {
+		if w.Removed || hasPrefixAny(out, w.File+" (") || !isCudaOrCxx(w.File) {
+			continue
+		}
+		was, ok := u.content[w.File]
+		if !ok {
+			continue
+		}
+		now, err := os.ReadFile(filepath.Join(u.dir, filepath.FromSlash(w.File)))
+		if err != nil {
+			continue
+		}
+		then, after := kernelDefinitionKeys(string(was)), kernelDefinitionKeys(string(now))
+		var again []string
+		for k, n := range after {
+			if n > 1 && n > then[k] {
+				again = append(again, k)
+			}
+		}
+		if len(again) == 0 {
+			continue
+		}
+		sort.Strings(again)
+		if u.writeBack(w.File) {
+			out = append(out, w.File+" ("+fmt.Sprintf(mirrorRedefinedFmt, len(again), strings.Join(again, "; "))+")")
+		}
+	}
 	// a part's conversation does not change another part's file at all, and adds lines only to a
 	// shared one (a declaration in a shared header, a row of the port map): 11/24 04:38:52-04:39:37
 	// the gdn, layer_norm and loader parts each added to moe_parity.cu, the file the planner gave
@@ -440,6 +472,18 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 	}
 	sort.Strings(out)
 	return out
+}
+
+// %[1]d how many, %[2]s each kernel's name and parameter types
+const mirrorRedefinedFmt = "it would define %[1]d kernel(s) the file already defines with the same parameter types, which does not compile: %[2]s"
+
+// isCudaOrCxx: a CUDA or C++ source or header.
+func isCudaOrCxx(f string) bool {
+	switch strings.ToLower(filepath.Ext(f)) {
+	case ".cu", ".cuh", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".inl", ".inc":
+		return true
+	}
+	return false
 }
 
 // mirrorOtherMapFmt: why no conversation of the integration unit changes another unit's port map.

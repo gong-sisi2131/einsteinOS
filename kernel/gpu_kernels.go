@@ -278,6 +278,39 @@ func kernelParams(src, name string, required bool) ([]string, bool) {
 	return out, true
 }
 
+// kernelHeadRe: where a __global__ kernel's name and parameter list begin.
+var kernelHeadRe = regexp.MustCompile(`\b__global__\b[^;{}()]*?\b([A-Za-z_]\w*)\s*\(`)
+
+// kernelDefinitionKeys: each __global__ kernel the source defines (a body, not a declaration),
+// as its name and parameter types — "l2_norm(float*, int, float, int)" — with how many times.
+func kernelDefinitionKeys(src string) map[string]int {
+	src = blockCommentRe.ReplaceAllString(src, " ")
+	src = lineCommentRe.ReplaceAllString(src, " ")
+	src = launchBoundsRe.ReplaceAllString(src, " ")
+	out := map[string]int{}
+	for _, m := range kernelHeadRe.FindAllStringSubmatchIndex(src, -1) {
+		name := src[m[2]:m[3]]
+		depth, end := 1, -1
+		for i := m[1]; i < len(src) && end < 0; i++ {
+			switch src[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth--; depth == 0 {
+					end = i
+				}
+			}
+		}
+		if end < 0 || !strings.HasPrefix(strings.TrimLeft(src[end+1:], " \t\r\n"), "{") {
+			continue
+		}
+		if ps, ok := kernelParams(src[m[0]:], name, false); ok {
+			out[name+"("+strings.Join(ps, ", ")+")"]++
+		}
+	}
+	return out
+}
+
 func isIdentWord(t string) bool {
 	return t != "" && (t[0] == '_' || (t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z'))
 }
