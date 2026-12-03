@@ -48,6 +48,10 @@ type webAccounts struct {
 	// read from it for accounts not yet known
 	quotaPath  string
 	savedSpent map[string]map[string]time.Time
+	// clockPath: where the last time each account was asked — a conversation started in it, or
+	// its quota window's question — is kept across a restart; asked, those times
+	clockPath string
+	asked     map[string]time.Time
 }
 
 // %[1]d accounts, %[2]s their organizations
@@ -461,6 +465,10 @@ func SetAccountsFile(path, bindPath string) {
 	if bindPath != "" {
 		a.quotaPath = strings.TrimSuffix(bindPath, ".json") + "_quota.json"
 		a.loadSpent()
+		a.clockPath = strings.TrimSuffix(bindPath, ".json") + "_asked.json"
+		if b, err := os.ReadFile(a.clockPath); err == nil {
+			json.Unmarshal(b, &a.asked)
+		}
 	}
 	a.reload()
 	n, orgs := len(a.list), a.orgs()
@@ -576,12 +584,26 @@ const accountClockPrompt = "hi"
 // first account's three hours are enough to fill several conversations, and one conversation
 // opened on the other account to start its count is all the turn-taking needs.
 func (c *Client) StartAccountClocks(modelName, effort string) {
+	// the accounts a new conversation does not start in first, not dropped, not asked within
+	// their quota window: 12/03 11:12:04 a restart asked each account again, a question of its
+	// quota spent at every restart, and the proxy's refusal at 11:12:05 followed
 	c.acc.mu.Lock()
 	var rest []webAccount
-	for i, w := range c.acc.list {
-		if i > 0 {
-			rest = append(rest, *w)
+	first := true
+	now := time.Now()
+	for _, w := range c.acc.list {
+		if w.dropped {
+			continue
 		}
+		if first {
+			first = false
+			continue
+		}
+		if t, ok := c.acc.asked[w.org]; ok && now.Sub(t) < accountClockWindow {
+			log.Printf(accountClockSkipLogFmt, w.org, t.UTC().Format("15:04:05"))
+			continue
+		}
+		rest = append(rest, *w)
 	}
 	c.acc.mu.Unlock()
 	for _, w := range rest {
@@ -589,6 +611,7 @@ func (c *Client) StartAccountClocks(modelName, effort string) {
 		go func() {
 			conv := generateUUID()
 			c.acc.bind(conv, w.org)
+			c.acc.noteAsked(w.org)
 			body, err := c.Completion(conv, &CompletionRequest{
 				Prompt: accountClockPrompt, Model: modelName, Effort: effort, Timezone: "Asia/Shanghai",
 				Tools: []WebTool{}, Attachments: []json.RawMessage{}, Files: []json.RawMessage{}, SyncSources: []json.RawMessage{},
@@ -754,5 +777,35 @@ func (c *Client) startIn(convID string) {
 	if mdl != "" {
 		c.acc.setModel(convID, mdl)
 	}
+	c.acc.noteAsked(org)
 	log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org, mdl)
 }
+
+// accountClockWindow: how long an account's quota window runs once it is asked.
+const accountClockWindow = 3 * time.Hour
+
+// noteAsked keeps that org was asked now, across a restart.
+func (a *webAccounts) noteAsked(org string) {
+	a.mu.Lock()
+	if a.asked == nil {
+		a.asked = map[string]time.Time{}
+	}
+	a.asked[org] = time.Now()
+	path, data := a.clockPath, map[string]time.Time{}
+	for k, v := range a.asked {
+		data[k] = v
+	}
+	a.mu.Unlock()
+	if path == "" {
+		return
+	}
+	if b, err := json.Marshal(data); err == nil {
+		tmp := path + ".tmp"
+		if os.WriteFile(tmp, b, 0o600) == nil {
+			os.Rename(tmp, path)
+		}
+	}
+}
+
+// %[1]s the account, %[2]s when it was last asked
+const accountClockSkipLogFmt = "claudeweb: account %[1]s was asked at %[2]s, its quota window running — not asked again to start it"

@@ -795,3 +795,48 @@ func TestOnlyTheFilesAccountsStartConversationsWithTheRunsModel(t *testing.T) {
 		t.Fatalf("the run's account came back with an empty save")
 	}
 }
+
+// 12/03 11:12:04 a restart asked each account again: an account asked within its quota window — its
+// question, or a conversation started in it, kept across the restart — is not asked again, nor is
+// the account new conversations start in first, nor one not in the file
+func TestARestartDoesNotAskAnAccountAgainWithinItsWindow(t *testing.T) {
+	asked := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/completion") {
+			asked <- strings.Split(r.URL.Path, "/")[3]
+		}
+		io.WriteString(w, "event: message_stop\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	old := allAccounts
+	t.Cleanup(func() { allAccounts = old })
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Millisecond)
+	t.Cleanup(func() { apiWin = oldWin })
+	dir := t.TempDir()
+	f, binds := filepath.Join(dir, "accounts"), filepath.Join(dir, "conv_accounts.json")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n\nexport CLAUDE_WEB_COOKIE='c=3'\nexport CLAUDE_WEB_ORG_ID='orgC'\n"), 0o600)
+	start := func() *Client {
+		allAccounts = newAccountsState()
+		c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+		SetAccountsFile(f, binds)
+		return c
+	}
+	start().StartAccountClocks("m", "medium")
+	select {
+	case got := <-asked:
+		if got != "orgC" {
+			t.Fatalf("asked %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("orgC not asked")
+	}
+	time.Sleep(200 * time.Millisecond)
+	// the restart: orgC was asked within its window
+	start().StartAccountClocks("m", "medium")
+	select {
+	case got := <-asked:
+		t.Fatalf("asked again: %s", got)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
