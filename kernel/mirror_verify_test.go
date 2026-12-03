@@ -221,7 +221,7 @@ func TestACommandRedefiningAKernelOfTheFileIsWrittenBack(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != orig {
 		t.Fatalf("kept: %q", b)
 	}
-	if !strings.Contains(out, "src/ilu_gdn_prep.cu (it would define 1 kernel(s) the file already defines with the same parameter types, which does not compile: _ilu_l2_norm(float*, int, float, int))") {
+	if !strings.Contains(out, "src/ilu_gdn_prep.cu (it would define 1 kernel(s) or file-scope variable(s) the file already defines — a kernel with the same parameter types, a variable with the same name in the same namespace — which does not compile: _ilu_l2_norm(float*, int, float, int))") {
 		t.Fatalf("%q", out)
 	}
 	// an overload of other parameter types and a declaration are kept, by the unit's conversation
@@ -229,5 +229,31 @@ func TestACommandRedefiningAKernelOfTheFileIsWrittenBack(t *testing.T) {
 	MirrorCommand("fb2a8fd3", func() string { os.WriteFile(p, []byte(more), 0o644); return "" })
 	if b, _ := os.ReadFile(p); string(b) != more {
 		t.Fatalf("an overload written back: %q", b)
+	}
+}
+
+// 12/03 04:14:07 the compile failed on src/core/weights.cpp defining _pkc_wl_gdn_a_log and six
+// more static constexpr names a second time: a command defining again a variable the file defines
+// at file or namespace scope is written back; the same name in another namespace, or a local of
+// a function, is kept
+func TestACommandRedefiningAFileScopeVariableIsWrittenBack(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	orig := "namespace baloon {\n[[maybe_unused]] static constexpr const char* _pkc_wl_gdn_a_log = \"linear_attn.A_log\";\nint f() {\n  int n = 0;\n  return n;\n}\n}  // namespace baloon\n"
+	putTree(t, dir, map[string]string{"src/core/weights.cpp": orig})
+	noteMirrorConv("uint", dir, "fb2a8fd3", "")
+	p := filepath.Join(dir, "src/core/weights.cpp")
+	out := MirrorCommand("fb2a8fd3", func() string {
+		os.WriteFile(p, []byte(orig+"namespace baloon {\n[[maybe_unused]] static constexpr const char* _pkc_wl_gdn_a_log = \"linear_attn.A_log\";\n}\n"), 0o644)
+		return ""
+	})
+	if b, _ := os.ReadFile(p); string(b) != orig || !strings.Contains(out, "which does not compile: baloon::_pkc_wl_gdn_a_log") {
+		t.Fatalf("%q\n%q", b, out)
+	}
+	kept := orig + "namespace other {\nstatic constexpr const char* _pkc_wl_gdn_a_log = \"x\";\n}\nint g() {\n  int n = 1;\n  return n;\n}\n"
+	MirrorCommand("fb2a8fd3", func() string { os.WriteFile(p, []byte(kept), 0o644); return "" })
+	if b, _ := os.ReadFile(p); string(b) != kept {
+		t.Fatalf("written back: %q", b)
 	}
 }

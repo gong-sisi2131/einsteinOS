@@ -418,6 +418,15 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 				again = append(again, k)
 			}
 		}
+		// and the variables defined at file or namespace scope: 12/03 04:14:07 the compile failed
+		// on src/core/weights.cpp defining _pkc_wl_gdn_a_log, _pkc_wl_gdn_conv1d and five more
+		// static constexpr names a second time
+		thenV, afterV := fileScopeVarKeys(string(was)), fileScopeVarKeys(string(now))
+		for k, n := range afterV {
+			if n > 1 && n > thenV[k] {
+				again = append(again, strings.TrimPrefix(k, "::"))
+			}
+		}
 		if len(again) == 0 {
 			continue
 		}
@@ -475,7 +484,7 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 }
 
 // %[1]d how many, %[2]s each kernel's name and parameter types
-const mirrorRedefinedFmt = "it would define %[1]d kernel(s) the file already defines with the same parameter types, which does not compile: %[2]s"
+const mirrorRedefinedFmt = "it would define %[1]d kernel(s) or file-scope variable(s) the file already defines — a kernel with the same parameter types, a variable with the same name in the same namespace — which does not compile: %[2]s"
 
 // isCudaOrCxx: a CUDA or C++ source or header.
 func isCudaOrCxx(f string) bool {

@@ -311,6 +311,83 @@ func kernelDefinitionKeys(src string) map[string]int {
 	return out
 }
 
+// fileScopeVarRe: a variable defined with an initializer on one line — "static constexpr const
+// char* _pkc_wl_gdn_a_log = "…";", attributes and qualifiers before its type.
+var fileScopeVarRe = regexp.MustCompile(`^\s*(?:\[\[[^\]]*\]\]\s*)*(?:(?:static|inline|constexpr|const|extern|thread_local|volatile)\s+)*[A-Za-z_][\w:<>,]*(?:\s*[*&]+\s*|\s+)(?:const\s*\*?\s*)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*=[^=]`)
+
+// fileScopeVarKeys: each variable the source defines with an initializer outside every function,
+// class and block — at file or namespace scope — as its namespace path and name, with how many
+// times; comments and strings aside.
+func fileScopeVarKeys(src string) map[string]int {
+	src = blockCommentRe.ReplaceAllString(src, " ")
+	src = lineCommentRe.ReplaceAllString(src, " ")
+	out := map[string]int{}
+	var stack []string // "ns:<name>" for a namespace's brace, "" for any other
+	for _, line := range strings.Split(src, "\n") {
+		inBlock := false
+		for _, k := range stack {
+			if k == "" {
+				inBlock = true
+			}
+		}
+		if !inBlock {
+			if m := fileScopeVarRe.FindStringSubmatch(line); m != nil && strings.HasSuffix(strings.TrimSpace(line), ";") {
+				var ns []string
+				for _, k := range stack {
+					ns = append(ns, strings.TrimPrefix(k, "ns:"))
+				}
+				out[strings.Join(ns, "::")+"::"+m[1]]++
+			}
+		}
+		t := strings.TrimSpace(line)
+		isNS := strings.HasPrefix(t, "namespace") || strings.HasPrefix(t, `extern "C"`)
+		for _, c := range stripStrings(line) {
+			switch c {
+			case '{':
+				if isNS {
+					f := strings.Fields(strings.TrimSuffix(t, "{"))
+					name := ""
+					if len(f) > 1 {
+						name = f[1]
+					}
+					stack = append(stack, "ns:"+name)
+					isNS = false
+				} else {
+					stack = append(stack, "")
+				}
+			case '}':
+				if len(stack) > 0 {
+					stack = stack[:len(stack)-1]
+				}
+			}
+		}
+	}
+	return out
+}
+
+// stripStrings: line with its string and character literals blanked, so their braces do not count.
+func stripStrings(line string) string {
+	b := []byte(line)
+	var q byte
+	for i := 0; i < len(b); i++ {
+		switch {
+		case q == 0 && (b[i] == '"' || b[i] == '\''):
+			q = b[i]
+		case q != 0 && b[i] == '\\':
+			b[i] = ' '
+			if i+1 < len(b) {
+				i++
+				b[i] = ' '
+			}
+		case q != 0 && b[i] == q:
+			q = 0
+		case q != 0:
+			b[i] = ' '
+		}
+	}
+	return string(b)
+}
+
 func isIdentWord(t string) bool {
 	return t != "" && (t[0] == '_' || (t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z'))
 }
