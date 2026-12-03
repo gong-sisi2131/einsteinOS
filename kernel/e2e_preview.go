@@ -98,6 +98,10 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	// says it (eval_integration.go): 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the
 	// third of its processes, and said nothing of src/driver/generate_cli.cpp
 	measured += e2eRateCounterpartText(ws, integrationRatePrograms(unitID), br)
+	// and where build.sh put that counterpart (e2e_rate_built.go)
+	if !res.BuildReused && len(res.Build.Processes) > 0 { // a build not run this time says nothing of it
+		measured += rateBuiltText(ws, integrationRatePrograms(unitID), res.Build)
+	}
 	gates := strings.Join(res.Gates, ", ")
 	log.Printf(e2ePreviewLogFmt, unitID, gates, truncStr(measured, 400))
 	return fmt.Sprintf(e2ePreviewTextFmt, gates, measured)

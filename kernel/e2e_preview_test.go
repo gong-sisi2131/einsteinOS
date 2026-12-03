@@ -105,3 +105,30 @@ func TestTheRateProgramsAreShownWithTheirSources(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/03 14:20:51 generate_cli ran in no process of e2e.sh, build.sh having compiled it into a
+// directory of mktemp's: where the build put the rate program's counterpart, and whether it is
+// there now, is said
+func TestWhereTheBuildPutTheRateProgramsCounterpartIsSaid(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/uint.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+		"build/generate_cli":        "elf",
+	})
+	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}
+	build := ProcTrace{Processes: []ProcSeen{
+		{Cmdline: "/usr/local/corex/bin/clang++ -std=c++17 -O2 -Iinclude src/driver/generate_cli.cpp -o /tmp/tmp.6BnAJptqyc/generate_cli"},
+		{Cmdline: "clang++ -c src/driver/generate_cli.cpp -o build/obj/generate_cli.o"},
+		{Cmdline: "clang++ -Iinclude src/driver/generate_cli.cpp -o build/generate_cli"},
+		{Cmdline: "clang++ src/other.cpp -o build/other"},
+	}}
+	got := rateBuiltText(ws, progs, build)
+	want := "\nsrc/driver/generate_cli.cpp, the rate program's counterpart, was compiled by build.sh into /tmp/tmp.6BnAJptqyc/generate_cli — not there after build.sh ended, outside the workspace e2e.sh runs in" +
+		"\nsrc/driver/generate_cli.cpp, the rate program's counterpart, was compiled by build.sh into build/generate_cli — there after build.sh ended"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+	if got := rateBuiltText(ws, progs, ProcTrace{}); got != "\nsrc/driver/generate_cli.cpp, the rate program's counterpart, was compiled by no process of build.sh" {
+		t.Fatalf("%q", got)
+	}
+}
