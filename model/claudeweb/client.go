@@ -85,6 +85,52 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
+	// onQuota: the account's quota of the request's model is spent for waitDur — the conversation,
+	// not yet made (its first send), is started wherever a new conversation would be; made, it goes
+	// on with its account's next model; it ends when every model of its account is spent for more
+	// than accountSpentEndAfter and another account has quota. handled: the request is sent again.
+	// 12/03 the run restarted with 36fe9383's opus spent and 2e4d1343's not: the first conversation
+	// would have gone on with 36fe9383's sonnet, a conversation not yet made being free to go to
+	// 2e4d1343's opus.
+	onQuota := func(errStr string, waitDur time.Duration) (handled bool, all time.Time, end error) {
+		all = c.acc.spend(orgID, req.Model, time.Now().Add(waitDur))
+		if req.CreateConversationParams != nil && all.IsZero() {
+			if _, org, _, m := c.acc.forNew(); org != "" && (org != orgID || m != req.Model) {
+				c.acc.bind(convID, org)
+				if m != "" {
+					c.acc.setModel(convID, m)
+				}
+				c.acc.applyModel(convID, req, effort)
+				base, orgID, cookie = c.account(convID)
+				url = fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion", base, orgID, convID)
+				if b, merr := json.Marshal(req); merr == nil {
+					body = b
+				}
+				log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], orgID, m)
+				return true, all, nil
+			}
+		}
+		if next, ok := c.acc.nextModel(orgID, req.Model); ok {
+			// another model of the same account has quota: the conversation goes on with it,
+			// keeping all it holds
+			log.Printf(convModelSwitchFmt, convID[:min(8, len(convID))], orgID, req.Model, next)
+			c.acc.setModel(convID, next)
+			c.acc.applyModel(convID, req, effort)
+			if b, merr := json.Marshal(req); merr == nil {
+				body = b
+			}
+			return true, all, nil
+		}
+		if all.IsZero() && waitDur > accountSpentEndAfter {
+			// another account has quota: the conversation, which lives in this one's
+			// organization, ends here rather than sleeping, and the kernel's next conversations go
+			// to that account; what it wrote stays downloadable
+			log.Printf(accountSpentEndFmt, convID, orgID, waitDur.Truncate(time.Second))
+			return true, all, &AccountSpentError{Org: orgID, Wait: waitDur, Body: errStr}
+		}
+		return false, all, nil
+	}
+
 	// alive while bytes arrive, cancelled after streamIdleMax without any (stream_progress.go)
 	ctx, watch := newProgressContext()
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -162,25 +208,14 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
 						// the account's quota is spent until then: new conversations go to another
 						// account (accounts.go), and no unit is started only while every account's is
-						all := c.acc.spend(orgID, req.Model, time.Now().Add(waitDur))
-						if next, ok := c.acc.nextModel(orgID, req.Model); ok {
-							// another model of the same account has quota: the conversation goes on
-							// with it, keeping all it holds
-							log.Printf(convModelSwitchFmt, convID[:min(8, len(convID))], orgID, req.Model, next)
-							c.acc.setModel(convID, next)
-							c.acc.applyModel(convID, req, effort)
-							if b, merr := json.Marshal(req); merr == nil {
-								body = b
-							}
+						handled, all, end := onQuota(errStr, waitDur)
+						if end != nil {
+							watch.stop()
+							return nil, end
+						}
+						if handled {
 							lastErr = &RateLimitError{Body: errStr}
 							continue
-						}
-						if all.IsZero() && waitDur > accountSpentEndAfter {
-							// another account has quota: the conversation, which lives in this one's
-							// organization, ends here rather than sleeping, and the kernel's next
-							// conversations go to that account; what it wrote stays downloadable
-							log.Printf(accountSpentEndFmt, convID, orgID, waitDur.Truncate(time.Second))
-							return nil, &AccountSpentError{Org: orgID, Wait: waitDur, Body: errStr}
 						}
 						if !all.IsZero() {
 							kernel.SetProxyQuotaSpent(all)
@@ -203,21 +238,14 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 				// 3 hours were spent on 36fe9383 and the conversations switched effort, medium to
 				// high and back, and waited 2h9m56s, sonnet unasked.
 				if waitDur := parseRetryAfter(errStr); waitDur > 0 && req != nil {
-					all := c.acc.spend(orgID, req.Model, time.Now().Add(waitDur))
-					if next, ok := c.acc.nextModel(orgID, req.Model); ok {
-						log.Printf(convModelSwitchFmt, convID[:min(8, len(convID))], orgID, req.Model, next)
-						c.acc.setModel(convID, next)
-						c.acc.applyModel(convID, req, effort)
-						if b, merr := json.Marshal(req); merr == nil {
-							body = b
-						}
+					handled, _, end := onQuota(errStr, waitDur)
+					if end != nil {
+						watch.stop()
+						return nil, end
+					}
+					if handled {
 						lastErr = &RateLimitError{Body: errStr}
 						continue
-					}
-					if all.IsZero() && waitDur > accountSpentEndAfter {
-						log.Printf(accountSpentEndFmt, convID, orgID, waitDur.Truncate(time.Second))
-						watch.stop()
-						return nil, &AccountSpentError{Org: orgID, Wait: waitDur, Body: errStr}
 					}
 				}
 				// the account's limit says when it resets ("请2026-11-12 05:25:05后重试"): 11/11

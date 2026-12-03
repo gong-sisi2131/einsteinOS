@@ -44,6 +44,10 @@ type webAccounts struct {
 	conv                           map[string]string // conversation -> organization
 	file                           string            // CLAUDE_WEB_ACCOUNTS: more accounts, read again when one is spent
 	bindPath                       string            // where conv is kept
+	// quotaPath: where each account's spent quotas are kept across a restart; savedSpent, those
+	// read from it for accounts not yet known
+	quotaPath  string
+	savedSpent map[string]map[string]time.Time
 }
 
 // %[1]d accounts, %[2]s their organizations
@@ -150,6 +154,7 @@ func (a *webAccounts) reload() {
 			continue
 		}
 		r := r
+		r.spent = a.savedSpent[r.org]
 		a.list = append(a.list, &r)
 		log.Printf(accountAddedLogFmt, r.org)
 	}
@@ -328,6 +333,7 @@ func (a *webAccounts) spend(org, model string, t time.Time) time.Time {
 		}
 		w.spent[model] = t
 		log.Printf(accountSpentLogFmt, org, model, t.Format("2006-01-02 15:04:05"))
+		a.saveSpent()
 	}
 	a.reload()
 	w, m := a.pick()
@@ -427,6 +433,10 @@ func SetAccountsFile(path, bindPath string) {
 		if a.conv == nil {
 			a.conv = map[string]string{}
 		}
+	}
+	if bindPath != "" {
+		a.quotaPath = strings.TrimSuffix(bindPath, ".json") + "_quota.json"
+		a.loadSpent()
 	}
 	a.reload()
 	n, orgs := len(a.list), a.orgs()
@@ -585,3 +595,85 @@ func envOrDefault(name, def string) string {
 	}
 	return def
 }
+
+// loadSpent reads the spent quotas kept at quotaPath — those whose reset has not come — into the
+// accounts known and, for the others, into savedSpent; the caller holds a.mu. 12/03 the run was
+// restarted at 05:2x with account 36fe9383's opus spent until 15:28 and 2e4d1343's not, and the
+// kernel, knowing nothing of it, would have started its first conversation with 36fe9383's opus.
+func (a *webAccounts) loadSpent() {
+	b, err := os.ReadFile(a.quotaPath)
+	if err != nil {
+		return
+	}
+	var kept map[string]map[string]time.Time
+	if json.Unmarshal(b, &kept) != nil {
+		return
+	}
+	now := time.Now()
+	a.savedSpent = map[string]map[string]time.Time{}
+	for org, ms := range kept {
+		for m, t := range ms {
+			if t.After(now) {
+				if a.savedSpent[org] == nil {
+					a.savedSpent[org] = map[string]time.Time{}
+				}
+				a.savedSpent[org][m] = t
+			}
+		}
+	}
+	for _, w := range a.list {
+		if ms := a.savedSpent[w.org]; ms != nil {
+			if w.spent == nil {
+				w.spent = map[string]time.Time{}
+			}
+			for m, t := range ms {
+				if t.After(w.spent[m]) {
+					w.spent[m] = t
+				}
+			}
+		}
+	}
+	if n := len(a.savedSpent); n > 0 {
+		log.Printf(quotaReadLogFmt, n, a.quotaPath)
+	}
+}
+
+// saveSpent keeps every account's spent quotas whose reset has not come at quotaPath; the caller
+// holds a.mu.
+func (a *webAccounts) saveSpent() {
+	if a.quotaPath == "" {
+		return
+	}
+	now := time.Now()
+	kept := map[string]map[string]time.Time{}
+	for org, ms := range a.savedSpent {
+		for m, t := range ms {
+			if t.After(now) {
+				if kept[org] == nil {
+					kept[org] = map[string]time.Time{}
+				}
+				kept[org][m] = t
+			}
+		}
+	}
+	for _, w := range a.list {
+		for m, t := range w.spent {
+			if t.After(now) {
+				if kept[w.org] == nil {
+					kept[w.org] = map[string]time.Time{}
+				}
+				kept[w.org][m] = t
+			}
+		}
+	}
+	if b, err := json.Marshal(kept); err == nil {
+		os.MkdirAll(filepath.Dir(a.quotaPath), 0o700)
+		tmp := a.quotaPath + ".tmp"
+		if os.WriteFile(tmp, b, 0o600) == nil {
+			os.Rename(tmp, a.quotaPath)
+		}
+	}
+}
+
+// %[1]d accounts, %[2]s the file
+const quotaReadLogFmt = "claudeweb: the spent quotas of %[1]d account(s) read from %[2]s — new conversations start where quota is"

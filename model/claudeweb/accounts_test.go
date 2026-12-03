@@ -464,7 +464,9 @@ func TestThePreferredModelComesFirstAndAConversationGoesOnWithTheAccountsModel(t
 	body.Close()
 	mu.Lock()
 	defer mu.Unlock()
-	if strings.Join(models, " ") != "claude-opus-5-5/medium claude-sonnet-4-6/high" {
+	// a conversation not yet made goes where a new conversation would: B's opus, refused too, then
+	// A's own model
+	if strings.Join(models, " ") != "claude-opus-5-5/medium claude-opus-5-5/medium claude-sonnet-4-6/high" {
 		t.Fatalf("%q", models)
 	}
 	if _, org, _ := c.account("33334444-new"); org != "orgA" {
@@ -565,5 +567,96 @@ func TestTheAccountsLimitOfAModelMovesTheConversationToTheNextModel(t *testing.T
 	}
 	if _, _, _, m := allAccounts.forNew(); m != "claude-sonnet-4-6" {
 		t.Fatalf("the next conversation: %s", m)
+	}
+}
+
+// 12/03 05:2x the run restarted with 36fe9383's opus spent until 15:28 and the other account's
+// opus unspent: the spent quotas are kept across a restart, and the first new conversation after
+// it goes to the other account's opus; a reset already come is not kept
+func TestSpentQuotasAreKeptAcrossARestart(t *testing.T) {
+	old := allAccounts
+	t.Cleanup(func() { allAccounts = old })
+	dir := t.TempDir()
+	f, binds := filepath.Join(dir, "accounts"), filepath.Join(dir, "conv_accounts.json")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	allAccounts = newAccountsState()
+	NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, binds)
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	allAccounts.spend("orgA", "claude-opus-5-5", time.Now().Add(2*time.Hour))
+	allAccounts.spend("orgB", "claude-sonnet-4-6", time.Now().Add(-time.Minute))
+	// the restart
+	allAccounts = newAccountsState()
+	NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, binds)
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	if _, org, _, m := allAccounts.forNew(); org != "orgB" || m != "claude-opus-5-5" {
+		t.Fatalf("after the restart: %s %s", org, m)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "conv_accounts_quota.json"))
+	if strings.Contains(string(b), "orgB") || !strings.Contains(string(b), "claude-opus-5-5") {
+		t.Fatalf("kept: %s", b)
+	}
+}
+
+// a conversation already made, whose opus is refused, goes on with its account's own model in the
+// same conversation; one not yet made goes to the other account's opus when that has quota
+func TestAConversationNotYetMadeGoesToTheOtherAccountsOpus(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	cst := time.FixedZone("CST", 8*3600)
+	reset := time.Now().Add(2 * time.Hour).In(cst).Format("2006-01-02 15:04:05")
+	var mu sync.Mutex
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/completion") {
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		var req CompletionRequest
+		json.Unmarshal(b, &req)
+		org := strings.Split(r.URL.Path, "/")[3]
+		mu.Lock()
+		sent = append(sent, org+":"+req.Model)
+		mu.Unlock()
+		if org == "orgA" && req.Model == "claude-opus-5-5" {
+			w.WriteHeader(500)
+			io.WriteString(w, `{"error":{"message":"您当前账号的模型 claude-opus-5-5-medium-thinking 使用次数已达到限制: 已使用21，预占中0，合计占用21/20 (周期: 3h)，本次需要1，请`+reset+`后重试或购买更高使用量的套餐。"}}`)
+			return
+		}
+		io.WriteString(w, "event: message_stop\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Millisecond)
+	t.Cleanup(func() { apiWin = oldWin })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	// made: A's opus, then A's sonnet in the same conversation
+	allAccounts.bind("made-1", "orgA")
+	allAccounts.setModel("made-1", "claude-opus-5-5")
+	if b, err := c.Completion("made-1", &CompletionRequest{Prompt: "x", Model: "claude-sonnet-4-6"}); err != nil {
+		t.Fatal(err)
+	} else {
+		b.Close()
+	}
+	// not yet made: A's opus is known spent now, so it starts in B's opus
+	allAccounts.spend("orgA", "claude-opus-5-5", time.Time{}) // forgotten, as after a restart
+	if b, err := c.Completion("new-2", &CompletionRequest{Prompt: "x", Model: "claude-sonnet-4-6", CreateConversationParams: &CreateConversationParams{}}); err != nil {
+		t.Fatal(err)
+	} else {
+		b.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(sent, " ") != "orgA:claude-opus-5-5 orgA:claude-sonnet-4-6 orgA:claude-opus-5-5 orgB:claude-opus-5-5" {
+		t.Fatalf("%q", sent)
+	}
+	if _, org, _ := c.account("new-2"); org != "orgB" {
+		t.Fatalf("kept in %s", org)
 	}
 }
