@@ -1038,6 +1038,18 @@ rounds:
 				// event, which may carry the reason) instead of burying it under
 				// "unhandled event" cut at 200 characters. Logging only: no control flow.
 				log.Printf("claudeweb: %s", describeModelUpdate(event.Data, m.modelName))
+				// a refusal of the preferred model in the middle of a round, the server moving the
+				// conversation to a model of its own: the round is refused, its message sent again
+				// with the model ModelAfterRefusal gives (at streamDone), when it gives one
+				if reason, category := modelUpdateReason(event.Data); reason == "refusal" && convID != "" {
+					if _, ok := m.client.modelAfterRefusal(convID, ""); ok {
+						body.Close()
+						stopReason, refusalCategory, refusalRetryModel = "refusal", category, ""
+						textBuf.Reset()
+						collectedTools = nil
+						goto streamDone
+					}
+				}
 				if stop, why := modelDowngradeStops(modelDowngradeMode(), newConversation && round == 0, m.modelName, event.Data); stop {
 					body.Close()
 					doExit(exitError, kernel.ModelDowngradeMarker+" "+why)
@@ -1780,6 +1792,20 @@ func modelUpdateTarget(data []byte) (from, to string) {
 		return "", ""
 	}
 	return ev.From.Model, ev.To.Model
+}
+
+// modelUpdateReason returns why a model_update event moved the conversation, and the refusal's
+// category ("" if unparseable). 12/03 19:03:52 the part 558d3e1d's round was moved from
+// claude-opus-5-5 to claude-opus-5 with reason "refusal", category "frontier_llm".
+func modelUpdateReason(data []byte) (reason, category string) {
+	var ev struct {
+		Reason   string `json:"reason"`
+		Category string `json:"category"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return "", ""
+	}
+	return ev.Reason, ev.Category
 }
 
 // modelDowngradeMode: EINSTEIN_MODEL_DOWNGRADE = first (default) | always | off.

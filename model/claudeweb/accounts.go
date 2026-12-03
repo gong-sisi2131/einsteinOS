@@ -736,6 +736,16 @@ const refusalModelSwitchFmt = "claudeweb: conversation %[1]s: the preferred mode
 // with an empty answer, the first message of six conversations of dev_fix_17 in a row, each
 // ended after its text rounds, and the attempt was verified having written nothing.
 func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
+	next, ok := c.modelAfterRefusal(convID, suggested)
+	if ok {
+		c.acc.setModel(convID, next)
+	}
+	return next, ok
+}
+
+// modelAfterRefusal: the model ModelAfterRefusal sends convID on with, the conversation's model
+// not changed.
+func (c *Client) modelAfterRefusal(convID, suggested string) (string, bool) {
 	a := c.acc
 	a.mu.Lock()
 	cur := a.model[convID]
@@ -760,11 +770,7 @@ func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
 		}
 	}
 	a.mu.Unlock()
-	if next == "" {
-		return "", false
-	}
-	a.setModel(convID, next)
-	return next, true
+	return next, next != ""
 }
 
 // refusalModelDefault: the model a conversation the preferred model refused is sent on with,
