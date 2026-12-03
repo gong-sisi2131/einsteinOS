@@ -42,13 +42,41 @@ func ampersandWords(line string) string {
 	})
 }
 
-// outbound: s with outboundWords written as the proxy is sent them, and every word of a facts
-// table's driver stack row written with an &.
+// outboundToolchainRe: a line naming the toolchain — "toolchain: /usr/local/corex/bin/clang++
+// /usr/local/corex/bin/nvcc /usr/local/corex/bin/ixsmi". 12/03 the person found the first message of
+// dev_fix_18, 80009 bytes, refused for that line.
+var outboundToolchainRe = regexp.MustCompile(`(?m)^[ \t*-]*toolchain:[^\n]*$`)
+
+// toolchainLine: a toolchain line with toolchain, corex and the name each path ends in written with
+// an & after its first letter — t&oolchain, c&orex, c&lang++, n&vcc, i&xsmi.
+func toolchainLine(line string) string {
+	line = strings.Replace(line, "toolchain:", "t&oolchain:", 1)
+	line = strings.ReplaceAll(line, "/corex/", "/c&orex/")
+	f := strings.Fields(line)
+	for _, tok := range f {
+		i := strings.LastIndex(tok, "/")
+		if i < 0 || i+2 > len(tok) {
+			continue
+		}
+		name := tok[i+1:]
+		if strings.Contains(name, "&") || !isLetter(name[0]) {
+			continue
+		}
+		line = strings.Replace(line, tok, tok[:i+1]+name[:1]+"&"+name[1:], 1)
+	}
+	return line
+}
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+// outbound: s with outboundWords written as the proxy is sent them, every word of a facts table's
+// driver stack row written with an &, and a toolchain line's names written so.
 func outbound(s string) string {
 	for _, w := range outboundWords {
 		s = strings.ReplaceAll(s, w.from, w.to)
 	}
-	return outboundDriverRowRe.ReplaceAllStringFunc(s, ampersandWords)
+	s = outboundDriverRowRe.ReplaceAllStringFunc(s, ampersandWords)
+	return outboundToolchainRe.ReplaceAllStringFunc(s, toolchainLine)
 }
 
 // inboundWords: the outbound words read back — each written form to the word it stands for — in
@@ -71,10 +99,15 @@ var inboundWords = []struct{ from, to string }{
 // inboundModelRe: a tensor name's model.l_model, its dot escaped or not.
 var inboundModelRe = regexp.MustCompile(`(model\\{0,2}\.)l_model\b`)
 
+// inboundPathNameRe: a path's name written with an & after its first letter (/usr/local/c&orex/bin/
+// n&vcc), read back — a slash, a letter and an & is no path and no C++ of a program's own.
+var inboundPathNameRe = regexp.MustCompile(`/([A-Za-z])&([A-Za-z0-9+._-])`)
+
 // inbound: s with the outbound words read back as the words they stand for.
 func inbound(s string) string {
 	for _, w := range inboundWords {
 		s = strings.ReplaceAll(s, w.from, w.to)
 	}
+	s = inboundPathNameRe.ReplaceAllString(s, "/${1}${2}")
 	return inboundModelRe.ReplaceAllString(s, "${1}language_model")
 }

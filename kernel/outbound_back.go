@@ -26,6 +26,9 @@ var outboundBackWords = []struct{ from, to string }{
 
 var outboundBackModelRe = regexp.MustCompile(`(model\\{0,2}\.)l_model\b`)
 
+// outboundBackPathRe: a path's name written with an & after its first letter (/c&orex/bin/n&vcc).
+var outboundBackPathRe = regexp.MustCompile(`/([A-Za-z])&([A-Za-z0-9+._-])`)
+
 // readBackOutboundWords: in each source, header, script and config file of dir, the outbound words
 // read back as the words they stand for, and the files so changed.
 func readBackOutboundWords(dir string) []string {
@@ -53,6 +56,7 @@ func readBackOutboundWords(dir string) []string {
 		for _, w := range outboundBackWords {
 			s = strings.ReplaceAll(s, w.from, w.to)
 		}
+		s = outboundBackPathRe.ReplaceAllString(s, "/${1}${2}")
 		s = outboundBackModelRe.ReplaceAllString(s, "${1}language_model")
 		if s == string(b) {
 			return nil

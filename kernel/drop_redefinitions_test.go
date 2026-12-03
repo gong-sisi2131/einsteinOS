@@ -70,12 +70,16 @@ func TestTheOutboundWordsInATreeAreReadBack(t *testing.T) {
 		"src/x.cu":                              "int y; // /dev/i&luvatar0\n",
 		"README.md":                             "model.l_model.layers\n",
 		"src/clean.cpp":                         "int z;\n",
+		"build.sh":                              "/usr/local/c&orex/bin/n&vcc -V\nx=$((a&b))\n",
 	})
 	got := readBackOutboundWords(dir)
-	if strings.Join(got, " ") != "include/baloon/safetensors_loader.hpp src/x.cu" {
+	if strings.Join(got, " ") != "build.sh include/baloon/safetensors_loader.hpp src/x.cu" {
 		t.Fatalf("%q", got)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "include/baloon/safetensors_loader.hpp")); string(b) != "static const char* k = \"model.language_model.layers.\"; // 4 GPUs\nint l_model_dim = 2;\n" {
+		t.Fatalf("%q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "build.sh")); string(b) != "/usr/local/corex/bin/nvcc -V\nx=$((a&b))\n" {
 		t.Fatalf("%q", b)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "model.l_model.layers\n" {

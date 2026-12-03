@@ -27,7 +27,9 @@ func TestTheRefusedMessageIsSentAsTheAnsweredOne(t *testing.T) {
 	// the refused one as saved has CRLF line ends, the answered one LF
 	crlf := func(b []byte) string { return strings.ReplaceAll(string(b), "\r\n", "\n") }
 	// (the answered one too held the driver stack's row, written with &s in both since)
-	if errA == nil && errB == nil && outbound(crlf(a)) != outboundDriverRowRe.ReplaceAllStringFunc(crlf(b), ampersandWords) {
+	// (and its toolchain line, written so in both since)
+	whole := outboundToolchainRe.ReplaceAllStringFunc(outboundDriverRowRe.ReplaceAllStringFunc(crlf(b), ampersandWords), toolchainLine)
+	if errA == nil && errB == nil && outbound(crlf(a)) != whole {
 		t.Fatalf("the whole refused message is not turned into the answered one")
 	}
 }
@@ -96,5 +98,20 @@ func TestTheDriverStacksRowHasEachWordWrittenWithAnAmpersand(t *testing.T) {
 	}
 	if got := outbound("the driver stack is IX-ML\n"); got != "the driver stack is IX-ML\n" {
 		t.Fatalf("a line not the table's row: %q", got)
+	}
+}
+
+// 12/03 the person found the first message of dev_fix_18 refused for its toolchain line: toolchain,
+// corex and each path's name are written with an &, and a command naming them so runs here with the
+// real paths
+func TestTheToolchainLinesNamesAreWrittenWithAnAmpersandAndReadBack(t *testing.T) {
+	in := "[HARDWARE]\ntoolchain: /usr/local/corex/bin/clang++ /usr/local/corex/bin/nvcc /usr/local/corex/bin/ixsmi\nnext line nvcc\n"
+	want := "[HARDWARE]\nt&oolchain: /usr/local/c&orex/bin/c&lang++ /usr/local/c&orex/bin/n&vcc /usr/local/c&orex/bin/i&xsmi\nnext line nvcc\n"
+	if got := outbound(in); got != want {
+		t.Fatalf("%q", got)
+	}
+	cmd := `{"command":"/usr/local/c&orex/bin/n&vcc -V; /usr/local/c&orex/bin/i&xsmi; x = a&b;"}`
+	if got := inbound(cmd); got != `{"command":"/usr/local/corex/bin/nvcc -V; /usr/local/corex/bin/ixsmi; x = a&b;"}` {
+		t.Fatalf("%q", got)
 	}
 }
