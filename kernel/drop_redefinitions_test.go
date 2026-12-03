@@ -41,3 +41,21 @@ func TestRepeatedFileScopeDefinitionsAreTakenOut(t *testing.T) {
 		t.Fatalf("again: %q", again)
 	}
 }
+
+// 12/03 07:56:57 the rejected tree was not parked: the delta named tests/unit18/zz_tmp_session_check.cpp,
+// which a conversation had taken out of the mirror after it was measured — a file of the delta gone
+// from the mirror is gone from the tree the delta is laid on, and the rest of it is laid on
+func TestADeltaFileGoneFromTheMirrorIsGoneFromTheTree(t *testing.T) {
+	mirror, dst := t.TempDir(), t.TempDir()
+	putTree(t, mirror, map[string]string{"src/driver/generate_cli.cpp": "int main(){}\n"})
+	putTree(t, dst, map[string]string{"tests/unit18/zz_tmp_session_check.cpp": "old\n"})
+	if err := applyDelta(mirror, dst, []string{"tests/unit18/zz_tmp_session_check.cpp", "src/driver/generate_cli.cpp"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "tests/unit18/zz_tmp_session_check.cpp")); !os.IsNotExist(err) {
+		t.Fatalf("the gone file kept: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "src/driver/generate_cli.cpp")); string(b) != "int main(){}\n" {
+		t.Fatalf("the rest not laid on: %q", b)
+	}
+}

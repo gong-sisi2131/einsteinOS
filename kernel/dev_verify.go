@@ -263,6 +263,16 @@ func applyDelta(mirrorDir, dst string, changed, removed []string) error {
 	for _, rel := range changed {
 		src := filepath.Join(mirrorDir, filepath.FromSlash(rel))
 		info, err := os.Stat(src)
+		if os.IsNotExist(err) {
+			// gone from the mirror since the delta was measured — a conversation's scratch file
+			// made and taken out again: the mirror as it is has none, and neither has dst. 12/03
+			// 07:56:57 the rejected tree was not parked, the delta naming
+			// tests/unit18/zz_tmp_session_check.cpp, which a conversation had taken out
+			if err := os.Remove(filepath.Join(dst, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
