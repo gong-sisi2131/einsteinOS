@@ -59,3 +59,26 @@ func TestADeltaFileGoneFromTheMirrorIsGoneFromTheTree(t *testing.T) {
 		t.Fatalf("the rest not laid on: %q", b)
 	}
 }
+
+// 12/03 10:10:00 part f90858c2 rewrote the loader's tensor names to model.l_model: a tree holding the
+// outbound words as code has them read back at the attempt's start; a name of its own with l_model
+// in it is left
+func TestTheOutboundWordsInATreeAreReadBack(t *testing.T) {
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"include/baloon/safetensors_loader.hpp": "static const char* k = \"model.l_model.layers.\"; // 4 G&PUs\nint l_model_dim = 2;\n",
+		"src/x.cu":                              "int y; // /dev/i&luvatar0\n",
+		"README.md":                             "model.l_model.layers\n",
+		"src/clean.cpp":                         "int z;\n",
+	})
+	got := readBackOutboundWords(dir)
+	if strings.Join(got, " ") != "include/baloon/safetensors_loader.hpp src/x.cu" {
+		t.Fatalf("%q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "include/baloon/safetensors_loader.hpp")); string(b) != "static const char* k = \"model.language_model.layers.\"; // 4 GPUs\nint l_model_dim = 2;\n" {
+		t.Fatalf("%q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(b) != "model.l_model.layers\n" {
+		t.Fatalf("a file not of code changed")
+	}
+}
