@@ -517,3 +517,53 @@ func TestAShortWaitIsWaitedForNotEnded(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// 12/03 05:17:55 the account's own limit of opus — status 500, "您当前账号的模型
+// claude-opus-5-5-medium-thinking 使用次数已达到限制 … 合计占用21/20 (周期: 3h) … 请…后重试" — had the
+// conversations switch effort and wait 2h9m56s: the model's quota is spent and the conversation
+// goes on with the account's own model in the same conversation
+func TestTheAccountsLimitOfAModelMovesTheConversationToTheNextModel(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	cst := time.FixedZone("CST", 8*3600)
+	reset := time.Now().Add(2 * time.Hour).In(cst).Format("2006-01-02 15:04:05")
+	var mu sync.Mutex
+	var models []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/completion") {
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		var req CompletionRequest
+		json.Unmarshal(b, &req)
+		mu.Lock()
+		models = append(models, req.Model)
+		mu.Unlock()
+		if req.Model == "claude-opus-5-5" {
+			w.WriteHeader(500)
+			io.WriteString(w, `{"error":{"details":{"error_visibility":"user_facing"},"message":"您当前账号的模型 claude-opus-5-5-medium-thinking 使用次数已达到限制: 已使用21，预占中0，合计占用21/20 (周期: 3h)，本次需要1，请`+reset+`后重试或购买更高使用量的套餐。"}}`)
+			return
+		}
+		io.WriteString(w, "event: message_stop\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Millisecond)
+	t.Cleanup(func() { apiWin = oldWin })
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	body, err := c.Completion("6666-new", &CompletionRequest{Prompt: "x", Model: "claude-sonnet-4-6", Effort: "medium", CreateConversationParams: &CreateConversationParams{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(models, " ") != "claude-opus-5-5 claude-sonnet-4-6" {
+		t.Fatalf("%q", models)
+	}
+	if _, _, _, m := allAccounts.forNew(); m != "claude-sonnet-4-6" {
+		t.Fatalf("the next conversation: %s", m)
+	}
+}

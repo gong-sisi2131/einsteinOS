@@ -196,6 +196,30 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 					lastErr = &RateLimitError{Body: errStr}
 					continue
 				}
+				// the account's limit of a model, with when it resets ("您当前账号的模型
+				// claude-opus-5-5-medium-thinking 使用次数已达到限制 … 请2026-12-03 15:28:13后重试"):
+				// the model's quota is the account's spent, and the conversation goes on with the
+				// account's next model, as for the proxy's refusal above. 12/03 05:17:55 opus's 20 of
+				// 3 hours were spent on 36fe9383 and the conversations switched effort, medium to
+				// high and back, and waited 2h9m56s, sonnet unasked.
+				if waitDur := parseRetryAfter(errStr); waitDur > 0 && req != nil {
+					all := c.acc.spend(orgID, req.Model, time.Now().Add(waitDur))
+					if next, ok := c.acc.nextModel(orgID, req.Model); ok {
+						log.Printf(convModelSwitchFmt, convID[:min(8, len(convID))], orgID, req.Model, next)
+						c.acc.setModel(convID, next)
+						c.acc.applyModel(convID, req, effort)
+						if b, merr := json.Marshal(req); merr == nil {
+							body = b
+						}
+						lastErr = &RateLimitError{Body: errStr}
+						continue
+					}
+					if all.IsZero() && waitDur > accountSpentEndAfter {
+						log.Printf(accountSpentEndFmt, convID, orgID, waitDur.Truncate(time.Second))
+						watch.stop()
+						return nil, &AccountSpentError{Org: orgID, Wait: waitDur, Body: errStr}
+					}
+				}
 				// the account's limit says when it resets ("请2026-11-12 05:25:05后重试"): 11/11
 				// 19:07-20:35 without it each effort was retried every 3 minutes for 10 hours
 				lastErr = &RateLimitError{Body: errStr, RetryAfter: parseRetryAfter(errStr)}
