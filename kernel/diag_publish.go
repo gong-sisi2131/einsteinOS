@@ -37,8 +37,16 @@ func SaveDiagLocal(branch string, rec DiagRecord) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, strings.ReplaceAll(branch, "/", "_")+".json")
+	if rec.MessageWhole != "" {
+		if err := os.WriteFile(strings.TrimSuffix(path, ".json")+diagMessageSuffix, []byte(redactSecrets(rec.MessageWhole)), 0o600); err != nil {
+			return "", err
+		}
+	}
 	return path, os.WriteFile(path, append(b, '\n'), 0o600)
 }
+
+// diagMessageSuffix: the file beside a record holding its message whole (DiagRecord.MessageWhole).
+const diagMessageSuffix = ".message.md"
 
 // diagPush is GitPushRetry; a variable for tests.
 var diagPush = GitPushRetry
@@ -85,7 +93,13 @@ func PublishDiag(ownerRepo, branch string, rec DiagRecord) error {
 			}
 			return os.WriteFile(filepath.Join(dir, rel), append(b, '\n'), 0o644)
 		},
-		func() error { _, e := diagGit(dir, "add", "--", rel); return e },
+		func() error {
+			if rec.MessageWhole == "" {
+				return nil
+			}
+			return os.WriteFile(filepath.Join(dir, strings.TrimSuffix(rel, ".json")+diagMessageSuffix), []byte(redactSecrets(rec.MessageWhole)), 0o644)
+		},
+		func() error { _, e := diagGit(dir, "add", "--", filepath.Dir(rel)); return e },
 		func() error {
 			_, e := diagGit(dir, "commit", "-q", "-m", fmt.Sprintf("diag: %s %s conv %s", rec.Role, rec.Exit, truncStr(rec.ConvID, 8)))
 			return e

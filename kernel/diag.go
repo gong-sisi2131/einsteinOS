@@ -42,6 +42,10 @@ type DiagRecord struct {
 	Continues int         `json:"continues"`
 	Text      string      `json:"text"` // the exit's text: the error event, or the HTTP status and body
 	Request   DiagRequest `json:"request"`
+	// MessageWhole: the message the record is of, whole, kept beside the record as a file of its
+	// own — a refused message, every word of it to be tried. 12/03 06:44 the person took the refused
+	// first message of dev_fix_17 from the conversation's page to find the words that had it refused.
+	MessageWhole string `json:"-"`
 }
 
 const (

@@ -135,3 +135,36 @@ func TestPublishDiagCutsALongTextOnce(t *testing.T) {
 	local := filepath.Join(os.TempDir(), "einsteinos_diag", strings.ReplaceAll(branch, "/", "_")+".json")
 	defer os.Remove(local)
 }
+
+// 12/03 06:44 the person took the refused first message of dev_fix_17, 80362 bytes, from the
+// conversation's page to try its words one by one: a record of a refused message keeps the
+// message whole beside it, on the branch and on this machine, secrets redacted, nothing cut
+func TestARefusedMessageIsKeptWholeBesideItsRecord(t *testing.T) {
+	bare := withLocalRemote(t)
+	old := knownSecretValuesFn
+	defer func() { knownSecretValuesFn = old }()
+	knownSecretValuesFn = func() []string { return []string{"AXLE-SESSION-VALUE-123456"} }
+	msg := "G&PUs: 0,1,2,3\n" + strings.Repeat("a line of the message\n", 3000) + "cookie AXLE-SESSION-VALUE-123456\nthe end\n"
+	rec := sampleDiag("stop_reason refusal, category frontier_llm", msg)
+	rec.Exit = "refusal"
+	rec.MessageWhole = msg
+	branch := DiagBranchName()
+	if err := PublishDiag("o/r", branch, rec); err != nil {
+		t.Fatal(err)
+	}
+	files := strings.Fields(diagGitOut(t, bare, "ls-tree", "-r", "--name-only", branch))
+	if len(files) != 2 || files[1] != ".einsteinOS/diag/20261116-120739-f1cac064.message.md" {
+		t.Fatalf("files: %v", files)
+	}
+	got := diagGitOut(t, bare, "show", branch+":"+files[1])
+	if !strings.HasPrefix(got, "G&PUs: 0,1,2,3\n") || !strings.HasSuffix(got, "the end\n") || strings.Contains(got, "AXLE-SESSION-VALUE-123456") || len(got) < 3000*22 {
+		t.Fatalf("%d bytes: %q…", len(got), got[:80])
+	}
+	local, err := SaveDiagLocal(branch, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(strings.TrimSuffix(local, ".json") + ".message.md"); err != nil || !strings.HasSuffix(string(b), "the end\n") {
+		t.Fatalf("local: %v", err)
+	}
+}
