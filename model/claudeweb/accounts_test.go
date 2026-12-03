@@ -840,3 +840,16 @@ func TestARestartDoesNotAskAnAccountAgainWithinItsWindow(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 	}
 }
+
+// 12/03 11:12:05 a refusal with 2 of ours, the window just started, let 1 out for ten minutes: a
+// refusal with fewer of ours than half the proxy's count does not narrow the window
+func TestARefusalWithFewOfOursDoesNotNarrowTheWindow(t *testing.T) {
+	w := newAPIWindow(9, time.Minute)
+	w.acquire()
+	w.answered()
+	w.acquire()
+	w.throttled()
+	if w.cap != 9 {
+		t.Fatalf("narrowed to %d", w.cap)
+	}
+}
