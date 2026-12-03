@@ -666,6 +666,7 @@ func TestAConversationNotYetMadeGoesToTheOtherAccountsOpus(t *testing.T) {
 // conversation is sent with its account's own model from then on; one not on the preferred model,
 // or an account with no other model, is not
 func TestARefusalOfThePreferredModelMovesTheConversationToTheAccountsModel(t *testing.T) {
+	t.Setenv("CLAUDE_WEB_REFUSAL_MODEL", "") // the path without the refusal model
 	old := allAccounts
 	allAccounts = newAccountsState()
 	t.Cleanup(func() { allAccounts = old })
@@ -851,5 +852,36 @@ func TestARefusalWithFewOfOursDoesNotNarrowTheWindow(t *testing.T) {
 	w.throttled()
 	if w.cap != 9 {
 		t.Fatalf("narrowed to %d", w.cap)
+	}
+}
+
+// 12/03 19:03:52 Opus 5.5 refused the part 558d3e1d: a conversation the preferred model refused goes
+// on with claude-opus-4-6, before the model the refusal suggests and whatever its quota, and once
+// on it is not moved again; CLAUDE_WEB_REFUSAL_MODEL names another
+func TestARefusalOfThePreferredModelMovesTheConversationToTheRefusalModel(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	c := NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	allAccounts.bind("r1", "orgA")
+	allAccounts.setModel("r1", "claude-opus-5-5")
+	allAccounts.spend("orgA", "claude-opus-4-6", time.Now().Add(time.Hour))
+	if m, ok := c.ModelAfterRefusal("r1", "claude-opus-5"); !ok || m != "claude-opus-4-6" {
+		t.Fatalf("%s %v", m, ok)
+	}
+	req := &CompletionRequest{Model: "claude-opus-5-5", Effort: "medium"}
+	allAccounts.applyModel("r1", req, "medium")
+	if req.Model != "claude-opus-4-6" || req.Effort != "medium" {
+		t.Fatalf("%+v", req)
+	}
+	if _, ok := c.ModelAfterRefusal("r1", ""); ok {
+		t.Fatalf("moved again from the refusal model")
+	}
+	t.Setenv("CLAUDE_WEB_REFUSAL_MODEL", "claude-x")
+	allAccounts.bind("r2", "orgA")
+	allAccounts.setModel("r2", "claude-opus-5-5")
+	if m, ok := c.ModelAfterRefusal("r2", "claude-opus-5"); !ok || m != "claude-x" {
+		t.Fatalf("%s %v", m, ok)
 	}
 }

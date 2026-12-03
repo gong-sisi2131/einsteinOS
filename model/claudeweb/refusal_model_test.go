@@ -21,6 +21,7 @@ import (
 // nothing in it, each ended after its text rounds: the conversation sends the same message again
 // with its account's own model, and goes on with it
 func TestARefusedRoundIsSentAgainWithTheAccountsModel(t *testing.T) {
+	t.Setenv("CLAUDE_WEB_REFUSAL_MODEL", "") // the path without the refusal model
 	old := allAccounts
 	allAccounts = newAccountsState()
 	t.Cleanup(func() { allAccounts = old })

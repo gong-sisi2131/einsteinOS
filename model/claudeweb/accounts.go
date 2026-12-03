@@ -746,8 +746,12 @@ func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
 	}
 	now := time.Now()
 	next := ""
+	// the refusal model first, its quota not asked: a spent quota of it is answered as any is
+	if r := refusalModel(); r != "" && r != cur {
+		next = r
+	}
 	// the model the server suggests, when it is not the one refused and its quota is not spent
-	if suggested != "" && suggested != cur && !w.spentUntil(suggested).After(now) {
+	if next == "" && suggested != "" && suggested != cur && !w.spentUntil(suggested).After(now) {
 		next = suggested
 	}
 	for _, m := range a.models(w) {
@@ -761,6 +765,22 @@ func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
 	}
 	a.setModel(convID, next)
 	return next, true
+}
+
+// refusalModelDefault: the model a conversation the preferred model refused is sent on with,
+// before the model the refusal suggests and the account's own. 12/03 19:03:52 and 19:25:09 Opus
+// 5.5 refused the parts 558d3e1d (driver_and_port_map) and 66d6e82d (attention_layer), the server
+// moving each to claude-opus-5; the person: such a conversation goes on with Opus 4.6. A scaffold
+// until the refusal keys are complete, then taken out.
+const refusalModelDefault = "claude-opus-4-6"
+
+// refusalModel: CLAUDE_WEB_REFUSAL_MODEL, refusalModelDefault when it is not set; set empty, a
+// refused conversation goes on with the model the refusal suggests or the account's own.
+func refusalModel() string {
+	if v, ok := os.LookupEnv("CLAUDE_WEB_REFUSAL_MODEL"); ok {
+		return strings.TrimSpace(v)
+	}
+	return refusalModelDefault
 }
 
 // startIn keeps a conversation not yet made — its id made here, its first send or the files
