@@ -22,12 +22,19 @@ var outboundWords = []struct{ from, to string }{
 	{"MoeForCausalLM", "Moe&For&CausalLM"},
 }
 
-// outbound: s with outboundWords written as the proxy is sent them.
+// outboundDriverRowRe: the row of the hardware facts' table naming the driver stack — "| Driver
+// stack | IX-ML 3.2.3, driver 3.2.1, CUDA-compat 10.2, `i&luvatar` kernel module |", its name in
+// bold or not — its text taken out, the line left. 12/03 the person found the message of the
+// hardware facts refused with that row and answered without it, every other row the same.
+var outboundDriverRowRe = regexp.MustCompile(`(?m)^\|[ \t]*\**[ \t]*Driver stack[ \t]*\**[ \t]*\|[^\n]*$`)
+
+// outbound: s with outboundWords written as the proxy is sent them, and the driver stack's row
+// of a facts table taken out.
 func outbound(s string) string {
 	for _, w := range outboundWords {
 		s = strings.ReplaceAll(s, w.from, w.to)
 	}
-	return s
+	return outboundDriverRowRe.ReplaceAllString(s, "")
 }
 
 // inboundWords: the outbound words read back — each written form to the word it stands for — in
