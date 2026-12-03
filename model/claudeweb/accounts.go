@@ -403,6 +403,20 @@ func (a *webAccounts) nextModel(org, model string) (string, bool) {
 	return "", false
 }
 
+// SetRunModel: the run's model (CLAUDE_WEB_MODEL), an account's when it names none, from the start
+// of the run — before the PR's steps name a preferred one — so a new conversation is started where
+// that model's quota is not spent. 12/03 11:05:42 the run's first conversation was started in
+// 36fe9383 with model "", its sonnet and opus spent until 13:20 by the quotas read back at 11:04:57,
+// the run's model not known until SetPreferredModel.
+func SetRunModel(model string) {
+	a := allAccounts
+	a.mu.Lock()
+	if a.runModel == "" {
+		a.runModel = model
+	}
+	a.mu.Unlock()
+}
+
 // SetPreferredModel: the model and effort a new conversation is started with while an account
 // has quota of it, each account's own model after; runModel is the run's (CLAUDE_WEB_MODEL).
 // 12/03 the person: once the PR's steps begin, the conversations are opus 5.5 at medium, 20

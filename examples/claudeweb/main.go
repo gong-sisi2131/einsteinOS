@@ -113,6 +113,8 @@ func main() {
 	}
 	clocks := claudeweb.NewClient(claudeweb.ClientConfig{BaseURL: cfg.baseURL, OrgID: cfg.orgID, Cookie: cfg.cookie})
 	claudeweb.SetAccountsFile(os.Getenv("CLAUDE_WEB_ACCOUNTS"), accountsBind)
+	// new conversations are started where the run's model has quota, from the start
+	claudeweb.SetRunModel(cfg.modelName)
 	// each account but the first is asked once, so its quota window runs while the first's is used
 	clocks.StartAccountClocks(cfg.modelName, cfg.effort)
 

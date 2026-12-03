@@ -752,3 +752,46 @@ func TestEachAccountsRequestsGoThroughItsOwnWindow(t *testing.T) {
 		t.Fatalf("the second account waited for the first's window")
 	}
 }
+
+// 12/03 11:05:42 the run's first conversation, before the PR's steps, was started in 36fe9383 with
+// model "" although its sonnet was spent until 13:20: with the run's model known from the start, a
+// new conversation goes where that model's quota is not spent
+func TestTheRunsModelDecidesWhereTheFirstConversationGoes(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	allAccounts.spend("orgA", "claude-sonnet-4-6", time.Now().Add(2*time.Hour))
+	SetRunModel("claude-sonnet-4-6")
+	if _, org, _, m := allAccounts.forNew(); org != "orgB" || m != "claude-sonnet-4-6" {
+		t.Fatalf("%s %q", org, m)
+	}
+}
+
+// 12/03 11:05:42 the person's file held two accounts, the run was started with a third no longer
+// signed in, and its first conversation, before the PR's steps, was kept with model "" so the
+// sonnet spent on that account was not read: the run's account not in the file starts no
+// conversation, and before the PR's steps a new one is kept with the run's model
+func TestOnlyTheFilesAccountsStartConversationsWithTheRunsModel(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n\nexport CLAUDE_WEB_COOKIE='c=3'\nexport CLAUDE_WEB_ORG_ID='orgC'\n"), 0o600)
+	NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	SetRunModel("claude-sonnet-4-6")
+	a := allAccounts
+	a.spend("orgB", "claude-sonnet-4-6", time.Now().Add(2*time.Hour))
+	if _, org, _, m := a.forNew(); org != "orgC" || m != "claude-sonnet-4-6" {
+		t.Fatalf("%s %q", org, m)
+	}
+	// a file that cannot be read keeps what was read before: orgA stays out
+	os.WriteFile(f, nil, 0o600)
+	if _, org, _, _ := a.forNew(); org == "orgA" {
+		t.Fatalf("the run's account came back with an empty save")
+	}
+}
