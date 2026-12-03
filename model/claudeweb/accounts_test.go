@@ -688,3 +688,34 @@ func TestARefusalOfThePreferredModelMovesTheConversationToTheAccountsModel(t *te
 		t.Fatalf("a conversation with no model of its own moved")
 	}
 }
+
+// the files of a new conversation are uploaded before its first send: they go to the account the
+// conversation is then started in, with no account asked first whether it holds it
+func TestANewConversationsFilesGoToTheAccountItIsStartedIn(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+strings.Split(r.URL.Path, "/")[3]+" "+r.Header.Get("Cookie"))
+		mu.Unlock()
+		io.WriteString(w, `{"file_uuid":"u1"}`)
+	}))
+	defer srv.Close()
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	allAccounts.spend("orgA", "", time.Now().Add(time.Hour))
+	c.UploadFile("8888-new", "theory.md", []byte("x"))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "POST orgB b=2" {
+		t.Fatalf("%q", seen)
+	}
+	if _, org, _ := c.account("8888-new"); org != "orgB" {
+		t.Fatalf("kept as %s", org)
+	}
+}

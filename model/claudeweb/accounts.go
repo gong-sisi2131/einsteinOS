@@ -715,3 +715,20 @@ func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
 	a.setModel(convID, next)
 	return next, true
 }
+
+// startIn keeps a conversation not yet made — its id made here, its first send or the files
+// uploaded before it to come — as the account and model a new conversation is started in, when
+// no account is kept for it. 12/03 the files of a new conversation were uploaded before its first
+// send kept it, each account asked first whether it held the conversation, and the upload sent
+// with the first account while the conversation was then started in another.
+func (c *Client) startIn(convID string) {
+	if _, bound := c.acc.candidates(convID); bound {
+		return
+	}
+	_, org, _, mdl := c.acc.forNew()
+	c.acc.bind(convID, org)
+	if mdl != "" {
+		c.acc.setModel(convID, mdl)
+	}
+	log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org, mdl)
+}

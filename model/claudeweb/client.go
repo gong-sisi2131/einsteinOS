@@ -62,14 +62,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 	// the send that creates the conversation (its id made here, RunConversation) goes to the
 	// account a new conversation is started on, and the conversation is kept as that account's
 	if req != nil && req.CreateConversationParams != nil {
-		if _, bound := c.acc.candidates(convID); !bound {
-			_, org, _, mdl := c.acc.forNew()
-			c.acc.bind(convID, org)
-			if mdl != "" {
-				c.acc.setModel(convID, mdl)
-			}
-			log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org, mdl)
-		}
+		c.startIn(convID)
 	}
 	effort := ""
 	if req != nil {

@@ -30,6 +30,8 @@ var localUploadsDir = "/mnt/user-data/uploads"
 // UploadFile uploads data as name to conversation convID and returns the id to list in the
 // completion's "files".
 func (c *Client) UploadFile(convID, name string, data []byte) (string, error) {
+	// the files are uploaded before the conversation's first send: it is started in its account now
+	c.startIn(convID)
 	base, orgID, cookie := c.account(convID)
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
