@@ -17,7 +17,8 @@ func TestTheEndToEndRunIsMeasuredWhileOnlyThePortsBookkeepingFails(t *testing.T)
 	old := e2ePreviewRun
 	e2ePreviewRun = func(ws, unitID string) EvalBenchRun {
 		runs++
-		return EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: 3.5, Unit: "tok/s"}}, PromptIDs: []int{1, 2}, GeneratedIDs: []int{3, 4, 5}}
+		return EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: 3.5, Unit: "tok/s"}}, PromptIDs: []int{1, 2}, GeneratedIDs: []int{3, 4, 5},
+			ModelBytes: 72 << 30, Loaders: []E2ELoader{{PID: 1, TookBytes: 71 << 30}, {PID: 2}}}
 	}
 	defer func() { e2ePreviewRun = old }()
 	e2ePreviewMu.Lock()
@@ -26,7 +27,7 @@ func TestTheEndToEndRunIsMeasuredWhileOnlyThePortsBookkeepingFails(t *testing.T)
 	res := VerifyResult{Compile: "pass", Smoke: "pass", Gates: []string{"kernel_unported", "kernel_copied"}}
 	got := e2ePreview(t.TempDir(), "uint", res)
 	if !strings.Contains(got, "[THE END-TO-END RUN, MEASURED WHILE kernel_unported, kernel_copied FAIL") ||
-		!strings.Contains(got, "3.5 tok/s, measured by the kernel; prompt 2 token(s), generated 3") || runs != 1 {
+		!strings.Contains(got, ".einsteinOS/verify/uint/e2e.sh ran 0s; the most of the model a process of it took in: 71.00 GiB of 72.00 GiB\n3.5 tok/s, measured by the kernel; prompt 2 token(s), generated 3") || runs != 1 {
 		t.Fatalf("%q runs=%d", got, runs)
 	}
 	if again := e2ePreview(t.TempDir(), "uint", res); again != "" || runs != 1 {

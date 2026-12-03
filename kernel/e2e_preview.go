@@ -36,6 +36,8 @@ const (
 	e2ePreviewHead = "[THE END-TO-END RUN, MEASURED WHILE "
 	// %[1]g the rate, %[2]s its unit, %[3]d prompt tokens, %[4]d generated tokens
 	e2ePreviewRateFmt = "%[1]g %[2]s, measured by the kernel; prompt %[3]d token(s), generated %[4]d"
+	// %[1]s the script, %[2]s how long it ran, %[3]s the most a process took in, %[4]s the model's size
+	e2ePreviewSpanFmt = "%[1]s ran %[2]s; the most of the model a process of it took in: %[3]s of %[4]s\n"
 	// %[1]s the first gate of the evaluation the run would fail, %[2]s its text
 	e2ePreviewGateFmt = "no rate measured; the evaluation would fail %[1]s: %[2]s"
 )
@@ -59,14 +61,23 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	}
 	e2ePreviewLast[unitID] = time.Now()
 	e2ePreviewMu.Unlock()
+	started := time.Now()
 	br := e2ePreviewRun(ws, unitID)
-	measured := ""
-	for _, m := range br.Metrics {
-		if m.Label == e2eMeasuredLabel {
-			measured = fmt.Sprintf(e2ePreviewRateFmt, m.Value, m.Unit, len(br.PromptIDs), len(br.GeneratedIDs))
+	took := int64(0)
+	for _, l := range br.Loaders {
+		if l.TookBytes > took {
+			took = l.TookBytes
 		}
 	}
-	if measured == "" {
+	// how long the run took and the most of the model a process of it took in: 12/03 05:55:00 the
+	// run of e2e.sh took 3 seconds and no process of it read a byte of the model's 66.97 GiB
+	measured := fmt.Sprintf(e2ePreviewSpanFmt, devE2EScript(unitID), time.Since(started).Round(time.Second), gib(took), gib(br.ModelBytes))
+	for _, m := range br.Metrics {
+		if m.Label == e2eMeasuredLabel {
+			measured += fmt.Sprintf(e2ePreviewRateFmt, m.Value, m.Unit, len(br.PromptIDs), len(br.GeneratedIDs))
+		}
+	}
+	if !strings.Contains(measured, "measured by the kernel") {
 		perUnit := e2eUsedPortKernels(ws, unitID)
 		for _, g := range []func() (string, string){
 			func() (string, string) { return e2eGate(br) },
@@ -75,13 +86,13 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 			func() (string, string) { return e2eRateGate(br) },
 		} {
 			if k, t := g(); k != "" {
-				measured = fmt.Sprintf(e2ePreviewGateFmt, k, t)
+				measured += fmt.Sprintf(e2ePreviewGateFmt, k, t)
 				break
 			}
 		}
 	}
-	if measured == "" {
-		measured = "no rate measured"
+	if !strings.Contains(measured, "measured by the kernel") && !strings.Contains(measured, "the evaluation would fail") {
+		measured += "no rate measured"
 	}
 	// whether the port's counterpart of the reference's rate program ran at all, as the evaluation
 	// says it (eval_integration.go): 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the
