@@ -188,8 +188,15 @@ func (a *webAccounts) forNew() (base, org, cookie string) {
 	return w.base, w.org, w.cookie
 }
 
-// account: convID's account, its proxy's URL the client's when the account names none.
+// account: convID's account, its proxy's URL the client's when the account names none. A
+// conversation whose account is not kept — created before bindings were kept, or before the
+// accounts were changed — is first looked for in each account (readConversation keeps the one
+// that has it), so its completions, upload, files, status and stop do not go with an account
+// that has no right to it.
 func (c *Client) account(convID string) (base, org, cookie string) {
+	if accs, bound := c.acc.candidates(convID); !bound && len(accs) > 1 && convID != "" {
+		c.readConversation(convID, "rendering_mode=messages&consistency=eventual", "find-account")
+	}
 	base, org, cookie = c.acc.of(convID)
 	if base == "" {
 		base = c.baseURL

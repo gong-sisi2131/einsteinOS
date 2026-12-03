@@ -226,3 +226,42 @@ func TestAConversationIsReadFromTheAccountThatHasIt(t *testing.T) {
 		t.Fatalf("%q %v", text, err)
 	}
 }
+
+// the account switched between runs: a conversation of the second account, its account not kept,
+// is continued, stopped and uploaded to with the second account's organization and cookie — the
+// first's has no right to it
+func TestAnUnkeptConversationIsSentWithTheAccountThatHasIt(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen[r.Method+" "+r.URL.Path] = r.Header.Get("Cookie")
+		mu.Unlock()
+		if r.Method == http.MethodGet && !(strings.Contains(r.URL.Path, "/orgB/") && r.Header.Get("Cookie") == "b=2") {
+			io.WriteString(w, "<html><title>登录</title></html>")
+			return
+		}
+		io.WriteString(w, `{"chat_messages":[]}`)
+	}))
+	defer srv.Close()
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.StopResponse("cccc2222-old")
+	c.UploadFile("cccc2222-old", "f.md", []byte("x"))
+	mu.Lock()
+	defer mu.Unlock()
+	if seen["POST /api/organizations/orgB/chat_conversations/cccc2222-old/stop_response"] != "b=2" ||
+		seen["POST /api/organizations/orgB/conversations/cccc2222-old/wiggle/upload-file"] != "b=2" {
+		t.Fatalf("%q", seen)
+	}
+	for k := range seen {
+		if strings.HasPrefix(k, "POST /api/organizations/orgA/") {
+			t.Fatalf("sent with the account that has no right to it: %s", k)
+		}
+	}
+}
