@@ -677,3 +677,36 @@ func (a *webAccounts) saveSpent() {
 
 // %[1]d accounts, %[2]s the file
 const quotaReadLogFmt = "claudeweb: the spent quotas of %[1]d account(s) read from %[2]s — new conversations start where quota is"
+
+// %[1]s the conversation, %[2]s the model it is sent with now
+const refusalModelSwitchFmt = "claudeweb: conversation %[1]s: the preferred model refused its message with nothing said — the message is sent again with %[2]s"
+
+// ModelAfterRefusal: for a conversation sent with the preferred model whose round was refused with
+// nothing said (stop_reason "refusal"), the account's next model with quota, the conversation sent
+// with it from now on; false for any other conversation. 12/03 06:35:34 to 06:36:09 opus refused,
+// with an empty answer, the first message of six conversations of dev_fix_17 in a row, each
+// ended after its text rounds, and the attempt was verified having written nothing.
+func (c *Client) ModelAfterRefusal(convID string) (string, bool) {
+	a := c.acc
+	a.mu.Lock()
+	cur := a.model[convID]
+	w := a.byOrg(a.conv[convID])
+	if cur == "" || cur != a.prefer || w == nil {
+		a.mu.Unlock()
+		return "", false
+	}
+	now := time.Now()
+	next := ""
+	for _, m := range a.models(w) {
+		if m != cur && m != "" && !w.spentUntil(m).After(now) {
+			next = m
+			break
+		}
+	}
+	a.mu.Unlock()
+	if next == "" {
+		return "", false
+	}
+	a.setModel(convID, next)
+	return next, true
+}

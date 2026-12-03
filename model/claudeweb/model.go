@@ -1064,6 +1064,17 @@ rounds:
 			log.Printf("claudeweb: empty stop_reason %d times, giving up", st.consecutiveContinues)
 		}
 
+		// a refusal with nothing in it from the preferred model: the conversation is sent the same
+		// message again with its account's own model (accounts.go)
+		if stopReason == "refusal" && len(collectedTools) == 0 && textBuf.Len() == 0 && convID != "" {
+			if next, ok := m.client.ModelAfterRefusal(convID); ok {
+				log.Printf(refusalModelSwitchFmt, truncate(convID, 8), next)
+				webReq.CreateConversationParams = nil
+				round--
+				continue
+			}
+		}
+
 		if len(collectedTools) == 0 {
 			text := textBuf.String()
 			if text == "" {

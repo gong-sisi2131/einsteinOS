@@ -660,3 +660,31 @@ func TestAConversationNotYetMadeGoesToTheOtherAccountsOpus(t *testing.T) {
 		t.Fatalf("kept in %s", org)
 	}
 }
+
+// 12/03 06:35 opus refused six conversations' first message with nothing said: such a
+// conversation is sent with its account's own model from then on; one not on the preferred model,
+// or an account with no other model, is not
+func TestARefusalOfThePreferredModelMovesTheConversationToTheAccountsModel(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	c := NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	allAccounts.bind("r1", "orgA")
+	allAccounts.setModel("r1", "claude-opus-5-5")
+	if m, ok := c.ModelAfterRefusal("r1"); !ok || m != "claude-sonnet-4-6" {
+		t.Fatalf("%s %v", m, ok)
+	}
+	req := &CompletionRequest{Model: "claude-opus-5-5", Effort: "high"}
+	allAccounts.applyModel("r1", req, "high")
+	if req.Model != "claude-sonnet-4-6" || req.Effort != "high" {
+		t.Fatalf("%+v", req)
+	}
+	if _, ok := c.ModelAfterRefusal("r1"); ok {
+		t.Fatalf("moved again from the account's own model")
+	}
+	allAccounts.bind("r2", "orgA")
+	if _, ok := c.ModelAfterRefusal("r2"); ok {
+		t.Fatalf("a conversation with no model of its own moved")
+	}
+}
