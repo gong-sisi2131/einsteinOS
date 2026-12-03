@@ -73,7 +73,7 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 			func() (string, string) { return e2eRateGate(br) },
 		} {
 			if k, t := g(); k != "" {
-				measured = fmt.Sprintf(e2ePreviewGateFmt, k, truncStr(t, 1500))
+				measured = fmt.Sprintf(e2ePreviewGateFmt, k, t)
 				break
 			}
 		}
@@ -81,6 +81,10 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	if measured == "" {
 		measured = "no rate measured"
 	}
+	// whether the port's counterpart of the reference's rate program ran at all, as the evaluation
+	// says it (eval_integration.go): 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the
+	// third of its processes, and said nothing of src/driver/generate_cli.cpp
+	measured += e2eRateCounterpartText(ws, integrationRatePrograms(unitID), br)
 	gates := strings.Join(res.Gates, ", ")
 	log.Printf(e2ePreviewLogFmt, unitID, gates, truncStr(measured, 400))
 	return fmt.Sprintf(e2ePreviewTextFmt, gates, measured)

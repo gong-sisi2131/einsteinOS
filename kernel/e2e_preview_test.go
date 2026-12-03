@@ -48,3 +48,30 @@ func TestTheEndToEndRunIsMeasuredWhileOnlyThePortsBookkeepingFails(t *testing.T)
 		t.Fatalf("a unit with no evaluation measured: %q", p)
 	}
 }
+
+// 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the third process it listed: the
+// first gate's text is given whole, and the port's counterpart of the reference's rate program is
+// said when no process of the run ran it
+func TestTheEndToEndRunsTextIsWholeAndNamesTheRateProgramNotRun(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{".einsteinOS/port/uint.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n"})
+	RegisterIntegrationEval("uint", func(string, []EvalBench) (string, string) { return "", "" })
+	defer UnregisterIntegrationEval("uint")
+	RegisterIntegrationRatePrograms("uint", []RateProgram{{Target: "strata", Sources: []string{"src/program/generate.cpp"}}})
+	defer RegisterIntegrationRatePrograms("uint", nil)
+	long := strings.Repeat("pid 1 /tmp/x/build/kv_q8_parity: the port's: true; model weight files 0; ", 60)
+	old := e2ePreviewRun
+	e2ePreviewRun = func(ws, unitID string) EvalBenchRun {
+		return EvalBenchRun{Tail: long, Programs: map[string]string{"/tmp/x/build/kv_q8_parity": "abc"}}
+	}
+	defer func() { e2ePreviewRun = old }()
+	e2ePreviewMu.Lock()
+	delete(e2ePreviewLast, "uint")
+	e2ePreviewMu.Unlock()
+	got := e2ePreview(ws, "uint", VerifyResult{Compile: "pass", Smoke: "pass", Gates: []string{"kernel_unported"}})
+	if !strings.Contains(got, "src/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module strata") ||
+		!strings.Contains(got, "ran as no executable of the run's processes; the workspace's executables they ran: kv_q8_parity") ||
+		strings.Contains(got, "...") && len(got) < 2000 {
+		t.Fatalf("%q", got)
+	}
+}
