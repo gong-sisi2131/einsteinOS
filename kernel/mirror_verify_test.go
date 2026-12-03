@@ -257,3 +257,37 @@ func TestACommandRedefiningAFileScopeVariableIsWrittenBack(t *testing.T) {
 		t.Fatalf("written back: %q", b)
 	}
 }
+
+// 12/03 05:55:01 the end-to-end run, measured while only kernel_unported and kernel_copied failed,
+// sat after kernel_copied's text, and a part whose files no gate named was given none of it: each
+// part is given the run's heading and verdict, and the run whole when it names one of its files
+func TestThePartsAreGivenTheEndToEndRun(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	defer registerMirrorVerify("uint", nil)
+	dir := t.TempDir()
+	registerMirrorVerify("uint", func() (bool, string) { return false, "" })
+	noteMirrorConv("uint", dir, "8c680f2c", "")
+	noteMirrorConv("uint", dir, "6c9da839", "generate_driver: decode loop")
+	noteMirrorConv("uint", dir, "0d21b174", "weight_loader: loads")
+	noteMirrorPartFiles("uint", map[string][]string{"generate_driver": {"src/driver/generate_cli.cpp"}, "weight_loader": {"src/core/weights.cpp"}})
+	report := "compile=pass smoke=pass gate=kernel_unported\n" +
+		"kernel_unported: 1 file(s): src/ix_gdn.cu (gdn_step_kernel)\n" +
+		"kernel_copied: src/ix_shared_expert.cu _ilu_scale_kernel\n" +
+		e2ePreviewHead + "kernel_unported, kernel_copied FAIL — the unit does not pass on it]\n" +
+		"no rate measured; the evaluation would fail integration_e2e_loader_not_port: no process of the port took in the weights\n" +
+		"  pid 7723 build/ref-device: took in 0.00 GiB\n" +
+		"src/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module strata, ran as no executable of the run's processes\n" +
+		"the 3 file(s) this was run on, the only ones the kernel has from you:\na\nb\nc\n"
+	noteMirrorVerifyGates("uint", []string{"kernel_unported", "kernel_copied"})
+	mirrorVerifyShare("uint", report)
+	drv := MirrorCommand("6c9da839", func() string { return "" })
+	if !strings.Contains(drv, "pid 7723 build/ref-device") || !strings.Contains(drv, "src/driver/generate_cli.cpp, in the port the counterpart") || strings.Contains(drv, "src/ix_gdn.cu") {
+		t.Fatalf("generate_driver: %q", drv)
+	}
+	wl := MirrorCommand("0d21b174", func() string { return "" })
+	if !strings.Contains(wl, e2ePreviewHead) || !strings.Contains(wl, "no rate measured; the evaluation would fail integration_e2e_loader_not_port") || strings.Contains(wl, "pid 7723") ||
+		!strings.HasSuffix(wl, "the 3 file(s) this was run on, the only ones the kernel has from you:\na\nb\nc\n") {
+		t.Fatalf("weight_loader: %q", wl)
+	}
+}

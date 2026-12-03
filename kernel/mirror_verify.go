@@ -183,6 +183,25 @@ func mirrorVerifyPartNews(unitID, conv string, files []string) string {
 	if loc := mirrorVerifyTailRe.FindStringIndex(report); loc != nil {
 		report, tail = report[:loc[0]], report[loc[0]:]
 	}
+	// the end-to-end run measured with the gates (e2e_preview.go) is no gate's text: a part is given
+	// it whole when it names one of the part's files, else its heading and verdict
+	run := ""
+	if i := strings.Index(report, e2ePreviewHead); i >= 0 {
+		report, run = report[:i], report[i:]
+		named := false
+		for _, f := range files {
+			if strings.Contains(run, f) {
+				named = true
+				break
+			}
+		}
+		if !named {
+			head, rest, _ := strings.Cut(run, "\n")
+			verdict, _, _ := strings.Cut(rest, "\n")
+			run = head + "\n" + verdict + "\n"
+		}
+		tail = run + tail
+	}
 	parts := gatesParts(report, kinds)
 	if len(parts) < 2 {
 		return report + tail

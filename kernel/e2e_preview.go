@@ -31,7 +31,9 @@ const (
 	// %[1]s the unit, %[2]s the gates failing, %[3]s what the run measured
 	e2ePreviewLogFmt = "dev_verify: unit %[1]s: end-to-end run measured while %[2]s fail — the unit does not pass on it: %[3]s"
 	// %[1]s the gates failing, %[2]s what the run measured
-	e2ePreviewTextFmt = "[THE END-TO-END RUN, MEASURED WHILE %[1]s FAIL — the unit does not pass on it]\n%[2]s"
+	e2ePreviewTextFmt = e2ePreviewHead + "%[1]s FAIL — the unit does not pass on it]\n%[2]s"
+	// e2ePreviewHead: where the run's text begins in a report
+	e2ePreviewHead = "[THE END-TO-END RUN, MEASURED WHILE "
 	// %[1]g the rate, %[2]s its unit, %[3]d prompt tokens, %[4]d generated tokens
 	e2ePreviewRateFmt = "%[1]g %[2]s, measured by the kernel; prompt %[3]d token(s), generated %[4]d"
 	// %[1]s the first gate of the evaluation the run would fail, %[2]s its text
