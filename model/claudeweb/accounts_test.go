@@ -311,3 +311,46 @@ func TestTheSendCreatingAConversationGoesToTheTurnsAccount(t *testing.T) {
 		t.Fatalf("kept as %s", org)
 	}
 }
+
+// the other account's quota window is started by one question at the start, in a conversation of
+// its own; the first account is not asked, and the kernel's conversations go on to the first
+func TestEachAccountButTheFirstIsAskedOnceToStartItsWindow(t *testing.T) {
+	asked := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/completion") {
+			b, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(b), `"create_conversation_params"`) {
+				asked <- strings.Split(r.URL.Path, "/")[3] + " " + r.Header.Get("Cookie")
+			}
+		}
+		io.WriteString(w, "event: message_stop\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Minute)
+	t.Cleanup(func() { apiWin = oldWin })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.StartAccountClocks("m", "medium")
+	select {
+	case got := <-asked:
+		if got != "orgB b=2" {
+			t.Fatalf("asked %s", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the other account was not asked")
+	}
+	select {
+	case got := <-asked:
+		t.Fatalf("asked again: %s", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, org, _ := allAccounts.forNew(); org != "orgA" {
+		t.Fatalf("the kernel's next conversation goes to %s", org)
+	}
+}

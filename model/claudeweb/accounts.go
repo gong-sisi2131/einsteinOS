@@ -367,3 +367,45 @@ func (c *Client) readConversation(convID, query, what string) ([]byte, error) {
 
 // %[1]s the conversation, %[2]s the account it is started in
 const newConvAccountFmt = "claudeweb: conversation %[1]s is started in account %[2]s"
+
+// %[1]s the account, %[2]s the conversation
+const accountClockLogFmt = "claudeweb: account %[1]s: conversation %[2]s asked once, so the account's quota window starts now and comes back the sooner when the first account's is spent"
+
+// accountClockPrompt: what the one question to an account that is not the first asks.
+const accountClockPrompt = "hi"
+
+// StartAccountClocks asks one question, in a conversation of its own, of each account but the
+// first, so its quota window is running when the first account's is spent; the kernel's
+// conversations still go to the first account whose quota is not spent. 12/03 the person: the
+// first account's three hours are enough to fill several conversations, and one conversation
+// opened on the other account to start its count is all the turn-taking needs.
+func (c *Client) StartAccountClocks(modelName, effort string) {
+	c.acc.mu.Lock()
+	var rest []webAccount
+	for i, w := range c.acc.list {
+		if i > 0 {
+			rest = append(rest, *w)
+		}
+	}
+	c.acc.mu.Unlock()
+	for _, w := range rest {
+		w := w
+		go func() {
+			conv := generateUUID()
+			c.acc.bind(conv, w.org)
+			body, err := c.Completion(conv, &CompletionRequest{
+				Prompt: accountClockPrompt, Model: modelName, Effort: effort, Timezone: "Asia/Shanghai",
+				Tools: []WebTool{}, Attachments: []json.RawMessage{}, Files: []json.RawMessage{}, SyncSources: []json.RawMessage{},
+				RenderingMode:            "messages",
+				CreateConversationParams: &CreateConversationParams{Model: modelName, IncludeConversationPreferences: true},
+			})
+			if err != nil {
+				log.Printf("claudeweb: account %s: its quota window's question was not answered (%v)", w.org, err)
+				return
+			}
+			io.Copy(io.Discard, body)
+			body.Close()
+			log.Printf(accountClockLogFmt, w.org, conv)
+		}()
+	}
+}
