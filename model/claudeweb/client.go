@@ -301,29 +301,13 @@ func (c *Client) CreateConversation(name, modelName string) (string, error) {
 }
 
 func (c *Client) DownloadConversation(convID string) (string, error) {
-	base, orgID, cookie := c.account(convID)
 	// tree=True: return the full message tree, not just the last leaf.
 	// rendering_mode=messages: raw message format with tool_use/tool_result.
 	// render_all_tools=true: include tool_use input (create_file file_text).
 	// consistency=strong: don't return stale cache if remote just wrote.
-	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong",
-		base, orgID, convID)
-	req, err := http.NewRequest("GET", url, nil)
+	body, err := c.readConversation(convID, "tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong", "download")
 	if err != nil {
 		return "", err
-	}
-	req.Header.Set("Cookie", cookie)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("download %s: status %d", convID[:8], resp.StatusCode)
 	}
 
 	var conv struct {
@@ -417,27 +401,7 @@ func (c *Client) DownloadConversation(convID string) (string, error) {
 // DownloadConversationRaw returns the raw JSON body of a conversation.
 // same request as DownloadConversation but no parsing — caller handles it.
 func (c *Client) DownloadConversationRaw(convID string) ([]byte, error) {
-	base, orgID, cookie := c.account(convID)
-	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong",
-		base, orgID, convID)
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Cookie", cookie)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("download-raw %s: status %d", convID[:8], resp.StatusCode)
-	}
-	return body, nil
+	return c.readConversation(convID, "tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong", "download-raw")
 }
 
 // DownloadFile downloads a file from the remote sandbox (create_file outputs).
@@ -595,27 +559,7 @@ func (c *Client) CompletionStatus(convID string) (pending bool, isError bool, er
 // and return_dangling_human_message=true — the parameters the real browser client
 // uses after SSE recovery, which ensures the latest assistant message is included.
 func (c *Client) DownloadConversationEventual(convID string) ([]byte, error) {
-	base, orgID, cookie := c.account(convID)
-	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?tree=True&rendering_mode=messages&render_all_tools=true&consistency=eventual&return_dangling_human_message=true",
-		base, orgID, convID)
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Cookie", cookie)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("download-eventual %s: status %d", convID[:8], resp.StatusCode)
-	}
-	return body, nil
+	return c.readConversation(convID, "tree=True&rendering_mode=messages&render_all_tools=true&consistency=eventual&return_dangling_human_message=true", "download-eventual")
 }
 
 // ProbeConvBusy checks if a remote conversation's code execution environment is busy.

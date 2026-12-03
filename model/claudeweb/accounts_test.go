@@ -190,3 +190,39 @@ func TestAConversationOfASpentAccountEndsWhenAnotherHasQuota(t *testing.T) {
 		t.Fatalf("the next conversation: %s", b)
 	}
 }
+
+// 12/03 01:07:19 the poll of 5f964d88 was answered with a page, "invalid character '<'": a
+// conversation whose account is not kept is read from each account until one answers JSON,
+// which is then kept; an answer that is a page is said with its status, type and title, and
+// is never returned as the conversation
+func TestAConversationIsReadFromTheAccountThatHasIt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/orgB/") && r.Header.Get("Cookie") == "b=2" {
+			io.WriteString(w, `{"model":"m","chat_messages":[{"sender":"assistant","content":[{"type":"text","text":"hi"}]}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, "<!DOCTYPE html><html><head><title>登录 - 车队</title></head><body></body></html>")
+	}))
+	defer srv.Close()
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	raw, err := c.DownloadConversationEventual("5f964d88-old")
+	if err != nil || !strings.Contains(string(raw), "chat_messages") {
+		t.Fatalf("%q %v", raw, err)
+	}
+	if _, org, _ := c.account("5f964d88-old"); org != "orgB" {
+		t.Fatalf("not kept: %s", org)
+	}
+	// a conversation kept in orgA whose answer is a page
+	allAccounts.bind("aaaa1111-x", "orgA")
+	if text, err := c.DownloadConversation("aaaa1111-x"); err == nil || text != "" ||
+		!strings.Contains(err.Error(), "download aaaa1111 in account orgA: status 200, text/html; charset=utf-8, not JSON: \"<title>登录 - 车队\"") {
+		t.Fatalf("%q %v", text, err)
+	}
+}

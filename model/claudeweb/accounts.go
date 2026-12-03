@@ -1,8 +1,12 @@
 package claudeweb
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -276,4 +280,80 @@ type AccountSpentError struct {
 
 func (e *AccountSpentError) Error() string {
 	return "account " + e.Org + " quota spent for " + e.Wait.Truncate(time.Second).String() + ", another account has quota: " + truncBody([]byte(e.Body))
+}
+
+// candidates: the accounts to read convID with — its own when its binding is kept; else every
+// account, the first first, since a conversation created before its binding was kept (or before
+// the accounts changed) may be in any of them.
+func (a *webAccounts) candidates(convID string) (out []webAccount, bound bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if w := a.byOrg(a.conv[convID]); w != nil {
+		return []webAccount{*w}, true
+	}
+	for _, w := range a.list {
+		out = append(out, *w)
+	}
+	return out, false
+}
+
+// %[1]s what was read, %[2]s the conversation, %[3]s the account, %[4]d status, %[5]s content
+// type, %[6]q the body's start
+const convNotJSONFmt = "%[1]s %[2]s in account %[3]s: status %[4]d, %[5]s, not JSON: %[6]q"
+
+// titleRe: a page's title, for an answer that is a page and not the conversation.
+var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+// readConversation GETs the conversation with query from its account — or, its account not
+// kept, from each account until one answers with JSON, which is then kept as its account — and
+// says, for an answer that is not JSON, its status, content type and the page's title. 12/03
+// 01:07:19 the poll of 5f964d88 was answered with a page, read as "parse conversation: invalid
+// character '<' looking for beginning of value", and nothing said what page or from which account.
+func (c *Client) readConversation(convID, query, what string) ([]byte, error) {
+	accs, bound := c.acc.candidates(convID)
+	var lastErr error
+	for _, w := range accs {
+		base := w.base
+		if base == "" {
+			base = c.baseURL
+		}
+		url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?%s", base, w.org, convID, query)
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Cookie", w.cookie)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		t := bytes.TrimSpace(body)
+		if resp.StatusCode == 200 && len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+			if !bound {
+				c.acc.bind(convID, w.org)
+			}
+			return body, nil
+		}
+		start := string(t)
+		if m := titleRe.FindStringSubmatch(start); m != nil {
+			start = "<title>" + strings.TrimSpace(m[1])
+		}
+		if len(start) > 160 {
+			start = start[:160]
+		}
+		if resp.StatusCode != 200 && len(t) > 0 && t[0] == '{' {
+			lastErr = fmt.Errorf("%s %s: status %d", what, convID[:min(8, len(convID))], resp.StatusCode)
+			continue
+		}
+		lastErr = fmt.Errorf(convNotJSONFmt, what, convID[:min(8, len(convID))], w.org, resp.StatusCode, resp.Header.Get("Content-Type"), start)
+		log.Printf("claudeweb: %v", lastErr)
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("%s %s: no account to read it with", what, convID)
+	}
+	return nil, lastErr
 }
