@@ -59,6 +59,15 @@ func NewClient(cfg ClientConfig) *Client {
 // Completion sends a completion request and returns the raw SSE response body.
 // The caller is responsible for closing the body.
 func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadCloser, error) {
+	// the send that creates the conversation (its id made here, RunConversation) goes to the
+	// account a new conversation is started on, and the conversation is kept as that account's
+	if req != nil && req.CreateConversationParams != nil {
+		if _, bound := c.acc.candidates(convID); !bound {
+			_, org, _ := c.acc.forNew()
+			c.acc.bind(convID, org)
+			log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org)
+		}
+	}
 	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
 		base, orgID, convID)
@@ -252,6 +261,11 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 
 func (c *Client) CreateConversation(name, modelName string) (string, error) {
 	base, orgID, cookie := c.newAccount()
+	return c.createIn(base, orgID, cookie, name, modelName)
+}
+
+// createIn creates a conversation in the account of orgID and keeps it as the conversation's.
+func (c *Client) createIn(base, orgID, cookie, name, modelName string) (string, error) {
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations",
 		base, orgID)
 

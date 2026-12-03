@@ -364,3 +364,6 @@ func (c *Client) readConversation(convID, query, what string) ([]byte, error) {
 	}
 	return nil, lastErr
 }
+
+// %[1]s the conversation, %[2]s the account it is started in
+const newConvAccountFmt = "claudeweb: conversation %[1]s is started in account %[2]s"

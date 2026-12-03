@@ -265,3 +265,49 @@ func TestAnUnkeptConversationIsSentWithTheAccountThatHasIt(t *testing.T) {
 		}
 	}
 }
+
+// a conversation is created by its first send, its id made here (RunConversation): that send goes
+// to the account new conversations are started on — not the first account always, and with no
+// account asked whether it has the conversation — and the conversation is kept as that account's
+func TestTheSendCreatingAConversationGoesToTheTurnsAccount(t *testing.T) {
+	var mu sync.Mutex
+	var gets int
+	posts := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if r.Method == http.MethodGet {
+			gets++
+		} else {
+			posts[r.URL.Path] = r.Header.Get("Cookie")
+		}
+		mu.Unlock()
+		io.WriteString(w, "event: message_stop\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	old := allAccounts
+	allAccounts = &webAccounts{conv: map[string]string{}}
+	t.Cleanup(func() { allAccounts = old })
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Minute)
+	t.Cleanup(func() { apiWin = oldWin })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	allAccounts.spend("orgA", time.Now().Add(3*time.Hour))
+	id := "11112222-new"
+	body, err := c.Completion(id, &CompletionRequest{Prompt: "x", CreateConversationParams: &CreateConversationParams{Model: "m"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, body)
+	body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if posts["/api/organizations/orgB/chat_conversations/11112222-new/completion"] != "b=2" || gets != 0 {
+		t.Fatalf("%q gets=%d", posts, gets)
+	}
+	if _, org, _ := c.account(id); org != "orgB" {
+		t.Fatalf("kept as %s", org)
+	}
+}
