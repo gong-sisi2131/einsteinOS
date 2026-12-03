@@ -307,6 +307,10 @@ func TestAConversationsErrorIsReadFromTheEndOfItsText(t *testing.T) {
 	if why := conversationError("worked\n[API Error] Post \"…/completion\": status 502"); !strings.HasPrefix(why, "[API Error]") {
 		t.Fatalf("%q", why)
 	}
+	// 12/03 19:03:52 the part 558d3e1d ended moved off its model for a refusal
+	if why := conversationError(ModelDowngradeMarker + " the server switched this conversation from claude-opus-5-5 to claude-opus-5"); !strings.HasPrefix(why, ModelDowngradeMarker) {
+		t.Fatalf("%q", why)
+	}
 }
 
 // 11/23 06:29:35 the queued parts were refused "this conversation already started 6 (limit 6)":

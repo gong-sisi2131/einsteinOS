@@ -1006,14 +1006,16 @@ const partsAfterFmt = "dev_from_theorems: integration unit %[1]s: its conversati
 // conversationError: why a conversation ended with the model layer's error exit — its final
 // text from the last error marker on, which doExit writes at the end of it ("" when it did not).
 // 11/23 06:29:25 and 06:45:59 the parts 8f60a081 and 579c0d30 ended so, and a test of the text's
-// start found nothing: the marker is where the conversation's text ends.
+// start found nothing: the marker is where the conversation's text ends. 12/03 19:03:52 the part
+// 558d3e1d (driver_and_port_map) ended moved off its model for a refusal, its text ending with the
+// model downgrade's marker, and was taken as done, its part never started again.
 func conversationError(out string) string {
 	tail := out
 	if len(tail) > conversationErrorTail {
 		tail = tail[len(tail)-conversationErrorTail:]
 	}
 	at := -1
-	for _, m := range []string{"[Error]", "[API Error]"} {
+	for _, m := range []string{"[Error]", "[API Error]", ModelDowngradeMarker} {
 		if i := strings.LastIndex(tail, m); i > at {
 			at = i
 		}
