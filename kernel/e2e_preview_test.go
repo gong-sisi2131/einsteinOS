@@ -53,6 +53,11 @@ func TestTheEndToEndRunIsMeasuredWhileOnlyThePortsBookkeepingFails(t *testing.T)
 	if p := e2ePreview(t.TempDir(), "uint", VerifyResult{Compile: "pass", Smoke: "pass", Gates: []string{"weak_definition"}}); !strings.Contains(p, "MEASURED WHILE weak_definition FAIL") || runs != 2 {
 		t.Fatalf("held by weak_definition alone, not measured: %q runs=%d", p, runs)
 	}
+	// 12/04 12:38:30 the verification was held by lean_unproved alone: the run is measured
+	e2ePreviewLast["uint"] = time.Now().Add(-time.Hour)
+	if p := e2ePreview(t.TempDir(), "uint", VerifyResult{Compile: "pass", Smoke: "pass", Gates: []string{"lean_unproved"}}); !strings.Contains(p, "MEASURED WHILE lean_unproved FAIL") || runs != 3 {
+		t.Fatalf("held by lean_unproved alone, not measured: %q runs=%d", p, runs)
+	}
 }
 
 // 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the third process it listed: the

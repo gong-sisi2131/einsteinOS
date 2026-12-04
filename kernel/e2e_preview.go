@@ -18,7 +18,11 @@ import (
 // weak_definition too: a weak definition links, the program runs, and the run says whether what
 // ran was the port's kernels and the model's weights. 12/04 07:54:20 the unit's verification passed
 // compile and smoke and was held by weak_definition alone, and no run of e2e.sh was measured.
-var e2ePreviewGates = map[string]bool{"kernel_unported": true, "kernel_copied": true, "weak_definition": true}
+// lean_unproved too: a proof of the unit's Lean files that does not check is not what the program
+// runs. 12/04 12:38:30 the unit's verification passed compile and smoke, held by lean_unproved
+// alone (lean/Baloon/MoeForward.lean, lean/Baloon/SuffixDrafter.lean), and no run of e2e.sh was
+// measured.
+var e2ePreviewGates = map[string]bool{"kernel_unported": true, "kernel_copied": true, "weak_definition": true, "lean_unproved": true}
 
 // e2ePreviewEvery: how seldom the run is measured for one unit while those gates fail.
 var e2ePreviewEvery = 30 * time.Minute
