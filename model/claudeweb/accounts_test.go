@@ -885,3 +885,31 @@ func TestARefusalOfThePreferredModelMovesTheConversationToTheRefusalModel(t *tes
 		t.Fatalf("%s %v", m, ok)
 	}
 }
+
+// 12/04 02:04:54 cfc41e07, refused by claude-opus-5-5 and sent on with claude-opus-4-6, was sent
+// back to claude-opus-5-5 when 4-6's quota was spent: a conversation the preferred model refused
+// goes on with another model of the account, never the preferred; one not refused still may
+func TestARefusedConversationIsNotSentBackToThePreferredModel(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	c := NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	allAccounts.bind("r1", "orgA")
+	allAccounts.setModel("r1", "claude-opus-5-5")
+	if m, ok := c.ModelAfterRefusal("r1", ""); !ok || m != "claude-opus-4-6" {
+		t.Fatalf("%s %v", m, ok)
+	}
+	if m, ok := allAccounts.nextModel("orgA", "claude-opus-4-6", "r1"); !ok || m != "claude-sonnet-4-6" {
+		t.Fatalf("%s %v", m, ok)
+	}
+	allAccounts.spend("orgA", "claude-sonnet-4-6", time.Now().Add(time.Hour))
+	if m, ok := allAccounts.nextModel("orgA", "claude-opus-4-6", "r1"); ok {
+		t.Fatalf("sent back to %s", m)
+	}
+	allAccounts.bind("r2", "orgA")
+	allAccounts.setModel("r2", "claude-sonnet-4-6")
+	if m, ok := allAccounts.nextModel("orgA", "claude-sonnet-4-6", "r2"); !ok || m != "claude-opus-5-5" {
+		t.Fatalf("a conversation not refused: %s %v", m, ok)
+	}
+}

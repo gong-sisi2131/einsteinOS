@@ -107,7 +107,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 				return true, all, nil
 			}
 		}
-		if next, ok := c.acc.nextModel(orgID, req.Model); ok {
+		if next, ok := c.acc.nextModel(orgID, req.Model, convID); ok {
 			// another model of the same account has quota: the conversation goes on with it,
 			// keeping all it holds
 			log.Printf(convModelSwitchFmt, convID[:min(8, len(convID))], orgID, req.Model, next)

@@ -40,6 +40,7 @@ type webAccounts struct {
 	// quota of it (SetPreferredModel); runModel: the run's model, an account's when it names none
 	prefer, preferEffort, runModel string
 	model                          map[string]string // conversation -> the model it is sent with
+	refused                        map[string]bool   // conversation -> the preferred model refused it
 	list                           []*webAccount
 	conv                           map[string]string // conversation -> organization
 	file                           string            // CLAUDE_WEB_ACCOUNTS: more accounts, read again when one is spent
@@ -391,7 +392,7 @@ func (a *webAccounts) applyModel(convID string, req *CompletionRequest, effort s
 
 // nextModel: a model of org's account with quota now, after model, for a conversation of it
 // whose model's quota is spent — the conversation is sent on with it, keeping all it holds.
-func (a *webAccounts) nextModel(org, model string) (string, bool) {
+func (a *webAccounts) nextModel(org, model, convID string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	w := a.byOrg(org)
@@ -400,6 +401,12 @@ func (a *webAccounts) nextModel(org, model string) (string, bool) {
 	}
 	now := time.Now()
 	for _, m := range a.models(w) {
+		// never back to the preferred model that refused it: 12/04 02:04:54 cfc41e07 and
+		// de1ea22a, refused by claude-opus-5-5 at 01:38:57 and 01:34:53 and sent on with
+		// claude-opus-4-6, were sent back to claude-opus-5-5 when 4-6's quota was spent
+		if a.refused[convID] && m == a.prefer {
+			continue
+		}
 		if m != model && m != "" && !w.spentUntil(m).After(now) {
 			return m, true
 		}
@@ -739,6 +746,12 @@ func (c *Client) ModelAfterRefusal(convID, suggested string) (string, bool) {
 	next, ok := c.modelAfterRefusal(convID, suggested)
 	if ok {
 		c.acc.setModel(convID, next)
+		c.acc.mu.Lock()
+		if c.acc.refused == nil {
+			c.acc.refused = map[string]bool{}
+		}
+		c.acc.refused[convID] = true
+		c.acc.mu.Unlock()
 	}
 	return next, ok
 }
