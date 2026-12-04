@@ -1466,7 +1466,12 @@ func TestTheUndefinedFunctionsSaidAreThoseOfTheCommandTheBuildStoppedOn(t *testi
 	if got := linkNotTakenIn(dir, tolerated+stopped, build); got != "" {
 		t.Fatalf("a link built before the command the build stopped on, said: %q", got)
 	}
-	if got := linkNotTakenIn(dir, stopped+tolerated, build); !strings.Contains(got, "device_count: defined in src/rt/device.cu") {
-		t.Fatalf("the link the build stopped on, not said: %q", got)
+	// 12/04 06:33:43 the build compiled every test and its output ended on load_main's link after
+	// gdn_layer_parity.cu's compile errors: with a compiler's error, no link is said
+	if got := linkNotTakenIn(dir, stopped+tolerated, build); got != "" {
+		t.Fatalf("a link said beside a compiler's error: %q", got)
+	}
+	if got := linkNotTakenIn(dir, tolerated, build); !strings.Contains(got, "device_count: defined in src/rt/device.cu") {
+		t.Fatalf("a link failing with no compiler's error, not said: %q", got)
 	}
 }

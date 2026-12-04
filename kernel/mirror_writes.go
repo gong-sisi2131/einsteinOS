@@ -2040,6 +2040,13 @@ func (u *mirrorUnit) mirrorFileOf(p string) string {
 // gdn_layer_parity.cu, and the functions said undefined were load_main's, a link built || true
 // before it.
 func lastCommandOut(out string) string {
+	// a compiler's error in the output: no link is the build's failure to be said. 12/04 06:33:43
+	// build.sh compiled every test before it ended, its output ending on load_main's link built
+	// || true after gdn_layer_parity.cu's compile errors, and the functions said undefined were
+	// load_main's again
+	if compilerErrorRe.MatchString(out) {
+		return ""
+	}
 	ls := strings.Split(out, "\n")
 	last := -1
 	for i, l := range ls {
