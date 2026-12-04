@@ -393,6 +393,22 @@ func verifiedFilesText(changed, removed []string) string {
 	return fmt.Sprintf(preVerifyFilesFmt, len(files), strings.Join(shown, "\n"))
 }
 
+// verifiedTree: the mirror's delta as a verification starting now lays it — its files and their
+// digest, taken before the verification runs. 12/04 03:10:12 the unit's conversation wrote the fix
+// of qsa_sublayer_parity.cpp in the second a verification started on the change before it; the
+// digest, taken from the mirror when the build ended at 03:14:16, held the fix, and at 03:14:41
+// the mirror was said to hold the files of the rejected verification, the fix not verified and the
+// conversation told nothing had changed.
+type verifiedTree struct {
+	digest string
+	files  map[string]string
+}
+
+func verifiedTreeOf(mirror string, base fileDigest) verifiedTree {
+	changed, removed, _ := treeDelta(mirror, base)
+	return verifiedTree{digest: deltaDigest(mirror, changed, removed), files: deltaFiles(mirror, changed, removed)}
+}
+
 // deltaDigest identifies the mirror's delta (paths and contents of changed files, removed paths).
 func deltaDigest(mirror string, changed, removed []string) string {
 	h := sha256.New()

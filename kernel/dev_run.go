@@ -602,6 +602,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			unchanged = 0
 			startedAt := time.Now()
 			mapThen, _ := os.ReadFile(filepath.Join(mirror, PortMapPath(unit.ID)))
+			tree := verifiedTreeOf(mirror, base)
 			o := devVerifyOnly(cloneDir, mirror, r.branch, baseRef, unit.ID, r.gpuUsable(), base, r.shown(unit))
 			noteMirrorVerifyGates(unit.ID, o.Result.Gates)
 			if errors.Is(o.Err, errBranchMoved) {
@@ -609,16 +610,17 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				return true, "" // nothing it writes now can be verified: the unit runs again, alone
 			}
 			passed := o.Err == nil && o.Verified && o.Result.Passed()
+			// the mirror as it is now, written while the build ran too: what a rejected tree parks
 			changed, removed, _ := treeDelta(mirror, base)
 			judged := pre.lastJudged()
 			regressed := gatesRegressed(judged, o, string(mapThen), PortMapPath(unit.ID)) +
 				portIncompleteGrew(judged, o, string(mapThen), PortMapPath(unit.ID), r.shown(unit).Symbols) +
 				kernelUnportedGrew(judged, o, string(mapThen), PortMapPath(unit.ID)) +
 				kernelCopiedRowsChanged(judged, o, string(mapThen), PortMapPath(unit.ID))
-			filesNow := deltaFiles(mirror, changed, removed)
+			filesNow := tree.files
 			onMap := gatesPassedOnMap(judged, o, filesNow, string(mapThen), PortMapPath(unit.ID))
 			runs := gateRunsFrom(judged, o, startedAt)
-			pre = &preVerifyResult{ok: passed, digest: deltaDigest(mirror, changed, removed), out: o, portMap: string(mapThen), at: startedAt, judged: judged, files: filesNow, gateRuns: runs}
+			pre = &preVerifyResult{ok: passed, digest: tree.digest, out: o, portMap: string(mapThen), at: startedAt, judged: judged, files: filesNow, gateRuns: runs}
 			still := gatesStillFailing(runs)
 			if still != "" {
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(still), "\n", "; "))

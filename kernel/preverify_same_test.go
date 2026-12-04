@@ -61,3 +61,28 @@ func TestAnUnchangedTreeIsSaidToBeUnchanged(t *testing.T) {
 		t.Error("the rejected verification is repeated instead")
 	}
 }
+
+// 12/04 03:10:12 a fix was written in the second a verification started: the tree a verification
+// is said to have rejected is the one taken before it ran, so the fix written after is not among
+// its files and the mirror holding it is not the rejected verification's
+func TestAChangeWrittenWhileTheBuildRunsIsNotTakenAsVerified(t *testing.T) {
+	mirror := t.TempDir()
+	putTree(t, mirror, map[string]string{"tests/q.cpp": "QP(ql::kQDim);\n", "include/g.hpp": "// geometry\n"})
+	base := fileDigest{}
+	tree := verifiedTreeOf(mirror, base)
+	putTree(t, mirror, map[string]string{"tests/q.cpp": "#include <vector>\nQP(ql::kQDim);\n"})
+	pre := &preVerifyResult{ok: false, digest: tree.digest}
+	changed, removed, err := treeDelta(mirror, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pre.sameRejected(deltaDigest(mirror, changed, removed)) {
+		t.Fatalf("the fix written after the verification began was taken as verified")
+	}
+	if now := deltaFiles(mirror, changed, removed); tree.files["tests/q.cpp"] == "" || tree.files["tests/q.cpp"] == now["tests/q.cpp"] {
+		t.Fatalf("the verified files hold the fix: %q %q", tree.files["tests/q.cpp"], now["tests/q.cpp"])
+	}
+	if !pre.sameRejected(tree.digest) {
+		t.Fatalf("the verified tree itself is not the rejected one")
+	}
+}
