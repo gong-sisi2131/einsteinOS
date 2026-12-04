@@ -1447,3 +1447,26 @@ func TestTheLineAnErrorWasIncludedThroughIsSaidWithWhoPutItIn(t *testing.T) {
 		t.Fatal("an include leading to a warning, said")
 	}
 }
+
+// 12/04 05:22:28 build.sh stopped compiling gdn_layer_parity.cu, and the functions said undefined
+// were load_main's, a link built || true before it: the linker's undefined functions are read from
+// the command the output ends on only
+func TestTheUndefinedFunctionsSaidAreThoseOfTheCommandTheBuildStoppedOn(t *testing.T) {
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"src/rt/device.cu": "namespace baloon {\nnamespace rt {\nint device_count() {\n  return 1;\n}\n}  // namespace rt\n}  // namespace baloon\n",
+	})
+	tolerated := "[host] load_main\n/usr/bin/ld: /tmp/load_main-3a02f7.o: in function `main':\n" +
+		"load_main.cpp:(.text+0x3f5): undefined reference to `baloon::rt::device_count()'\n" +
+		"clang-16: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+	stopped := "[cuda] tests/k39_integration/gdn_layer_parity.cu\n" +
+		"tests/k39_integration/gdn_layer_parity.cu:223:20: error: use of undeclared identifier 'mv'\n" +
+		"1 error generated when compiling for ivcore10.\n"
+	build := ProcTrace{Cmdlines: []string{"clang++ /tmp/load_main-3a02f7.o -o /tmp/v/build/load_main"}}
+	if got := linkNotTakenIn(dir, tolerated+stopped, build); got != "" {
+		t.Fatalf("a link built before the command the build stopped on, said: %q", got)
+	}
+	if got := linkNotTakenIn(dir, stopped+tolerated, build); !strings.Contains(got, "device_count: defined in src/rt/device.cu") {
+		t.Fatalf("the link the build stopped on, not said: %q", got)
+	}
+}

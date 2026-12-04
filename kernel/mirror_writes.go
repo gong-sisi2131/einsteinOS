@@ -1786,7 +1786,7 @@ func linkLostDefinitions(unitID, out string) string {
 		return ""
 	}
 	want := map[string]bool{}
-	for _, m := range linkUndefinedRe.FindAllStringSubmatch(out, -1) {
+	for _, m := range linkUndefinedRe.FindAllStringSubmatch(lastCommandOut(out), -1) {
 		name := m[1]
 		if i := strings.Index(name, "("); i >= 0 {
 			name = name[:i]
@@ -1856,7 +1856,7 @@ func linkNotTakenIn(mirror, out string, build ProcTrace) string {
 		return ""
 	}
 	want := map[string]string{} // function -> the object the linker failed in
-	ls := strings.Split(out, "\n")
+	ls := strings.Split(lastCommandOut(out), "\n")
 	obj := ""
 	for _, l := range ls {
 		if m := compileErrObjectRe.FindStringSubmatch(l); m != nil {
@@ -2032,4 +2032,30 @@ func (u *mirrorUnit) mirrorFileOf(p string) string {
 		return same[0]
 	}
 	return ""
+}
+
+// lastCommandOut: the lines of a failed build's output from the command it ended on — after the
+// line that ended the command before it (commandEndRe), as lastCommandFirst reads them; the whole
+// output when no command ended before it. 12/04 05:22:28 build.sh stopped compiling
+// gdn_layer_parity.cu, and the functions said undefined were load_main's, a link built || true
+// before it.
+func lastCommandOut(out string) string {
+	ls := strings.Split(out, "\n")
+	last := -1
+	for i, l := range ls {
+		if strings.Contains(l, "error:") || strings.Contains(l, "undefined reference") || strings.Contains(l, "multiple definition of") {
+			last = i
+		}
+	}
+	if last < 0 {
+		return out
+	}
+	from := 0
+	for j := last - 1; j >= 0; j-- {
+		if commandEndRe.MatchString(ls[j]) {
+			from = j + 1
+			break
+		}
+	}
+	return strings.Join(ls[from:], "\n")
 }
