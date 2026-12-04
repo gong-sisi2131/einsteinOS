@@ -833,7 +833,11 @@ func compileErrorOwners(unitID, out string) string {
 	var b strings.Builder
 	for _, f := range order {
 		b.WriteString(fmt.Sprintf(compileOwnerLineFmt, f, count[f], u.whose(f)))
-		b.WriteString(u.changedSinceStart(f))
+		since := u.changedSinceStart(f)
+		if since == "" {
+			since = u.notOnBranch(f)
+		}
+		b.WriteString(since)
 	}
 	return fmt.Sprintf(compileOwnersFmt, len(order), b.String())
 }
@@ -2065,4 +2069,23 @@ func lastCommandOut(out string) string {
 		}
 	}
 	return strings.Join(ls[from:], "\n")
+}
+
+// %[1]s the branch the unit started from
+const mirrorNotOnBranchFmt = "    not on %[1]s, the branch the unit started from: the mirror held it when the conversations began, a run of the unit before this one having put it in\n"
+
+// notOnBranch: of a file the mirror held when the conversations began, that the branch the unit
+// started from has not — the tree a run before this one parked put it in, the mirror of a run
+// started again beginning there. 12/04 05:22 to 06:39 every compile failed on
+// tests/k39_integration/gdn_layer_parity.cu, not on einsteinOS/dev-c880662efd, and it was said
+// held when the conversations began and changed by none of them, the planner having given it to
+// no part. Called with u.mu held.
+func (u *mirrorUnit) notOnBranch(f string) string {
+	if !u.base[f] {
+		return ""
+	}
+	if _, has, ref, known := mirrorBranchFile(u.unit, f); known && !has {
+		return fmt.Sprintf(mirrorNotOnBranchFmt, ref)
+	}
+	return ""
 }

@@ -540,6 +540,12 @@ func TestAFilesLinesAreComparedWithTheBranchTheUnitStartedFrom(t *testing.T) {
 	if strings.Count(got, "its lines changed") != 1 {
 		t.Fatalf("a file the branch has not given lines:\n%s", got)
 	}
+	// 12/04 05:22 to 06:39 every compile failed on gdn_layer_parity.cu, not on the branch, said held
+	// when the conversations began and changed by none of them: a file the branch has not is said so
+	if !strings.Contains(got, "  src/rt/new.cpp: 1 line(s) named — ") ||
+		!strings.Contains(got, "    not on dev, the branch the unit started from: the mirror held it when the conversations began, a run of the unit before this one having put it in\n") {
+		t.Fatalf("%s", got)
+	}
 }
 
 // 11/25 12:48:22 tests/k39_integration/embed_parity.cu was not on the dev branch the unit
