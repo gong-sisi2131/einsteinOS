@@ -29,6 +29,16 @@ var outboundWords = []struct{ from, to string }{
 // its first letter, as G&PU is, rather than the row taken out: which of them it is, to be tried.
 var outboundDriverRowRe = regexp.MustCompile(`(?m)^\|[ \t]*\**[ \t]*Driver stack[ \t]*\**[ \t]*\|[^\n]*$`)
 
+// outboundHWMeasuredRe: the kernel's measured lines of the hardware facts — its header, the GPUs
+// line and the toolchain line after it (kernel/hw_facts.go) — their text taken out, the lines left.
+// 12/04 the person found the [HARDWARE] block refused with the rest of the message — its words
+// already written with an &, me&asured, G&PUs, i&lu&vatar, t&oolchain, c&orex, n&vcc, i&xs&mi —
+// and answered alone.
+var outboundHWMeasuredRe = regexp.MustCompile(`(?m)^\[measured by the kernel on this machine\][ \t]*\n(?:GPUs:[^\n]*\n)?(?:toolchain:[^\n]*)?$`)
+
+// hwMeasuredLines: the lines of a match of outboundHWMeasuredRe, each with its text taken out.
+func hwMeasuredLines(m string) string { return strings.Repeat("\n", strings.Count(m, "\n")) }
+
 // outboundWordRe: a word of two letters or more, hyphens and digits within it, an & not in it yet.
 var outboundWordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_&*-]*[A-Za-z0-9]`)
 
@@ -69,9 +79,11 @@ func toolchainLine(line string) string {
 
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
-// outbound: s with outboundWords written as the proxy is sent them, every word of a facts table's
-// driver stack row written with an &, and a toolchain line's names written so.
+// outbound: s with the kernel's measured hardware lines' text taken out, outboundWords written as the
+// proxy is sent them, every word of a facts table's driver stack row written with an &, and a
+// toolchain line's names written so.
 func outbound(s string) string {
+	s = outboundHWMeasuredRe.ReplaceAllStringFunc(s, hwMeasuredLines)
 	for _, w := range outboundWords {
 		s = strings.ReplaceAll(s, w.from, w.to)
 	}

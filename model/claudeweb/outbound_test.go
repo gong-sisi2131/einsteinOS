@@ -115,3 +115,21 @@ func TestTheToolchainLinesNamesAreWrittenWithAnAmpersandAndReadBack(t *testing.T
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/04 the person found the [HARDWARE] block refused with the rest of the message and answered
+// alone: the kernel's measured lines — header, GPUs, toolchain — have their text taken out, the
+// lines left and the probe's sections after them as they were; a toolchain line elsewhere is
+// written with an & as before
+func TestTheKernelsMeasuredHardwareLinesHaveTheirTextTakenOut(t *testing.T) {
+	in := "[HARDWARE]\n[measured by the kernel on this machine]\nGPUs: 0,1,2,3 (device nodes /dev/iluvatar<N>)\n" +
+		"toolchain: /usr/local/corex/bin/clang++ /usr/local/corex/bin/nvcc /usr/local/corex/bin/ixsmi\n\n" +
+		"[the probe conversation 7fc01e27 wrote nothing after this machine's output reached it]\n"
+	want := "[HARDWARE]\n\n\n\n\n[the probe conversation 7fc01e27 wrote nothing after this machine's output reached it]\n"
+	if got := outbound(in); got != want {
+		t.Fatalf("%q", got)
+	}
+	other := "toolchain: /usr/local/corex/bin/nvcc\n"
+	if got := outbound(other); got != "t&oolchain: /usr/local/c&orex/bin/n&vcc\n" {
+		t.Fatalf("%q", got)
+	}
+}
