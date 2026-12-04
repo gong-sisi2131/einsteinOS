@@ -758,7 +758,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			body := newRefMask(refMaskIdent, r.repo).Replace(integrationModelBlock(evalModel()) + a.Block() + newDevRepoFacts(r.devRepo, baseRef, mirror).Block())
 			notePartMirrorBase(unit.ID, mirror)
 			noteMirrorBranch(unit.ID, cloneDir, "origin/"+r.branch)
-			startIntegrationPartsOf(unit.ID, child, partsCopiesFirst(a.Parts, a.PartFiles, a.Facts), body, a.PartFiles)
+			startIntegrationPartsOf(unit.ID, child, partsE2EFirst(unit.ID, partsCopiesFirst(a.Parts, a.PartFiles, a.Facts), a.PartFiles), body, a.PartFiles)
 		}
 		// the fork returns at once and the conversation runs until Wait returns: the check
 		// stays registered for all of it (11/05 07:14:08 dev_fix_1 of u12d8dd5102 ended with no

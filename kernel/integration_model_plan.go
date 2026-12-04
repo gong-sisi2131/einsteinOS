@@ -679,6 +679,24 @@ func partsCopiesFirst(parts []string, files map[string][]string, facts []string)
 	return append(first, rest...)
 }
 
+// partsE2EFirst: parts, the one given the unit's e2e.sh first, the others after in their order —
+// the end-to-end run measures no rate while the program it is to run is no part's work. 12/04
+// 00:21:03 the planner's part generate, given src/driver/generate_cli.cpp and e2e.sh, was the last
+// of seven with five started, and was not started by 00:47; 12/03 19:03:27 driver_and_port_map,
+// the sixth of six, was started an hour after the others.
+func partsE2EFirst(unitID string, parts []string, files map[string][]string) []string {
+	e2e := devE2EScript(unitID)
+	for i, part := range parts {
+		for _, f := range files[partName(part)] {
+			if f == e2e {
+				out := append([]string{part}, parts[:i]...)
+				return append(out, parts[i+1:]...)
+			}
+		}
+	}
+	return parts
+}
+
 // copiedPartFiles: each part's file all of whose __global__ kernels integrationCopiedKernels finds
 // copies of another unit's. 11/28 13:04:43 the planner gave src/ix_gdn.cu to gdn, src/ix_moe_combine.cu
 // to moe and src/ilu_qsa_step.cu to qsa, and kernel_copied had held their kernels at every

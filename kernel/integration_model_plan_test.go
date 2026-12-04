@@ -1004,3 +1004,23 @@ func TestAPartLineWithoutItsColonIsRead(t *testing.T) {
 		}
 	}
 }
+
+// 12/04 00:21:03 the part given e2e.sh, the last of seven, was queued behind five started: it is
+// started first, the others after in their order; with no part given e2e.sh the order stays
+func TestThePartGivenE2EShIsStartedFirst(t *testing.T) {
+	parts := []string{"weights: a", "dense-ops: b", "gdn: c", "attention: d", "moe: e", "prefill: f", "generate: g"}
+	files := map[string][]string{
+		"weights":  {"include/baloon/safetensors_loader.hpp"},
+		"generate": {"src/driver/generate_cli.cpp", ".einsteinOS/verify/uint/build.sh", ".einsteinOS/verify/uint/e2e.sh"},
+	}
+	got := strings.Join(partsE2EFirst("uint", parts, files), "|")
+	if got != "generate: g|weights: a|dense-ops: b|gdn: c|attention: d|moe: e|prefill: f" {
+		t.Fatalf("%s", got)
+	}
+	if got := strings.Join(partsE2EFirst("other", parts, files), "|"); got != strings.Join(parts, "|") {
+		t.Fatalf("%s", got)
+	}
+	if parts[0] != "weights: a" {
+		t.Fatalf("the planner's list changed: %v", parts)
+	}
+}
