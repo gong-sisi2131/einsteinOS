@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,24 @@ func TestTheRateProgramsAreShownWithTheirSources(t *testing.T) {
 // 12/03 14:20:51 generate_cli ran in no process of e2e.sh, build.sh having compiled it into a
 // directory of mktemp's: where the build put the rate program's counterpart, and whether it is
 // there now, is said
+// 12/04 00:30:38 the counterpart was said compiled into …/bu... and not there: the -o of a command
+// longer than a process's cut Cmdline is read from the build's whole command lines
+func TestWhereTheBuildPutTheRateProgramsCounterpartIsReadFromTheWholeCommand(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/uint.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+		"build/bin/generate_cli":    "elf",
+	})
+	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}
+	whole := "/usr/local/corex/bin/clang++ -std=c++17 -O2 -Wall -Wextra -ffp-contract=off -pthread -Iinclude -Itests/k39_integration " +
+		"-mavx512bw -mavx512dq -mavx512f -mavx512vbmi -mavx512vl -mavx512vnni src/driver/generate_cli.cpp -o " + filepath.Join(ws, "build/bin/generate_cli")
+	build := ProcTrace{Cmdlines: []string{whole}, Processes: []ProcSeen{{Cmdline: truncStr(whole, 200)}}}
+	want := "\nsrc/driver/generate_cli.cpp, the rate program's counterpart, was compiled by build.sh into " + filepath.Join(ws, "build/bin/generate_cli") + " — there after build.sh ended"
+	if got := rateBuiltText(ws, progs, build); got != want {
+		t.Fatalf("%q", got)
+	}
+}
+
 func TestWhereTheBuildPutTheRateProgramsCounterpartIsSaid(t *testing.T) {
 	ws := t.TempDir()
 	putTree(t, ws, map[string]string{

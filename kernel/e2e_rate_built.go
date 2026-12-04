@@ -59,11 +59,11 @@ func rateBuiltText(ws string, progs []RateProgram, build ProcTrace) string {
 	for _, c := range rateCounterpartFiles(ws, progs) {
 		var targets []string
 		seen := map[string]bool{}
-		for _, p := range build.Processes {
-			if !strings.Contains(p.Cmdline, c) {
+		for _, cl := range buildCmdlines(build) {
+			if !strings.Contains(cl, c) {
 				continue
 			}
-			for _, m := range outputArgRe.FindAllStringSubmatch(p.Cmdline, -1) {
+			for _, m := range outputArgRe.FindAllStringSubmatch(cl, -1) {
 				if !seen[m[1]] && !strings.HasSuffix(m[1], ".o") {
 					seen[m[1]] = true
 					targets = append(targets, m[1])
@@ -90,4 +90,19 @@ func rateBuiltText(ws string, progs []RateProgram, build ProcTrace) string {
 		}
 	}
 	return out.String()
+}
+
+// buildCmdlines: the build's command lines whole, as /proc read them — a process's Cmdline is cut
+// at 200 bytes for the text. 12/04 00:30:38 the counterpart was said compiled into
+// /tmp/einsteinos_verify_uintegration01529aaa82b9/bu... and not there, the -o of a command longer
+// than the cut read from the cut one. A trace with no command lines gives its processes'.
+func buildCmdlines(build ProcTrace) []string {
+	if len(build.Cmdlines) > 0 {
+		return build.Cmdlines
+	}
+	var out []string
+	for _, p := range build.Processes {
+		out = append(out, p.Cmdline)
+	}
+	return out
 }
