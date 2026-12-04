@@ -1232,6 +1232,7 @@ func compileErrorLines(out string, max int) string {
 	// once, with how many times it was there
 	var order []string
 	count := map[string]int{}
+	at := map[string]int{} // each window, the line it last starts at
 	n := 0
 	for i := 0; i < len(ls); i++ {
 		// the linker's "multiple definition of" too: 11/25 08:08:14 the error lines held only
@@ -1252,12 +1253,14 @@ func compileErrorLines(out string, max int) string {
 		for j := i; j < len(ls) && j <= end; j++ {
 			w.WriteString(ls[j] + "\n")
 		}
+		start := i
 		i = end
 		k := w.String()
 		if count[k] == 0 {
 			order = append(order, k)
 		}
 		count[k]++
+		at[k] = start
 	}
 	// the compiler's errors before the linker's, the lines given up to max: 12/02 05:31:18 the
 	// output's undefined references of concurrent_main, load_main and overlap_main — a build that
@@ -1267,6 +1270,7 @@ func compileErrorLines(out string, max int) string {
 	sort.SliceStable(order, func(a, b int) bool {
 		return compilerErrorRe.MatchString(order[a]) && !compilerErrorRe.MatchString(order[b])
 	})
+	order = lastCommandFirst(ls, order, at)
 	var kept []string
 	for _, k := range order {
 		if n >= max {
@@ -1284,6 +1288,44 @@ func compileErrorLines(out string, max int) string {
 		}
 	}
 	return b.String()
+}
+
+// commandEndRe: the line a compile or link that failed ends its output with.
+var commandEndRe = regexp.MustCompile(`linker command failed with exit code|\d+ errors? generated`)
+
+// lastCommandFirst: order, the windows of the command the output ends on first, in their order —
+// the windows after the line that ended the command before it — the others after as they
+// were. A build stopped by set -e stopped on that command; an earlier one's errors, its failure let
+// through (|| true), did not stop it. 12/04 01:41:54 build.sh stopped linking kv_q8_parity on
+// ilu_gdn_prep.cu's undefined reference to baloon::kg::rms_norm_weighted, and the undefined
+// references of concurrent_main, load_main and overlap_main before it, each built || true, took
+// the 80 lines, so the file the build failed on was named to no part.
+func lastCommandFirst(ls, order []string, at map[string]int) []string {
+	last := -1
+	for _, k := range order {
+		if at[k] > last {
+			last = at[k]
+		}
+	}
+	if last < 0 {
+		return order
+	}
+	from := 0
+	for j := last - 1; j >= 0; j-- {
+		if commandEndRe.MatchString(ls[j]) {
+			from = j + 1
+			break
+		}
+	}
+	var first, rest []string
+	for _, k := range order {
+		if at[k] >= from {
+			first = append(first, k)
+		} else {
+			rest = append(rest, k)
+		}
+	}
+	return append(first, rest...)
 }
 
 // compilerErrorRe: an error line the compiler gives a source file, file:line:col: error:.
