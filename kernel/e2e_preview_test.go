@@ -49,6 +49,10 @@ func TestTheEndToEndRunIsMeasuredWhileOnlyThePortsBookkeepingFails(t *testing.T)
 	if p := e2ePreview(t.TempDir(), "uother", res); p != "" {
 		t.Fatalf("a unit with no evaluation measured: %q", p)
 	}
+	// 12/04 07:54:20 the verification was held by weak_definition alone: the run is measured
+	if p := e2ePreview(t.TempDir(), "uint", VerifyResult{Compile: "pass", Smoke: "pass", Gates: []string{"weak_definition"}}); !strings.Contains(p, "MEASURED WHILE weak_definition FAIL") || runs != 2 {
+		t.Fatalf("held by weak_definition alone, not measured: %q runs=%d", p, runs)
+	}
 }
 
 // 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the third process it listed: the
