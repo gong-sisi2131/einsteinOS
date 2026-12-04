@@ -1380,3 +1380,35 @@ func TestWhereALinkersUndefinedFunctionWasDefinedIsSaid(t *testing.T) {
 		t.Fatal("no undefined reference, something said")
 	}
 }
+
+// 12/04 03:52:40 the link of shared_expert_parity failed on bf16_gemv_split, which
+// src/kernels/gpu/gemv_bf16.cu defined: a function the mirror's sources define, the failed link
+// naming no object of that source, is said; one whose object the link names, or defined only in a
+// header, is not
+func TestAnUndefinedFunctionTheMirrorDefinesOutsideTheLinkIsSaid(t *testing.T) {
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"src/kernels/gpu/gemv_bf16.cu":      "namespace baloon {\nnamespace kg {\ncudaError_t bf16_gemv_split(const uint16_t* a, int n, cudaStream_t s) {\n  return cudaSuccess;\n}\n}  // namespace kg\n}  // namespace baloon\n",
+		"src/kernels/gpu/gdn_native_pre.cu": "namespace baloon {\nnamespace kg {\ncudaError_t native_gdn_beta_gate(float* b, int n, cudaStream_t s) {\n  return cudaSuccess;\n}\n}  // namespace kg\n}  // namespace baloon\n",
+		"include/baloon/inl.hpp":            "namespace baloon {\nnamespace kg {\ninline int only_inline(int x) {\n  return x;\n}\n}  // namespace kg\n}  // namespace baloon\n",
+	})
+	out := "[link] /tmp/v/build/shared_expert_parity\n" +
+		"/usr/bin/ld: /tmp/v/build/.obj/shared_expert_parity.o: in function `baloon::kg::run(float const*)':\n" +
+		"(.text+0x400): undefined reference to `baloon::kg::bf16_gemv_split(unsigned short const*, int, CUstream_st*)'\n" +
+		"/usr/bin/ld: (.text+0x413): undefined reference to `baloon::kg::native_gdn_beta_gate(float*, int, CUstream_st*)'\n" +
+		"/usr/bin/ld: (.text+0x420): undefined reference to `baloon::kg::only_inline(int)'\n" +
+		"clang-16: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+	build := ProcTrace{Cmdlines: []string{
+		"/usr/local/corex/bin/clang++ -x cuda -c src/kernels/gpu/gemv_bf16.cu -o /tmp/v/build/.obj/src__kernels__gpu__gemv_bf16.cu.o",
+		"/usr/local/corex/bin/clang++ /tmp/v/build/.obj/shared_expert_parity.o /tmp/v/build/.obj/src__kernels__gpu__gdn_native_pre.cu.o -o /tmp/v/build/shared_expert_parity -L/usr/local/corex/lib64 -lcudart",
+	}}
+	got := linkNotTakenIn(dir, out, build)
+	want := "1 function(s) the linker found undefined that a source of the mirror defines, its link taking in no object of that source:\n" +
+		"  bf16_gemv_split: defined in src/kernels/gpu/gemv_bf16.cu — the link of /tmp/v/build/shared_expert_parity, which failed in shared_expert_parity.o, names no object of it\n"
+	if !strings.Contains(got, want) || strings.Contains(got, "native_gdn_beta_gate") || strings.Contains(got, "only_inline") {
+		t.Fatalf("%q", got)
+	}
+	if linkNotTakenIn(dir, "clang: error: linker command failed\n", build) != "" {
+		t.Fatal("no undefined reference, something said")
+	}
+}

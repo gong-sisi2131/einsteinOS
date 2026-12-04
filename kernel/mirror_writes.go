@@ -1836,3 +1836,95 @@ func linkLostDefinitions(unitID, out string) string {
 	}
 	return fmt.Sprintf(linkLostDefsFmt, len(names), b.String())
 }
+
+const (
+	// %[1]d functions, %[2]s them
+	linkNotTakenFmt = "\n[UNDEFINED FUNCTIONS THE MIRROR DEFINES — measured from the mirror and build.sh's link commands]\n%[1]d function(s) the linker found undefined that a source of the mirror defines, its link taking in no object of that source:\n%[2]s"
+	// %[1]s the function, %[2]s the source defining it, %[3]s the link's output, %[4]s the object it failed in
+	linkNotTakenLineFmt = "  %[1]s: defined in %[2]s — the link of %[3]s, which failed in %[4]s.o, names no object of it\n"
+)
+
+// linkNotTakenIn: each function the failed build's linker found undefined that a source of the
+// mirror defines now, when the link command that failed — the one taking in the object the
+// linker failed in — names no object of that source. 12/04 03:52:40 and 04:00:13 the link of
+// shared_expert_parity failed on bf16_gemv_split and native_gdn_beta_gate, which
+// src/kernels/gpu/gemv_bf16.cu and gdn_native_pre.cu defined, and the conversations grepped
+// build.sh for shared_expert_parity's line four times.
+func linkNotTakenIn(mirror, out string, build ProcTrace) string {
+	if mirror == "" || out == "" {
+		return ""
+	}
+	want := map[string]string{} // function -> the object the linker failed in
+	ls := strings.Split(out, "\n")
+	obj := ""
+	for _, l := range ls {
+		if m := compileErrObjectRe.FindStringSubmatch(l); m != nil {
+			obj = m[1]
+			continue
+		}
+		m := linkUndefinedRe.FindStringSubmatch(l)
+		if m == nil || obj == "" || compileErrPathRe.MatchString(obj+":1") {
+			if m == nil && !strings.HasPrefix(strings.TrimSpace(l), "/usr/bin/ld:") && !strings.HasPrefix(l, "(.text") {
+				obj = "" // the object's errors end where the linker's lines do
+			}
+			continue
+		}
+		name := m[1]
+		if i := strings.Index(name, "("); i >= 0 {
+			name = name[:i]
+		}
+		if name = lastName(strings.TrimSpace(name)); name != "" && name != "main" && want[name] == "" {
+			want[name] = obj
+		}
+	}
+	if len(want) == 0 {
+		return ""
+	}
+	defs := map[string][]string{} // function -> the sources defining it
+	for _, s := range treeFuncSites(mirror) {
+		n := lastName(s.Name)
+		if !s.Def || want[n] == "" || headerExts[strings.ToLower(filepath.Ext(s.File))] {
+			continue
+		}
+		defs[n] = append(defs[n], s.File)
+	}
+	names := make([]string, 0, len(defs))
+	for n := range defs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	count := 0
+	for _, n := range names {
+		link, target := "", ""
+		for _, cl := range buildCmdlines(build) {
+			if !strings.Contains(cl, want[n]+".o") {
+				continue
+			}
+			for _, m := range outputArgRe.FindAllStringSubmatch(cl, -1) {
+				if !strings.HasSuffix(m[1], ".o") {
+					link, target = cl, m[1]
+				}
+			}
+			if link != "" {
+				break
+			}
+		}
+		if link == "" {
+			continue
+		}
+		for _, f := range defs[n] {
+			stem := strings.TrimSuffix(path.Base(f), path.Ext(f))
+			if strings.Contains(link, stem) {
+				continue
+			}
+			b.WriteString(fmt.Sprintf(linkNotTakenLineFmt, n, f, target, want[n]))
+			count++
+			break
+		}
+	}
+	if count == 0 {
+		return ""
+	}
+	return fmt.Sprintf(linkNotTakenFmt, count, b.String())
+}
