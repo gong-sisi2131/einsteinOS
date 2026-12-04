@@ -145,6 +145,13 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 		return ""
 	}
 
+	// the mirror the unit's parts share is not removed here (kernel/parts_mirror_removal.go)
+	if m := kernel.PartsMirrorRemovedBy(command, s.runDir()); m != "" {
+		log.Printf(partsMirrorNotRemovedFmt, m)
+		*why = "the removal of " + m
+		return ""
+	}
+
 	// a probe of whether a host resolves or answers (shadow_routes.go): of the sandbox's network,
 	// its result stands; of Axle's host, it runs here as any command does — this machine is the
 	// one that sends Axle requests — and not through the Axle request path with its retries
@@ -1107,6 +1114,9 @@ func truncateCmd(s string, n int) string {
 	}
 	return s[:n] + "..."
 }
+
+// %[1]s the mirror the command removes
+const partsMirrorNotRemovedFmt = "[shadow] not run here: it removes %[1]s, the mirror the unit's parts share (the sandbox's result stands)"
 
 // kernelPlaces: what a command run here must not touch — the credentials this machine
 // holds and the directories the kernel works in (its twins and stores, and einsteinOS).
