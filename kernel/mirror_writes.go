@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1927,4 +1928,108 @@ func linkNotTakenIn(mirror, out string, build ProcTrace) string {
 		return ""
 	}
 	return fmt.Sprintf(linkNotTakenFmt, count, b.String())
+}
+
+// includedFromRe: a line of the include chain a compiler gives before an error — clang's "In file
+// included from src/kernels/gpu/shared_expert_k.cu:211:", gcc's "                 from x.h:5,".
+var includedFromRe = regexp.MustCompile(`^(?:In file included from|\s+from) ([A-Za-z0-9_./+-]+):(\d+)[:,]`)
+
+const (
+	// %[1]d lines, %[2]s them
+	includeLinesFmt = "\n[THE INCLUDES THE COMPILER'S ERRORS CAME THROUGH — measured from its output and the unit's mirror]\n%[1]d line(s):\n%[2]s"
+	// %[1]s the file, %[2]s the line number, %[3]s the line, %[4]s who put it in
+	includeLineFmt = "  %[1]s:%[2]s: %[3]s — %[4]s\n"
+	// the line held by the mirror when the unit's conversations began
+	includeLineHeldFmt = "the mirror held it when the conversations began"
+	// %[1]s the conversation that put it in
+	includeLinePutInFmt = "put in by %[1]s"
+)
+
+// includeLinesOf: each line of a file of the unit's mirror through which an error the failed
+// build's output gives was included — the line as the mirror holds it now, and the conversation
+// that put it in. 12/04 04:05:21 the redefinition of THREADS in gemv_bf16.cu came through line
+// 211 of shared_expert_k.cu, an include of that .cu the unit's conversation had put in at
+// 03:55:20, and the file's changed lines given beside the error stopped 88 lines before it.
+func includeLinesOf(unitID, out string) string {
+	mirrorUnitsMu.Lock()
+	u := mirrorUnits[unitID]
+	mirrorUnitsMu.Unlock()
+	if u == nil || out == "" {
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	ls := strings.Split(out, "\n")
+	seen := map[string]bool{}
+	var b strings.Builder
+	n := 0
+	for i := 0; i < len(ls); i++ {
+		var chain [][]string
+		j := i
+		for ; j < len(ls); j++ {
+			m := includedFromRe.FindStringSubmatch(ls[j])
+			if m == nil {
+				break
+			}
+			chain = append(chain, m[1:])
+		}
+		if len(chain) == 0 {
+			continue
+		}
+		i = j
+		if j >= len(ls) || !strings.Contains(ls[j], "error:") {
+			continue
+		}
+		for _, c := range chain {
+			file := u.mirrorFileOf(filepath.ToSlash(c[0]))
+			key := file + ":" + c[1]
+			if file == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			no, _ := strconv.Atoi(c[1])
+			b2, err := os.ReadFile(filepath.Join(u.dir, filepath.FromSlash(file)))
+			if err != nil || no < 1 {
+				continue
+			}
+			fl := strings.Split(string(b2), "\n")
+			if no > len(fl) {
+				continue
+			}
+			line := fl[no-1]
+			who := includeLineHeldFmt
+			if by := u.linesBy[file][line]; by != "" {
+				who = fmt.Sprintf(includeLinePutInFmt, fmt.Sprintf(mirrorChangedByFmt, partName(u.part[by]), shortID(by)))
+			}
+			b.WriteString(fmt.Sprintf(includeLineFmt, file, c[1], strings.TrimSpace(line), who))
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(includeLinesFmt, n, b.String())
+}
+
+// mirrorFileOf: the file of the mirror a compiler's path names — the path itself, a path ending in
+// it, or a base name alone that one file of the mirror has; "" when none. The caller holds u.mu.
+func (u *mirrorUnit) mirrorFileOf(p string) string {
+	for f := range u.content {
+		if p == f || strings.HasSuffix(p, "/"+f) {
+			return f
+		}
+	}
+	if strings.Contains(p, "/") {
+		return ""
+	}
+	var same []string
+	for f := range u.content {
+		if path.Base(f) == p {
+			same = append(same, f)
+		}
+	}
+	if len(same) == 1 {
+		return same[0]
+	}
+	return ""
 }

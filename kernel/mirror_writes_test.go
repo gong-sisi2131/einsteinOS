@@ -1412,3 +1412,38 @@ func TestAnUndefinedFunctionTheMirrorDefinesOutsideTheLinkIsSaid(t *testing.T) {
 		t.Fatal("no undefined reference, something said")
 	}
 }
+
+// 12/04 04:05:21 the redefinition of THREADS in gemv_bf16.cu came through an include of that .cu
+// the unit's conversation had put in shared_expert_k.cu: the line an error was included through is
+// given as the mirror holds it, with the conversation that put it in
+func TestTheLineAnErrorWasIncludedThroughIsSaidWithWhoPutItIn(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"src/kernels/gpu/shared_expert_k.cu": "constexpr int THREADS = 256;\n__global__ void k() {}\n",
+		"src/kernels/gpu/gemv_bf16.cu":       "constexpr int THREADS = 256;\n",
+	})
+	noteMirrorConv("uint", dir, "36b6d31a", "")
+	u := mirrorUnits["uint"]
+	u.mu.Lock()
+	u.keep([]string{"src/kernels/gpu/shared_expert_k.cu", "src/kernels/gpu/gemv_bf16.cu"})
+	u.mu.Unlock()
+	MirrorCommand("36b6d31a", func() string {
+		f, _ := os.OpenFile(filepath.Join(dir, "src/kernels/gpu/shared_expert_k.cu"), os.O_APPEND|os.O_WRONLY, 0o644)
+		f.WriteString("#include \"gemv_bf16.cu\"\n")
+		f.Close()
+		return ""
+	})
+	out := "[cuda] src/kernels/gpu/shared_expert_k.cu\n" +
+		"In file included from src/kernels/gpu/shared_expert_k.cu:3:\n" +
+		"src/kernels/gpu/gemv_bf16.cu:1:15: error: redefinition of 'THREADS'\n" +
+		"constexpr int THREADS = 256;\n"
+	got := includeLinesOf("uint", out)
+	if !strings.Contains(got, "1 line(s):\n  src/kernels/gpu/shared_expert_k.cu:3: #include \"gemv_bf16.cu\" — put in by the unit's conversation (conversation 36b6d31a)\n") {
+		t.Fatalf("%q", got)
+	}
+	if includeLinesOf("uint", "In file included from src/kernels/gpu/shared_expert_k.cu:1:\nsrc/x.h:2:1: warning: w\n") != "" {
+		t.Fatal("an include leading to a warning, said")
+	}
+}
