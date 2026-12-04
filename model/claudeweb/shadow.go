@@ -152,6 +152,16 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 		return ""
 	}
 
+	// a package install is the sandbox's: this machine's packages are not a conversation's to
+	// change. 12/04 12:30:04 to 12:38:37 the gdn part's commands ran pip install
+	// --break-system-packages nvidia-cuda-nvcc-cu12, nvidia-cuda-runtime-cu12, nvidia-curand-cu12
+	// and nvidia-cuda-cccl-cu12 and apt-get install clang here, 1492 files of
+	// /usr/local/lib/python3.10/site-packages changed while the unit's build.sh and test.sh ran
+	if m := packageInstall(command); m != "" {
+		log.Printf(packageInstallNotRunFmt, m)
+		return ""
+	}
+
 	// a probe of whether a host resolves or answers (shadow_routes.go): of the sandbox's network,
 	// its result stands; of Axle's host, it runs here as any command does — this machine is the
 	// one that sends Axle requests — and not through the Axle request path with its retries
@@ -549,6 +559,44 @@ func shellCommands(command string) []string {
 		out = append(out, seg)
 	}
 	return out
+}
+
+// packageInstallNotRunFmt: %[1]s the install command.
+const packageInstallNotRunFmt = "[shadow] not run here: it installs packages on this machine (%[1]s) (the sandbox's result stands)"
+
+// packageInstall: the first command of a shell line that installs packages — pip or pip3
+// install, python -m pip install, apt-get or apt install, conda or mamba install — after VAR=…
+// assignments, env, command, sudo, exec and an opening parenthesis; "" when none does.
+func packageInstall(command string) string {
+	for _, seg := range shellCommands(command) {
+		for _, piece := range strings.Split(seg, "|") {
+			w := strings.Fields(strings.TrimLeft(strings.TrimSpace(piece), "({ "))
+			for len(w) > 0 && (envAssignRe.MatchString(w[0]+" ") || w[0] == "env" || w[0] == "command" || w[0] == "sudo" || w[0] == "exec") {
+				w = w[1:]
+			}
+			if len(w) == 0 {
+				continue
+			}
+			prog := filepath.Base(w[0])
+			args := w[1:]
+			if strings.HasPrefix(prog, "python") && len(args) >= 2 && args[0] == "-m" && (args[1] == "pip" || args[1] == "pip3") {
+				prog, args = "pip", args[2:]
+			}
+			var sub string
+			for _, a := range args {
+				if !strings.HasPrefix(a, "-") {
+					sub = a
+					break
+				}
+			}
+			switch {
+			case (prog == "pip" || prog == "pip3" || strings.HasPrefix(prog, "pip3.")) && sub == "install",
+				(prog == "apt-get" || prog == "apt" || prog == "conda" || prog == "mamba" || prog == "micromamba") && sub == "install":
+				return truncateCmd(strings.TrimSpace(piece), 120)
+			}
+		}
+	}
+	return ""
 }
 
 // envAssignRe: VAR=value words in front of a command.
