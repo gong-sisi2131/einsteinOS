@@ -1481,3 +1481,23 @@ func TestTheUndefinedFunctionsSaidAreThoseOfTheCommandTheBuildStoppedOn(t *testi
 		t.Fatalf("a link failing with no compiler's error, not said: %q", got)
 	}
 }
+
+// 12/04 05:22 to 06:39 gdn_layer_parity.cu, given to no part, failed every compile, build.sh
+// compiling it from its test loop at line 84 and at line 264: the lines of the unit's build.sh
+// naming a file the compiler names are given, with whose build.sh is
+func TestTheBuildLinesNamingAFileTheCompilerNamesAreGiven(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"tests/k39_integration/gdn_layer_parity.cu":       "int main() { return mv(); }\n",
+		".einsteinOS/verify/uint/build.sh":                "set -e\nfor n in gdn_parity gdn_layer_parity moe_parity; do\n  echo $n\ndone\ncuobj $T/gdn_layer_parity.cu o\ncuobj $T/gdn_layer_parity_extra.cu o\n",
+		"tests/k39_integration/gdn_layer_parity_extra.cu": "x\n",
+	})
+	noteMirrorConv("uint", dir, "1be7449e", "driver: y")
+	out := "tests/k39_integration/gdn_layer_parity.cu:1:21: error: use of undeclared identifier 'mv'\n"
+	got := compileErrorOwners("uint", out)
+	if !strings.Contains(got, "    .einsteinOS/verify/uint/build.sh names it at line(s) 2, 5 — ") {
+		t.Fatalf("%s", got)
+	}
+}

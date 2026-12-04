@@ -838,6 +838,7 @@ func compileErrorOwners(unitID, out string) string {
 			since = u.notOnBranch(f)
 		}
 		b.WriteString(since)
+		b.WriteString(u.buildLinesNaming(f))
 	}
 	return fmt.Sprintf(compileOwnersFmt, len(order), b.String())
 }
@@ -2088,4 +2089,41 @@ func (u *mirrorUnit) notOnBranch(f string) string {
 		return fmt.Sprintf(mirrorNotOnBranchFmt, ref)
 	}
 	return ""
+}
+
+const (
+	// %[1]s the build script, %[2]s its line numbers, %[3]s whose it is
+	mirrorBuildNamesFmt = "    %[1]s names it at line(s) %[2]s — %[3]s\n"
+	mirrorBuildNamesMax = 8 // line numbers given at most
+)
+
+// buildLinesNaming: the lines of the unit's build.sh naming a file the compiler names — its base
+// name, the extension left off, as a word — with whose build.sh is: what compiles the file. 12/04
+// 05:22 to 06:39 gdn_layer_parity.cu, given to no part, failed every compile, build.sh — the file
+// the planner gave the part driver — compiling it from its test loop at line 84 and at line 264.
+// Called with u.mu held.
+func (u *mirrorUnit) buildLinesNaming(f string) string {
+	build, _ := devVerifyScripts(u.unit)
+	stem := strings.TrimSuffix(path.Base(f), path.Ext(f))
+	if f == build || len(stem) < 4 {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(u.dir, filepath.FromSlash(build)))
+	if err != nil {
+		return ""
+	}
+	re := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(stem) + `($|[^A-Za-z0-9_])`)
+	var nos []string
+	for i, l := range strings.Split(string(b), "\n") {
+		if re.MatchString(l) {
+			nos = append(nos, strconv.Itoa(i+1))
+		}
+	}
+	if len(nos) == 0 {
+		return ""
+	}
+	if len(nos) > mirrorBuildNamesMax {
+		nos = append(nos[:mirrorBuildNamesMax], "…")
+	}
+	return fmt.Sprintf(mirrorBuildNamesFmt, build, strings.Join(nos, ", "), u.whose(build))
 }
