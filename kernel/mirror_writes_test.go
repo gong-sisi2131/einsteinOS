@@ -1317,3 +1317,26 @@ func TestAPartStartsKnowingTheCopiesItMayTakeOut(t *testing.T) {
 		}
 	}
 }
+
+// 12/04 03:21:33 build.sh stopped linking on undefined references from
+// build/.obj/shared_expert_parity.o: the object's source, the one file of the mirror with its base
+// name, is among the files the compile names
+func TestTheSourceOfAnObjectTheLinkerNamesGoesBackWithWhoseItIs(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	noteMirrorConv("uint", dir, "a6d47c28", "moe: y")
+	MirrorCommand("a6d47c28", func() string {
+		os.MkdirAll(filepath.Join(dir, "src/kernels"), 0o755)
+		os.WriteFile(filepath.Join(dir, "src/kernels/shared_expert_parity.cpp"), []byte("x"), 0o644)
+		os.WriteFile(filepath.Join(dir, "src/kernels/shared_expert_parity.hpp"), []byte("x"), 0o644)
+		return ""
+	})
+	out := "/usr/bin/ld: /tmp/einsteinos_verify_uint/build/.obj/shared_expert_parity.o: in function `baloon::kg::shared_expert_multi(float const*)':\n" +
+		"(.text+0xd86): undefined reference to `baloon::kg::bf16_gemv_fp32_mmvf(unsigned short const*)'\n" +
+		"clang-16: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+	got := compileErrorOwners("uint", out)
+	if !strings.Contains(got, "1 file(s):\n  src/kernels/shared_expert_parity.cpp: 1 line(s) named — the file of moe, conversation a6d47c28") {
+		t.Fatalf("%q", got)
+	}
+}

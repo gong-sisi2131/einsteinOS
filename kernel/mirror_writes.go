@@ -734,6 +734,13 @@ func mirrorOwners(unitID string) map[string][]string {
 // "e2e_all_check.cu:(.text+0x58d): undefined reference to `e2e_embed_main()'".
 var compileErrPathRe = regexp.MustCompile(`([A-Za-z0-9_./+-]+\.(?:cu|cuh|cpp|cc|c|hpp|h))(?:[:(](\d+)|:\(\.)`)
 
+// compileErrObjectRe: an object file the linker names in an error — "…/.obj/shared_expert_parity.o:
+// in function …" — whose name is its source's base name without the source's extension.
+var compileErrObjectRe = regexp.MustCompile(`([A-Za-z0-9_+-][A-Za-z0-9_.+-]*)\.o: in function`)
+
+// objectSourceExts: the extensions of the sources an object is compiled from.
+var objectSourceExts = []string{".cu", ".cpp", ".cc", ".c"}
+
 const (
 	// %[1]d files, %[2]s them with whose they are
 	compileOwnersFmt = "[WHOSE FILES THE COMPILER NAMED — measured from its output and the unit's mirror]\n%[1]d file(s):\n%[2]s"
@@ -786,6 +793,37 @@ func compileErrorOwners(unitID, out string) string {
 			order = append(order, file)
 		}
 		count[file]++
+	}
+	// the source of an object the linker names, the one file of the mirror with its base name: 12/04
+	// 03:21:33 build.sh stopped linking on undefined references from build/.obj/shared_expert_parity.o,
+	// and the files named were only the three mains built || true before it
+	// read from the whole output: the object's line comes before the error it is the caller of
+	ls := strings.Split(out, "\n")
+	for i, l := range ls {
+		m := compileErrObjectRe.FindStringSubmatch(l)
+		if m == nil || i+1 >= len(ls) || !(strings.Contains(ls[i+1], "undefined reference") || strings.Contains(ls[i+1], "multiple definition of")) {
+			continue
+		}
+		stem := m[1]
+		if compileErrPathRe.MatchString(stem + ":1") {
+			continue // named after its source (ilu__ilu_gdn_prep.cu.o): read above
+		}
+		var same []string
+		for f := range u.content {
+			base := path.Base(f)
+			for _, ext := range objectSourceExts {
+				if base == stem+ext {
+					same = append(same, f)
+				}
+			}
+		}
+		if len(same) != 1 {
+			continue
+		}
+		if count[same[0]] == 0 {
+			order = append(order, same[0])
+		}
+		count[same[0]]++
 	}
 	if len(order) == 0 {
 		return ""
