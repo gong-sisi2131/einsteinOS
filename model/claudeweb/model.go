@@ -1044,6 +1044,9 @@ rounds:
 				if reason, category := modelUpdateReason(event.Data); reason == "refusal" && convID != "" {
 					if _, ok := m.client.modelAfterRefusal(convID, ""); ok {
 						body.Close()
+						// the server goes on with the round on its own model: it is stopped and its
+						// end waited for before the message is sent again (refusedRoundSettle)
+						refusedRoundSettle(m.client, convID)
 						stopReason, refusalCategory, refusalRetryModel = "refusal", category, ""
 						textBuf.Reset()
 						collectedTools = nil
@@ -1792,6 +1795,28 @@ func modelUpdateTarget(data []byte) (from, to string) {
 		return "", ""
 	}
 	return ev.From.Model, ev.To.Model
+}
+
+// refusedRoundSettle: a round the server moved to a model of its own for a refusal goes on with
+// that model — it is stopped (stop_response) and the conversation waited on, as a broken stream's
+// is (waitSettled), until the round is persisted, before its message is sent again: a message sent
+// into a round still running is refused (wiggle_container_in_use) and the conversation ends. 12/04
+// 04:52:45 the unit's conversation fe85d632 and 05:12:50 the part driver (8f1da494), moved from
+// claude-opus-5-5 to claude-opus-5 for a refusal, were sent again with claude-opus-4-6 at once,
+// the server answered "此对话的代码执行环境中已有另一个回复正在运行", and both ended with an error.
+var refusedRoundSettle = func(c *Client, convID string) {
+	if err := c.StopResponse(convID); err != nil {
+		log.Printf("claudeweb: %s: stopping the round the server moved for a refusal: %v", truncate(convID, 8), err)
+	}
+	rcfg := defaultRecoverCfg()
+	rcfg.Touch = func() { kernel.TouchByConv(convID) }
+	rcfg.Window = settleWindow
+	if err := waitSettled(c, convID, func(id string) (bool, error) {
+		s, _, err := kernel.ConvSettled(id)
+		return s, err
+	}, rcfg); err != nil {
+		log.Printf("claudeweb: %s: waiting for the round the server moved for a refusal to settle: %v", truncate(convID, 8), err)
+	}
 }
 
 // modelUpdateReason returns why a model_update event moved the conversation, and the refusal's

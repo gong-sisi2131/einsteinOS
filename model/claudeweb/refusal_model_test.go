@@ -111,6 +111,11 @@ func containsStr(xs []string, x string) bool {
 // the middle of its first round, reason "refusal", and ended: the round is refused instead, its
 // message sent again with the refusal model, and the conversation goes on with it
 func TestARoundTheServerMovesForARefusalIsSentAgainWithTheRefusalModel(t *testing.T) {
+	var settledBefore []int
+	var sentN int
+	oldSettle := refusedRoundSettle
+	refusedRoundSettle = func(c *Client, convID string) { settledBefore = append(settledBefore, sentN) }
+	t.Cleanup(func() { refusedRoundSettle = oldSettle })
 	old := allAccounts
 	allAccounts = newAccountsState()
 	t.Cleanup(func() { allAccounts = old })
@@ -126,6 +131,7 @@ func TestARoundTheServerMovesForARefusalIsSentAgainWithTheRefusalModel(t *testin
 		json.Unmarshal(b, &req)
 		mu.Lock()
 		sent = append(sent, req.Model+"|"+req.Prompt)
+		sentN = len(sent)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		evs := []struct{ name, data string }{
@@ -173,6 +179,11 @@ func TestARoundTheServerMovesForARefusalIsSentAgainWithTheRefusalModel(t *testin
 		!strings.Contains(sent[1], "the task") || !strings.Contains(got.String(), "answered") ||
 		strings.Contains(got.String(), "go on as opus-5") {
 		t.Fatalf("%q %q", sent, got.String())
+	}
+	// 12/04 04:52:45 the message was sent again into the round still running: the round is waited
+	// on once, after the first send and before the second
+	if len(settledBefore) != 1 || settledBefore[0] != 1 {
+		t.Fatalf("the moved round waited on before sends %v", settledBefore)
 	}
 }
 
