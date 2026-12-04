@@ -693,6 +693,10 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 					log.Printf(preVerifyOwnersLogFmt, r.repo, unit.ID, owners)
 					report += owners
 				}
+				if lost := linkLostDefinitions(unit.ID, o.Result.BuildOut); lost != "" {
+					log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(lost), "\n", "; "))
+					report += lost
+				}
 			}
 			if len(o.Result.GateFiles) > 0 {
 				report += "\n" + gateFileOwners(unit.ID, o.Result.Gate, o.Result.GateFiles)

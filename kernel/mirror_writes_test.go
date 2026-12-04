@@ -1340,3 +1340,43 @@ func TestTheSourceOfAnObjectTheLinkerNamesGoesBackWithWhoseItIs(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/04 03:44:25 build.sh stopped linking on bf16_gemv_split, which src/ix_bf16_gemv.cu defined
+// when the conversations began and dense-ops' rewrite of it took out: the function, the file that
+// defined it and who changed the file are said; one still defined somewhere, and main, are not
+func TestWhereALinkersUndefinedFunctionWasDefinedIsSaid(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	noteMirrorConv("uint", dir, "27a888e1", "dense-ops: x")
+	os.MkdirAll(filepath.Join(dir, "src/rt"), 0o755)
+	old := "namespace baloon {\nnamespace kg {\ncudaError_t bf16_gemv_split(const uint16_t* a, int n, cudaStream_t s) {\n  return cudaSuccess;\n}\n}  // namespace kg\n}  // namespace baloon\n"
+	os.WriteFile(filepath.Join(dir, "src/ix_bf16_gemv.cu"), []byte(old), 0o644)
+	os.WriteFile(filepath.Join(dir, "src/rt/device.cu"), []byte("namespace baloon {\nnamespace rt {\nint device_count() {\n  return 1;\n}\n}  // namespace rt\n}  // namespace baloon\n"), 0o644)
+	u := mirrorUnits["uint"]
+	u.mu.Lock()
+	if u.start == nil {
+		u.start = map[string][]byte{}
+	}
+	if u.base == nil {
+		u.base = map[string]bool{}
+	}
+	u.start["src/ix_bf16_gemv.cu"], u.base["src/ix_bf16_gemv.cu"] = []byte(old), true
+	u.mu.Unlock()
+	MirrorCommand("27a888e1", func() string {
+		os.WriteFile(filepath.Join(dir, "src/ix_bf16_gemv.cu"), []byte("// the warp kernel only\n"), 0o644)
+		return ""
+	})
+	out := "/usr/bin/ld: build/.obj/shared_expert_parity.o: in function `baloon::kg::shared_expert_multi(float const*)':\n" +
+		"(.text+0x400): undefined reference to `baloon::kg::bf16_gemv_split(unsigned short const*, int, CUstream_st*)'\n" +
+		"concurrent_main.cpp:(.text+0x17): undefined reference to `baloon::rt::device_count()'\n" +
+		"(.text+0x24): undefined reference to `main'\n"
+	got := linkLostDefinitions("uint", out)
+	if !strings.Contains(got, "1 function(s) defined then and in no file of the mirror now:\n  bf16_gemv_split: defined in src/ix_bf16_gemv.cu when the conversations began — ") ||
+		!strings.Contains(got, "dense-ops") || strings.Contains(got, "device_count") || strings.Contains(got, "main:") {
+		t.Fatalf("%q", got)
+	}
+	if linkLostDefinitions("uint", "clang: error: linker command failed\n") != "" {
+		t.Fatal("no undefined reference, something said")
+	}
+}

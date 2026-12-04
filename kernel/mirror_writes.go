@@ -1760,3 +1760,79 @@ func startCopiedKernels(mirror, unitID string) []string {
 	})
 	return integrationCopiedKernels(mirror, unitID, unitKernels(mirror, changed))
 }
+
+// linkUndefinedRe: a function the linker found no definition of — "undefined reference to
+// `baloon::kg::bf16_gemv_split(unsigned short const*, …)'".
+var linkUndefinedRe = regexp.MustCompile("undefined reference to `([^`']+)'")
+
+const (
+	// %[1]d functions, %[2]s them
+	linkLostDefsFmt = "\n[WHERE THE LINKER'S UNDEFINED FUNCTIONS WERE DEFINED — measured from the unit's mirror when its conversations began and now]\n%[1]d function(s) defined then and in no file of the mirror now:\n%[2]s"
+	// %[1]s the function, %[2]s the file that defined it, %[3]s whose the file is
+	linkLostDefLineFmt = "  %[1]s: defined in %[2]s when the conversations began — %[3]s\n"
+)
+
+// linkLostDefinitions: each function the failed build's linker found undefined that a file of the
+// mirror defined when the unit's conversations began and no file defines now, with that file and
+// who has changed it. 12/04 03:21:33 and 03:44:25 build.sh stopped linking shared_expert_parity on
+// bf16_gemv_split, bf16_gemv_fp32_mmvf and native_gdn_beta_gate, and from 03:41 to 03:47 the
+// conversations grepped the tree for them a dozen times.
+func linkLostDefinitions(unitID, out string) string {
+	mirrorUnitsMu.Lock()
+	u := mirrorUnits[unitID]
+	mirrorUnitsMu.Unlock()
+	if u == nil || out == "" {
+		return ""
+	}
+	want := map[string]bool{}
+	for _, m := range linkUndefinedRe.FindAllStringSubmatch(out, -1) {
+		name := m[1]
+		if i := strings.Index(name, "("); i >= 0 {
+			name = name[:i]
+		}
+		if name = lastName(strings.TrimSpace(name)); name != "" && name != "main" {
+			want[name] = true
+		}
+	}
+	if len(want) == 0 {
+		return ""
+	}
+	now := map[string]bool{}
+	for _, s := range treeFuncSites(u.dir) {
+		if s.Def {
+			now[lastName(s.Name)] = true
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	then := map[string]string{} // function -> the file defining it when the conversations began
+	files := make([]string, 0, len(u.start))
+	for f := range u.start {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		if !portSourceExts[strings.ToLower(filepath.Ext(f))] {
+			continue
+		}
+		for _, s := range scanFuncSites(f, string(u.start[f])) {
+			n := lastName(s.Name)
+			if s.Def && want[n] && !now[n] && then[n] == "" {
+				then[n] = f
+			}
+		}
+	}
+	if len(then) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(then))
+	for n := range then {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteString(fmt.Sprintf(linkLostDefLineFmt, n, then[n], u.whose(then[n])))
+	}
+	return fmt.Sprintf(linkLostDefsFmt, len(names), b.String())
+}
