@@ -5,6 +5,7 @@ package kernel
 // (higher or lower is better) comes from the unit, not from anyone's judgment.
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,6 +44,17 @@ func evalLabel(s string) string {
 
 // metricsIn reads every metric of a benchmark's output: "label: value unit" lines, PPL lines,
 // and markdown tables whose header names a unit (llama-bench's "| … | test | t/s |").
+func metricsText(ms []Metric) string {
+	if len(ms) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(ms))
+	for _, m := range ms {
+		parts = append(parts, fmt.Sprintf("%s %s %s", m.Label, strconv.FormatFloat(m.Value, 'g', 6, 64), m.Unit))
+	}
+	return ": " + strings.Join(parts, "; ")
+}
+
 func metricsIn(output string) []Metric {
 	var out []Metric
 	seen := map[string]bool{}

@@ -74,3 +74,20 @@ func TestMetricsFromTheReferencesGenerateLines(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+func TestTheMetricsARunPrintedAreNamedWithTheirValues(t *testing.T) {
+	if s := metricsText(nil); s != "" {
+		t.Fatalf("no metric: %q", s)
+	}
+	ms := metricsIn("generated: 271\ndecode: 3.25 tok/s\n")
+	if len(ms) != 1 {
+		t.Fatalf("the metrics read: %+v", ms)
+	}
+	if s := metricsText(ms); s != ": "+ms[0].Label+" 3.25 "+ms[0].Unit {
+		t.Fatalf("%q", s)
+	}
+	two := []Metric{{Label: "decode", Value: 3.25, Unit: "tok/s"}, {Label: "prefill", Value: 120.5, Unit: "tok/s"}}
+	if s := metricsText(two); s != ": decode 3.25 tok/s; prefill 120.5 tok/s" {
+		t.Fatalf("%q", s)
+	}
+}
