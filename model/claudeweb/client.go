@@ -264,7 +264,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 			if isAccountRefused(errStr) {
 				kernel.SetProxyAccountUnusable(truncBody(errBody))
 			}
-			if resp.StatusCode >= 500 {
+			if resp.StatusCode >= 500 || createRetryable(errStr) {
 				lastErr = fmt.Errorf("API %d: %s", resp.StatusCode, truncBody(errBody))
 				continue
 			}
@@ -804,4 +804,8 @@ func searchStr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func createRetryable(body string) bool {
+	return contains(body, "could not be created") && contains(body, "try again")
 }
