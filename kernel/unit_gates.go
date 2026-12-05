@@ -329,6 +329,7 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 			if len(in.OpKernels) > 0 {
 				t += fmt.Sprintf(gateKernelUnportedOpsFmt, len(in.OpKernels), strings.Join(in.OpKernels, "; "))
 			}
+			t += unlaunchedHeldText(held, files, in.KernelsMeasured, in.Test.Launches)
 			fail("kernel_unported", t)
 		}
 	}
@@ -998,4 +999,34 @@ func missingGroupsText(groups []string, off map[string]bool) string {
 		onText = ": " + strings.Join(on, " ")
 	}
 	return fmt.Sprintf(gateKernelUnportedGroupsPathFmt, len(groups), len(on), onText, len(offs), shortList(offs, 4))
+}
+
+const gateKernelUnportedUnlaunchedFmt = "; %[1]d of these %[2]d kernel(s) no process of test.sh launched, of the %[3]d distinct kernels its probe saw launched: %[4]s"
+
+func unlaunchedHeldText(held map[string][]string, files []string, measured bool, launches []KernelLaunch) string {
+	if !measured || len(launches) == 0 {
+		return ""
+	}
+	ran := launchedNames(launches)
+	total, count := 0, 0
+	var none []string
+	for _, f := range files {
+		ks := append([]string(nil), held[f]...)
+		sort.Strings(ks)
+		var fk []string
+		for _, k := range ks {
+			total++
+			if !ran[symbolBase(k)] && !ran[k] {
+				fk = append(fk, k)
+			}
+		}
+		count += len(fk)
+		if len(fk) > 0 {
+			none = append(none, fmt.Sprintf(gateKernelUnportedFileFmt, f, strings.Join(fk, " ")))
+		}
+	}
+	if count == 0 {
+		return ""
+	}
+	return fmt.Sprintf(gateKernelUnportedUnlaunchedFmt, count, total, len(ran), strings.Join(none, "; "))
 }
