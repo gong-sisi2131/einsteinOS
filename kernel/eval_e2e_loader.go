@@ -55,7 +55,7 @@ type E2ELoader struct {
 
 const (
 	gateE2EReaderNotPortFmt = "integration_e2e_loader_not_port: in %[1]s a process that is not the port's read the model's weights — the weights are read by the port's own programs (an executable of the workspace, a process mapping a library it built, or an interpreter running a file of it); the processes that read weights or launched ported kernels:\n%[2]s"
-	gateE2ENoRunnerFmt      = "integration_e2e_loader_not_port: in %[1]s no process of the port both launched, itself, a ported kernel and took in the weights — the model's files, at least %[4]d%% of their bytes (what /proc/<pid>/io counts it reading, plus the most of its weight-file mappings /proc/<pid>/smaps shows resident, sampled every 50 ms), or a large file written during the run from them; the processes that read weights or launched ported kernels:\n%[2]s%[3]s"
+	gateE2ENoRunnerFmt      = "integration_e2e_loader_not_port: in %[1]s no process of the port both launched, itself, a ported kernel and took in the weights — the model's files, at least %[4]d%% of their bytes (what /proc/<pid>/io counts it reading, plus the most of its weight-file mappings /proc/<pid>/smaps shows resident or, more, the size of its mappings of them, each file at most its own size, sampled every 50 ms), or a large file written during the run from them; the processes that read weights or launched ported kernels:\n%[2]s%[3]s"
 	e2eLoaderLineFmt        = "  pid %[1]d %[2]s (%[3]s): the port's: %[4]v; model weight files %[5]d; took in %[8]s of the model's %[9]s; large files written during the run %[6]d; kernels it launched itself: %[7]s"
 	// %[1]d the ids of its "generated:" lines. 11/28 03:49:59 and 04:10:54 the gate gave each
 	// process's weight files, what it took in and its kernels, and nothing of the token ids it
@@ -79,7 +79,7 @@ func e2eLoaders(ws string, procs []ProcSeen, launchedBy map[int][]string, since 
 			continue
 		}
 		l := E2ELoader{PID: p.PID, Exe: p.Exe, Cmdline: p.Cmdline, Weights: len(p.Weights), WeightFiles: p.Weights,
-			Seconds: p.Last.Sub(p.First).Seconds(), TookBytes: p.ReadBytes + p.MappedWeightBytes}
+			Seconds: p.Last.Sub(p.First).Seconds(), TookBytes: p.ReadBytes + max(p.MappedWeightBytes, p.MappedWeightSize)}
 		l.Port = (root != "" && strings.HasPrefix(p.Exe, root+"/")) || len(p.WorkspaceLibs) > 0 || len(p.WorkspaceArgs) > 0
 		l.Scripts = p.WorkspaceArgs
 		l.Built = root != "" && strings.HasPrefix(p.Exe, root+"/")

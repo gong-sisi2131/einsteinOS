@@ -75,6 +75,7 @@ type ProcSeen struct {
 	// them or touched them through a mapping
 	ReadBytes         int64 `json:"read_bytes,omitempty"`
 	MappedWeightBytes int64 `json:"mapped_weight_bytes,omitempty"`
+	MappedWeightSize  int64 `json:"mapped_weight_size,omitempty"`
 	// First, Last: when the watcher first and last saw it running
 	First   time.Time `json:"first"`
 	Last    time.Time `json:"last"`
@@ -147,18 +148,19 @@ func (w *procWatcher) noteArgs(p *procSeenSets, dir string, argv []string) {
 }
 
 type procSeenSets struct {
-	rchar     int64
-	mappedMax int64
-	smapsAt   time.Time
-	cmdline   string
-	wsArgs    map[string]bool
-	large     map[string]bool
-	first     time.Time
-	last      time.Time
-	exe       string
-	weights   map[string]bool
-	libs      map[string]bool
-	outputs   map[string]bool
+	rchar      int64
+	mappedMax  int64
+	mappedSize int64
+	smapsAt    time.Time
+	cmdline    string
+	wsArgs     map[string]bool
+	large      map[string]bool
+	first      time.Time
+	last       time.Time
+	exe        string
+	weights    map[string]bool
+	libs       map[string]bool
+	outputs    map[string]bool
 }
 
 func (w *procWatcher) proc(pid int) *procSeenSets {
@@ -299,8 +301,12 @@ func (w *procWatcher) scan(root int) {
 		// is read only for one that maps weights, and at most every smapsEvery
 		if mapsWeights && time.Since(ps.smapsAt) >= smapsEvery {
 			ps.smapsAt = time.Now()
-			if n := procMappedWeightRss(dir); n > ps.mappedMax {
+			n, size := procMappedWeight(dir)
+			if n > ps.mappedMax {
 				ps.mappedMax = n
+			}
+			if size > ps.mappedSize {
+				ps.mappedSize = size
 			}
 		}
 	}
@@ -327,28 +333,49 @@ func procRChar(dir string) int64 {
 // procMappedWeightRss: the resident bytes of the process's mappings of weight files, from
 // /proc/<pid>/smaps (each mapping's header line, then its "Rss: N kB").
 func procMappedWeightRss(dir string) int64 {
+	n, _ := procMappedWeight(dir)
+	return n
+}
+
+func procMappedWeight(dir string) (rss, size int64) {
 	b, err := os.ReadFile(filepath.Join(dir, "smaps"))
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	var total int64
-	inWeight := false
+	byFile := map[string]int64{}
+	path := ""
 	for _, line := range strings.Split(string(b), "\n") {
 		f := strings.Fields(line)
 		if len(f) == 0 {
 			continue
 		}
-		if !strings.HasSuffix(f[0], ":") { // a mapping's header: range perms offset dev inode [path]
-			i := strings.IndexByte(line, '/')
-			inWeight = i >= 0 && weightFileRe.MatchString(strings.TrimSuffix(line[i:], " (deleted)"))
+		if !strings.HasSuffix(f[0], ":") {
+			path = ""
+			if i := strings.IndexByte(line, '/'); i >= 0 {
+				if p := strings.TrimSuffix(line[i:], " (deleted)"); weightFileRe.MatchString(p) {
+					path = p
+				}
+			}
 			continue
 		}
-		if inWeight && f[0] == "Rss:" && len(f) >= 2 {
-			kb, _ := strconv.ParseInt(f[1], 10, 64)
-			total += kb * 1024
+		if path == "" || len(f) < 2 {
+			continue
+		}
+		kb, _ := strconv.ParseInt(f[1], 10, 64)
+		switch f[0] {
+		case "Rss:":
+			rss += kb * 1024
+		case "Size:":
+			byFile[path] += kb * 1024
 		}
 	}
-	return total
+	for p, n := range byFile {
+		if fi, err := os.Stat(p); err == nil && n > fi.Size() {
+			n = fi.Size()
+		}
+		size += n
+	}
+	return rss, size
 }
 
 // procPPid reads the parent pid from /proc/<pid>/stat (the field after the ")" of the name).
@@ -388,7 +415,7 @@ func (w *procWatcher) trace() ProcTrace {
 		}
 		procs = append(procs, ProcSeen{PID: pid, Exe: p.exe, Weights: keys(p.weights), WorkspaceLibs: keys(p.libs),
 			Cmdline: truncStr(p.cmdline, 200), WorkspaceArgs: keys(p.wsArgs), Large: keys(p.large), First: p.first, Last: p.last,
-			ReadBytes: p.rchar, MappedWeightBytes: p.mappedMax, Outputs: keys(p.outputs)})
+			ReadBytes: p.rchar, MappedWeightBytes: p.mappedMax, MappedWeightSize: p.mappedSize, Outputs: keys(p.outputs)})
 	}
 	sort.Slice(procs, func(i, j int) bool { return procs[i].PID < procs[j].PID })
 	return ProcTrace{Devices: keys(w.devices), Weights: keys(w.weights), Exes: keys(w.exes), Cmdlines: keys(w.cmdlines), Procs: len(w.seen), Processes: procs}

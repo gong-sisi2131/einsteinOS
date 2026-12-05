@@ -95,7 +95,7 @@ func modelBytes(dir string) int64 {
 	return n
 }
 
-const gateE2EModelNotTakenFmt = "integration_e2e_model_not_read: the port's processes in %[1]s took in %[2]s of the %[3]s the model at %[4]s is made of — at least %[5]d%% is a loaded model (each process: what /proc/<pid>/io counts it reading, plus the most of its weight-file mappings /proc/<pid>/smaps shows resident, sampled every 50 ms); every shard opened is not every shard read"
+const gateE2EModelNotTakenFmt = "integration_e2e_model_not_read: the port's processes in %[1]s took in %[2]s of the %[3]s the model at %[4]s is made of — at least %[5]d%% is a loaded model (each process: what /proc/<pid>/io counts it reading, plus the most of its weight-file mappings /proc/<pid>/smaps shows resident or, more, the size of its mappings of them, each file at most its own size, sampled every 50 ms); every shard opened is not every shard read"
 
 // e2eModelTakenGate: the port's processes that opened the model's weight files took in, together,
 // at least modelTakenPercent of the model's bytes.
