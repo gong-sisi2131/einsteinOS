@@ -769,6 +769,8 @@ func parseRetryAfter(body string) time.Duration {
 func isRateLimit(body string) bool {
 	return len(body) > 0 &&
 		(contains(body, "使用次数已达到限制") ||
+			contains(body, "使用次数已达上限") ||
+			contains(body, "usage count has reached") ||
 			contains(body, "rate limit") ||
 			contains(body, "usage limit") ||
 			contains(body, "为防止claude封号") ||
