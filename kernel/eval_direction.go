@@ -37,6 +37,7 @@ type DirectionStat struct {
 	BestTookPermille int `json:"best_took_permille"`
 	BestUnits        int `json:"best_units"`
 	BestTokens       int `json:"best_tokens"`
+	BestGroups       int `json:"best_groups,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -45,6 +46,7 @@ type DirectionStat struct {
 // DirectionMeasure: what one run measured of the three.
 type DirectionMeasure struct {
 	TookPermille, Units, UnitsOf, Tokens int
+	Groups, GroupsOf                     int
 }
 
 // directionLength: the verifications a direction is given at first and at each meaningful
@@ -81,6 +83,8 @@ func measureDirection(br EvalBenchRun, perUnit map[string][]string, tokens int) 
 		units = append(units, u)
 	}
 	m.Units = len(units) - len(missingUnits(*runner, units, perUnit))
+	m.GroupsOf = len(br.RunnerGroups)
+	m.Groups = m.GroupsOf - len(missingGroups(*runner, br.RunnerGroups))
 	return m
 }
 
@@ -238,13 +242,15 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	if gate == GateReferenceImplMissing {
 		d.BestTookPermille = max(d.BestTookPermille, m.TookPermille)
 		d.BestUnits = max(d.BestUnits, m.Units)
+		d.BestGroups = max(d.BestGroups, m.Groups)
 		return d, false
 	}
 	d.Verifications++
-	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens)
+	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups)
 	d.BestTookPermille = max(d.BestTookPermille, m.TookPermille)
 	d.BestUnits = max(d.BestUnits, m.Units)
 	d.BestTokens = max(d.BestTokens, m.Tokens)
+	d.BestGroups = max(d.BestGroups, m.Groups)
 	if progressed {
 		d.Budget += directionLength()
 	}
