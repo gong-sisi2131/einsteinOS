@@ -60,7 +60,10 @@ func evalRunE2E(ws, unitID string) EvalBenchRun {
 	br.Started = started
 	code, out, tr, err := runWatched(cmd, ws, evalBuildTimeout)
 	br.MachineChanged = machineChangedSince(started)
-	br.Exit, br.Metrics, br.Tail, br.Devices = code, metricsIn(out), tailText(out, 1500), tr.Devices
+	br.Exit, br.Metrics, br.Tail, br.Devices = code, metricsIn(out), tailText(out, e2eTailMax), tr.Devices
+	if code != 0 {
+		br.Tail += e2eOutputFilesText(tr.Processes, out)
+	}
 	if err != nil {
 		br.Tail = err.Error()
 	}
@@ -423,4 +426,34 @@ func procTimesByExe(procs []ProcSeen) string {
 		return "none"
 	}
 	return strings.Join(out, "; ")
+}
+
+const (
+	e2eTailMax       = 16 << 10
+	e2eOutputFileMax = 64 << 10
+	e2eOutputFileFmt = "\n[%[1]s — the output of pid %[2]d %[3]s (%[4]s)]\n%[5]s"
+)
+
+func e2eOutputFilesText(procs []ProcSeen, out string) string {
+	var b strings.Builder
+	done := map[string]bool{}
+	for _, p := range procs {
+		for _, f := range p.Outputs {
+			path := strings.TrimSuffix(f, " (deleted)")
+			if done[path] {
+				continue
+			}
+			done[path] = true
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			text := strings.TrimSpace(string(data))
+			if text == "" || strings.Contains(out, text) {
+				continue
+			}
+			fmt.Fprintf(&b, e2eOutputFileFmt, path, p.PID, p.Exe, p.Cmdline, tailText(text, e2eOutputFileMax))
+		}
+	}
+	return b.String()
 }

@@ -76,8 +76,17 @@ type ProcSeen struct {
 	ReadBytes         int64 `json:"read_bytes,omitempty"`
 	MappedWeightBytes int64 `json:"mapped_weight_bytes,omitempty"`
 	// First, Last: when the watcher first and last saw it running
-	First time.Time `json:"first"`
-	Last  time.Time `json:"last"`
+	First   time.Time `json:"first"`
+	Last    time.Time `json:"last"`
+	Outputs []string  `json:"outputs,omitempty"`
+}
+
+func outputFile(target string) bool {
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "/dev/") || strings.HasPrefix(target, "/proc/") {
+		return false
+	}
+	fi, err := os.Stat(strings.TrimSuffix(target, " (deleted)"))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 type procWatcher struct {
@@ -149,12 +158,13 @@ type procSeenSets struct {
 	exe       string
 	weights   map[string]bool
 	libs      map[string]bool
+	outputs   map[string]bool
 }
 
 func (w *procWatcher) proc(pid int) *procSeenSets {
 	p := w.procs[pid]
 	if p == nil {
-		p = &procSeenSets{weights: map[string]bool{}, libs: map[string]bool{}, wsArgs: map[string]bool{}, large: map[string]bool{}, first: time.Now()}
+		p = &procSeenSets{weights: map[string]bool{}, libs: map[string]bool{}, wsArgs: map[string]bool{}, large: map[string]bool{}, outputs: map[string]bool{}, first: time.Now()}
 		w.procs[pid] = p
 	}
 	p.last = time.Now()
@@ -250,6 +260,9 @@ func (w *procWatcher) scan(root int) {
 			}
 			if w.devRe.MatchString(target) {
 				w.devices[target] = true
+			}
+			if (fd.Name() == "1" || fd.Name() == "2") && outputFile(target) {
+				ps.outputs[target] = true
 			}
 			if weightFileRe.MatchString(target) {
 				w.weights[target] = true
@@ -375,7 +388,7 @@ func (w *procWatcher) trace() ProcTrace {
 		}
 		procs = append(procs, ProcSeen{PID: pid, Exe: p.exe, Weights: keys(p.weights), WorkspaceLibs: keys(p.libs),
 			Cmdline: truncStr(p.cmdline, 200), WorkspaceArgs: keys(p.wsArgs), Large: keys(p.large), First: p.first, Last: p.last,
-			ReadBytes: p.rchar, MappedWeightBytes: p.mappedMax})
+			ReadBytes: p.rchar, MappedWeightBytes: p.mappedMax, Outputs: keys(p.outputs)})
 	}
 	sort.Slice(procs, func(i, j int) bool { return procs[i].PID < procs[j].PID })
 	return ProcTrace{Devices: keys(w.devices), Weights: keys(w.weights), Exes: keys(w.exes), Cmdlines: keys(w.cmdlines), Procs: len(w.seen), Processes: procs}

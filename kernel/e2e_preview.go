@@ -110,6 +110,6 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 		measured += rateBuiltText(ws, integrationRatePrograms(unitID), res.Build)
 	}
 	gates := strings.Join(res.Gates, ", ")
-	log.Printf(e2ePreviewLogFmt, unitID, gates, truncStr(measured, 400))
+	log.Printf(e2ePreviewLogFmt, unitID, gates, measured)
 	return fmt.Sprintf(e2ePreviewTextFmt, gates, measured)
 }
