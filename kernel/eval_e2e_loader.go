@@ -65,6 +65,8 @@ const (
 	e2eLoaderMissingGroupsFmt = "\n  of the %[2]d tensor groups the planner's op lines name, %[1]d had none of their kernels launched by the port's process that took in the most of the model: %[3]s"
 	// %[1]s the group, %[2]s its kernels
 	e2eLoaderMissingGroupFmt = "%[1]s (one of: %[2]s)"
+	e2eGroupUnitsLaunchedFmt = ", the kernels of %[1]s and what it launched of them: %[2]s"
+	e2eUnitLaunchedFmt       = "%[1]s's %[2]s, it launched %[3]s"
 	e2eLoaderMissingFmt      = "\n  units none of whose kernels the port's process that took in the most of the model launched (the run's other processes may launch them):\n%[1]s"
 )
 
@@ -215,7 +217,7 @@ func e2eLoaderGate(br EvalBenchRun, perUnit map[string][]string) (kind, text str
 		if mg := missingGroups(top, br.RunnerGroups); len(mg) > 0 {
 			var each []string
 			for _, g := range mg {
-				each = append(each, fmt.Sprintf(e2eLoaderMissingGroupFmt, g, strings.Join(br.RunnerGroups[g], " | ")))
+				each = append(each, fmt.Sprintf(e2eLoaderMissingGroupFmt, g, strings.Join(br.RunnerGroups[g], " | "))+groupUnitsLaunchedText(top, br.RunnerGroups, g, perUnit))
 			}
 			miss += fmt.Sprintf(e2eLoaderMissingGroupsFmt, len(mg), len(br.RunnerGroups), strings.Join(each, "; "))
 		}
@@ -304,3 +306,49 @@ func tookTheModel(l E2ELoader, modelBytes int64) bool {
 }
 
 func gib(n int64) string { return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30)) }
+
+func groupUnitsLaunchedText(l E2ELoader, gs map[string][]string, g string, perUnit map[string][]string) string {
+	var units []string
+	for _, k := range gs[g] {
+		for u, ks := range perUnit {
+			if hasString(ks, k) && !hasString(units, u) {
+				units = append(units, u)
+			}
+		}
+	}
+	if len(units) == 0 {
+		return ""
+	}
+	sort.Strings(units)
+	var each []string
+	for _, u := range units {
+		var named, ran []string
+		for _, k := range gs[g] {
+			if hasString(perUnit[u], k) {
+				named = append(named, k)
+			}
+		}
+		for _, k := range l.PortKernels {
+			if !hasString(perUnit[u], k) {
+				continue
+			}
+			var for_ []string
+			for og, ks := range gs {
+				if hasString(ks, k) {
+					for_ = append(for_, og)
+				}
+			}
+			sort.Strings(for_)
+			if len(for_) == 0 {
+				ran = append(ran, k+" (the op lines name it for no group)")
+			} else {
+				ran = append(ran, k+" (the op lines name it for "+strings.Join(for_, " ")+")")
+			}
+		}
+		if len(ran) == 0 {
+			ran = []string{"none"}
+		}
+		each = append(each, fmt.Sprintf(e2eUnitLaunchedFmt, u, strings.Join(named, " "), strings.Join(ran, ", ")))
+	}
+	return fmt.Sprintf(e2eGroupUnitsLaunchedFmt, strings.Join(units, " "), strings.Join(each, "; "))
+}
