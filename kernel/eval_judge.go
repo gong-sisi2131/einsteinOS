@@ -367,6 +367,19 @@ func envWithoutProxy(env []string) []string {
 // /dev/null) and every PIP_ variable — so the judge's pip takes the index its arguments name.
 // 11/23 this machine's pip read the Tsinghua mirror through the SOCKS proxy, which gave 32750
 // bytes in 3 minutes, while pypi.org and files.pythonhosted.org answered directly in seconds.
+func judgeEnviron(env []string) []string {
+	var out []string
+	for _, e := range env {
+		k, _, _ := strings.Cut(e, "=")
+		switch k {
+		case "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONNOUSERSITE":
+			continue
+		}
+		out = append(out, e)
+	}
+	return append(out, "PYTHONNOUSERSITE=1")
+}
+
 func judgePipEnv(env []string) []string {
 	var out []string
 	for _, e := range env {
@@ -382,9 +395,9 @@ func judgePipEnv(env []string) []string {
 // judgeStep runs one network step directly, then with the machine's proxy in its environment,
 // never with this machine's pip settings.
 func judgeStep(name string, args ...string) error {
-	envs := [][]string{judgePipEnv(envWithoutProxy(os.Environ()))}
+	envs := [][]string{judgePipEnv(judgeEnviron(envWithoutProxy(os.Environ())))}
 	if refProxy() != "" {
-		envs = append(envs, judgePipEnv(os.Environ()))
+		envs = append(envs, judgePipEnv(judgeEnviron(os.Environ())))
 	}
 	var errs []string
 	for i, env := range envs {
@@ -415,7 +428,7 @@ func buildJudgeEnv(spec judgeSpec, arch string) (python, versions string, err er
 	python = filepath.Join(dir, "bin", "python")
 	marker := filepath.Join(dir, "einsteinos_judge.json")
 	check := func() (string, error) {
-		out, err := judgeRunFn(os.Environ(), python, "-c", judgeCheckScript, arch)
+		out, err := judgeRunFn(judgeEnviron(os.Environ()), python, "-c", judgeCheckScript, arch)
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		return lines[len(lines)-1], err
 	}
@@ -425,7 +438,7 @@ func buildJudgeEnv(spec judgeSpec, arch string) (python, versions string, err er
 		}
 	}
 	os.MkdirAll(judgeHome(), 0o755)
-	if out, err := judgeRunFn(os.Environ(), "python3", "-m", "venv", "--clear", dir); err != nil {
+	if out, err := judgeRunFn(judgeEnviron(os.Environ()), "python3", "-m", "venv", "--clear", dir); err != nil {
 		return "", "", fmt.Errorf("python3 -m venv: %v: %s", err, tailText(out, 400))
 	}
 	torch := "torch"

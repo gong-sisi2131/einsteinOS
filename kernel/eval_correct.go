@@ -56,7 +56,7 @@ print(json.dumps({"class": type(model).__name__, "argmax": logits[len(p) - 1:].a
 
 // teacherForcedRun runs the teacher-forcing script with python (a variable for tests).
 var teacherForcedRun = func(python, script, spec string) (string, error) {
-	return runKillingGroup(evalBuildTimeout, python, script, spec)
+	return judgeRunFn(judgeEnviron(os.Environ()), python, script, spec)
 }
 
 // teacherForcedWith: the first-ranked tokens python's transformers gives, the class it ran,

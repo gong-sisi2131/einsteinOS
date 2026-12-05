@@ -294,3 +294,44 @@ func TestTheJudgesPipTakesNoneOfTheMachinesPipSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestTheJudgeRunsWithoutTheMachinesPythonPath(t *testing.T) {
+	env := judgeEnviron([]string{"PATH=/usr/bin", "PYTHONPATH=/usr/local/corex/lib64/python3/dist-packages",
+		"PYTHONHOME=/usr/local", "PYTHONSTARTUP=/root/.pythonrc", "PYTHONUSERBASE=/root/.local", "PYTHONNOUSERSITE=0", "HOME=/root"})
+	if got := strings.Join(env, " "); got != "PATH=/usr/bin HOME=/root PYTHONNOUSERSITE=1" {
+		t.Fatalf("%s", got)
+	}
+
+	home := t.TempDir()
+	oldHome, oldRun := judgeHome, judgeRunFn
+	judgeHome = func() string { return home }
+	t.Setenv("PYTHONPATH", "/usr/local/corex/lib64/python3/dist-packages")
+	defer func() { judgeHome, judgeRunFn = oldHome, oldRun }()
+	var leaked []string
+	judgeRunFn = func(env []string, name string, args ...string) (string, error) {
+		line := name + " " + strings.Join(args, " ")
+		for _, e := range env {
+			if strings.HasPrefix(e, "PYTHONPATH=") {
+				leaked = append(leaked, line)
+			}
+		}
+		switch {
+		case strings.Contains(line, "-m venv"):
+			os.MkdirAll(filepath.Join(args[len(args)-1], "bin"), 0o755)
+		case strings.Contains(line, "transformers.__version__"):
+			return "transformers 5.20.2 torch 2.6.0+cpu", nil
+		}
+		return `{"class": "Qwen3_5MoeForCausalLM", "argmax": [1]}`, nil
+	}
+	spec := judgeSpec{ModelType: "qwen3_5_moe", FirstWithModel: "5.2.0", Transformers: "5.20.2", RequiresPython: ">=3.10.0", Torch: "2.6", Python: "3.10.12"}
+	py, _, err := buildJudgeEnv(spec, "Qwen3_5MoeForCausalLM")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := teacherForcedRun(py, "script.py", "spec.json"); err != nil {
+		t.Fatal(err)
+	}
+	if len(leaked) > 0 {
+		t.Fatalf("PYTHONPATH reached:\n%s", strings.Join(leaked, "\n"))
+	}
+}
