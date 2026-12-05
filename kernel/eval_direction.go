@@ -231,8 +231,16 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 		d = &DirectionStat{Key: key, FirstAt: at, Budget: directionLength()}
 		b.Dirs[key] = d
 	}
-	d.Verifications++
+	if !first && !d.ClosedAt.IsZero() && d.LastGate == GateReferenceImplMissing {
+		d.ClosedAt, d.Verifications = time.Time{}, max(d.Verifications-1, 0)
+	}
 	d.LastAt, d.LastGate = at, gate
+	if gate == GateReferenceImplMissing {
+		d.BestTookPermille = max(d.BestTookPermille, m.TookPermille)
+		d.BestUnits = max(d.BestUnits, m.Units)
+		return d, false
+	}
+	d.Verifications++
 	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens)
 	d.BestTookPermille = max(d.BestTookPermille, m.TookPermille)
 	d.BestUnits = max(d.BestUnits, m.Units)
@@ -247,7 +255,9 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 }
 
 // Closed: the direction used its budget with no meaningful progress.
-func (d *DirectionStat) Closed() bool { return d != nil && !d.ClosedAt.IsZero() }
+func (d *DirectionStat) Closed() bool {
+	return d != nil && !d.ClosedAt.IsZero() && d.LastGate != GateReferenceImplMissing
+}
 
 const gateDirectionClosedFmt = "integration_direction_closed: the processes of %[1]s are the direction %[2]s, closed at %[3]s after %[4]d verification(s) with no meaningful progress — at most %[5]d%% of the model taken in by its runner, kernels of at most %[6]d unit(s) launched by it, %[7]d token(s) agreeing; a run in it is not evaluated again"
 

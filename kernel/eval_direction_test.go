@@ -117,6 +117,32 @@ func TestADirectionWithoutProgressCloses(t *testing.T) {
 	}
 }
 
+func TestARunTheReferenceCouldNotJudgeDoesNotCloseItsDirection(t *testing.T) {
+	t.Setenv("EINSTEINOS_DIRECTION_LENGTH", "3")
+	const key = "python3.10 pytools/e2e_gen.py [port]"
+	m := DirectionMeasure{TookPermille: 1000, Units: 5}
+	b := loadDirections(t.TempDir(), "u")
+	b.noteDirection(key, "integration_e2e_loader_not_port", time.Now(), m)
+	b.noteDirection(key, "integration_e2e_loader_not_port", time.Now(), m)
+	d, progressed := b.noteDirection(key, GateReferenceImplMissing, time.Now(), m)
+	if d.Closed() || progressed || d.Verifications != 2 {
+		t.Fatalf("a run the reference could not judge counted: %+v", d)
+	}
+	stored := &DirectionStat{Key: key, Budget: 3, Verifications: 3, BestTookPermille: 1000, BestUnits: 5,
+		ClosedAt: time.Now(), LastGate: GateReferenceImplMissing}
+	if stored.Closed() {
+		t.Fatalf("a direction closed by a run the reference could not judge is closed: %+v", stored)
+	}
+	b2 := loadDirections(t.TempDir(), "u")
+	b2.Dirs[key] = stored
+	if d, _ := b2.noteDirection(key, GateReferenceImplMissing, time.Now(), m); d.Closed() || d.Verifications != 2 {
+		t.Fatalf("the reopened direction: %+v", d)
+	}
+	if d, _ := b2.noteDirection(key, "integration_e2e_loader_not_port", time.Now(), m); !d.Closed() || d.Verifications != 3 {
+		t.Fatalf("a run at its budget without progress did not close it: %+v", d)
+	}
+}
+
 // What the conversation and the next attempt are given: every direction as measured, closed
 // ones with when — facts, no advice.
 func TestTheDirectionsAreToldAsMeasured(t *testing.T) {
