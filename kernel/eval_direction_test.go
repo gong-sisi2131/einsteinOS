@@ -310,3 +310,38 @@ func TestTheRankOfTheFirstWrongTokenRisingIsMeaningfulProgress(t *testing.T) {
 		t.Fatalf("agreed %d, rank %d", evalTokensAgreed, evalFirstWrongRank)
 	}
 }
+
+func TestARunnerCopiedUnderAFreshNameIsTheSameDirection(t *testing.T) {
+	ws := t.TempDir()
+	os.MkdirAll(filepath.Join(ws, "build"), 0o755)
+	os.MkdirAll(filepath.Join(ws, "pytools"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "generate_cli"), []byte("\x7fELF generate_cli of 23:19"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "gen_run"), []byte("\x7fELF generate_cli of 23:19"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "other_cli"), []byte("\x7fELF another program"), 0o755)
+	os.WriteFile(filepath.Join(ws, "pytools", "e2e_infer.py"), []byte("print('generated:')\n"), 0o644)
+	os.WriteFile(filepath.Join(ws, "pytools", "e2e_run.py"), []byte("print('generated:')\n"), 0o644)
+	os.WriteFile(filepath.Join(ws, "build", "e2e_run.py"), []byte("print('generated:')\n"), 0o755)
+	b := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{
+		"build/generate_cli [port]":              {Key: "build/generate_cli [port]", FirstAt: time.Date(2026, 12, 5, 20, 41, 0, 0, time.UTC), ClosedAt: time.Date(2026, 12, 5, 22, 40, 0, 0, time.UTC), LastGate: "integration_wrong_tokens"},
+		"python3.10 pytools/e2e_infer.py [port]": {Key: "python3.10 pytools/e2e_infer.py [port]", FirstAt: time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)},
+	}}
+	if k, text := b.sameBytes(ws, "build/gen_run [port]"); k != "build/generate_cli [port]" || !strings.Contains(text, "build/gen_run is byte for byte build/generate_cli, so the run is the direction build/generate_cli [port]") {
+		t.Fatalf("gen_run: %q %q", k, text)
+	}
+	if k, text := b.sameBytes(ws, "build/other_cli [port]"); k != "build/other_cli [port]" || text != "" {
+		t.Fatalf("another program: %q %q", k, text)
+	}
+	if k, _ := b.sameBytes(ws, "python3.10 pytools/e2e_run.py [port]"); k != "python3.10 pytools/e2e_infer.py [port]" {
+		t.Fatalf("a script copied: %q", k)
+	}
+	if k, _ := b.sameBytes(ws, "build/e2e_run.py [port]"); k != "build/e2e_run.py [port]" {
+		t.Fatalf("an executable with a script's bytes: %q", k)
+	}
+	if k, text := b.sameBytes(ws, "build/generate_cli [port]"); k != "build/generate_cli [port]" || text != "" {
+		t.Fatalf("its own key: %q %q", k, text)
+	}
+	var none *DirectionBook
+	if k, _ := none.sameBytes(ws, "build/gen_run [port]"); k != "build/gen_run [port]" {
+		t.Fatalf("no book: %q", k)
+	}
+}

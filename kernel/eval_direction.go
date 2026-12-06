@@ -10,6 +10,7 @@ package kernel
 // each unit's parity binary": two directions, spending the same four attempts.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -330,6 +331,41 @@ func directionProgramPaths(key string) []string {
 		out = append(out, f[len(f)-1])
 	}
 	return out
+}
+
+const directionSameBytesFmt = "\n%[1]s is byte for byte %[2]s, so the run is the direction %[3]s"
+
+func (b *DirectionBook) sameBytes(ws, key string) (string, string) {
+	own := directionProgramPaths(key)
+	if b == nil || b.Dirs[key] != nil || len(own) != 1 {
+		return key, ""
+	}
+	read := func(p string) ([]byte, error) {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(ws, p)
+		}
+		return os.ReadFile(p)
+	}
+	raw, err := read(own[0])
+	if err != nil {
+		return key, ""
+	}
+	shape := strings.Replace(key, own[0], "", 1)
+	var ds []*DirectionStat
+	for _, d := range b.Dirs {
+		ds = append(ds, d)
+	}
+	sort.Slice(ds, func(i, j int) bool { return ds[i].FirstAt.Before(ds[j].FirstAt) })
+	for _, d := range ds {
+		ps := directionProgramPaths(d.Key)
+		if len(ps) != 1 || ps[0] == own[0] || strings.Replace(d.Key, ps[0], "", 1) != shape {
+			continue
+		}
+		if other, err := read(ps[0]); err == nil && bytes.Equal(raw, other) {
+			return d.Key, fmt.Sprintf(directionSameBytesFmt, own[0], ps[0], d.Key)
+		}
+	}
+	return key, ""
 }
 
 // %[1]s the script, %[2]s the direction, %[3]s when it closed

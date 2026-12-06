@@ -189,10 +189,15 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		}
 		rateRan := e2eRateCounterpartText(ws, integrationRatePrograms(unitID), rec.E2E)
 		key := directionKey(ws, rec.E2E, e2eUsedPortKernels(ws, unitID))
+		var sameText string
+		if same, text := book.sameBytes(ws, key); text != "" {
+			log.Printf("eval: %s %s: %s", repo, shortSHA(sha), strings.TrimSpace(text))
+			key, sameText = same, text
+		}
 		if book != nil && book.Dirs[key].Closed() {
 			// a closed direction is rejected as measured, its gates not run again
 			k, t := directionClosedGate(rec.E2E.Bench.File, book.Dirs[key])
-			t += rateRan + book.summary(rec.E2E.ModelBytes)
+			t += sameText + rateRan + book.summary(rec.E2E.ModelBytes)
 			log.Printf(evalE2EFirstFmt, repo, shortSHA(sha), devE2EScript(unitID), k)
 			log.Printf(evalE2EGateTextFmt, repo, shortSHA(sha), truncStr(t, evalE2EGateTextMax))
 			return k, t
@@ -212,7 +217,7 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 			}
 		}
 		if k != "" {
-			t += rateRan
+			t += sameText + rateRan
 			log.Printf(evalE2EFirstFmt, repo, shortSHA(sha), devE2EScript(unitID), k)
 			// what the conversation is told, here too: the run's record is not stored, and the
 			// gate's name alone does not say which process or file it is about
