@@ -355,7 +355,7 @@ const directionSameBytesFmt = "\n%[1]s is byte for byte %[2]s, so the run is the
 
 func (b *DirectionBook) sameBytes(ws, key string) (string, string) {
 	own := directionProgramPaths(key)
-	if b == nil || b.Dirs[key] != nil || len(own) != 1 {
+	if b == nil || len(own) != 1 {
 		return key, ""
 	}
 	read := func(p string) ([]byte, error) {
@@ -375,6 +375,9 @@ func (b *DirectionBook) sameBytes(ws, key string) (string, string) {
 	}
 	sort.Slice(ds, func(i, j int) bool { return ds[i].FirstAt.Before(ds[j].FirstAt) })
 	for _, d := range ds {
+		if d.Key == key {
+			break
+		}
 		ps := directionProgramPaths(d.Key)
 		if len(ps) != 1 || ps[0] == own[0] || strings.Replace(d.Key, ps[0], "", 1) != shape {
 			continue

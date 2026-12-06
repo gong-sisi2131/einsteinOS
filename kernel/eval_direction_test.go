@@ -340,6 +340,13 @@ func TestARunnerCopiedUnderAFreshNameIsTheSameDirection(t *testing.T) {
 	if k, text := b.sameBytes(ws, "build/generate_cli [port]"); k != "build/generate_cli [port]" || text != "" {
 		t.Fatalf("its own key: %q %q", k, text)
 	}
+	b.Dirs["build/gen_run [port]"] = &DirectionStat{Key: "build/gen_run [port]", FirstAt: time.Date(2026, 12, 5, 23, 28, 0, 0, time.UTC), Budget: 3}
+	if k, _ := b.sameBytes(ws, "build/gen_run [port]"); k != "build/generate_cli [port]" {
+		t.Fatalf("gen_run already in the book: %q", k)
+	}
+	if k, text := b.sameBytes(ws, "build/generate_cli [port]"); k != "build/generate_cli [port]" || text != "" {
+		t.Fatalf("the earlier direction beside its later copy: %q %q", k, text)
+	}
 	var none *DirectionBook
 	if k, _ := none.sameBytes(ws, "build/gen_run [port]"); k != "build/gen_run [port]" {
 		t.Fatalf("no book: %q", k)
