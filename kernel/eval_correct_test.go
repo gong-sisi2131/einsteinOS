@@ -124,9 +124,12 @@ def no_grad():
 `), 0o644)
 	os.WriteFile(filepath.Join(shim, "transformers.py"), []byte(`import torch
 ROWS = [[0, 1, 5, 2, 0, 0], [3, 0, 0, 1, 4, 0], [0, 0, 0, 0, 0, 7]]
+HID = [[[3.0, 4.0], [1.0, 1.0], [0.0, 0.0]], [[0.0, 2.0], [5.0, 5.0], [9.0, 9.0]]]
 class Out:
-    def __init__(self, n):
+    def __init__(self, n, hid):
         self.logits = torch.T([ROWS[:n]])
+        if hid:
+            self.hidden_states = [torch.T([h[:n]]) for h in HID]
 class Qwen3_5MoeForCausalLM:
     device = None
     @classmethod
@@ -134,8 +137,8 @@ class Qwen3_5MoeForCausalLM:
         return cls()
     def eval(self):
         pass
-    def __call__(self, input_ids):
-        return Out(len(input_ids.d[0]))
+    def __call__(self, input_ids, output_hidden_states=False):
+        return Out(len(input_ids.d[0]), output_hidden_states)
 AutoModelForCausalLM = Qwen3_5MoeForCausalLM
 `), 0o644)
 	old := teacherForcedRun
@@ -157,6 +160,9 @@ AutoModelForCausalLM = Qwen3_5MoeForCausalLM
 	}
 	if r.Top[0][0][0] != 2 || r.Top[0][1][0] != 3 || len(r.Top[0]) != 5 || r.Top[2][0][0] != 5 {
 		t.Fatalf("first five %v", r.Top)
+	}
+	if fmt.Sprint(evalJudgeHidden) != "[3.5355339059327378 1.4142135623730951]" {
+		t.Fatalf("hidden-state RMS at the prompt's last position: %v", evalJudgeHidden)
 	}
 }
 

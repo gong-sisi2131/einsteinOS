@@ -56,8 +56,13 @@ model.eval()
 p, g = spec["prompt"], spec["generated"]
 ids = torch.tensor([p + g[:-1]], device=model.device)
 with torch.no_grad():
-    logits = model(input_ids=ids).logits[0]
+    out = model(input_ids=ids, output_hidden_states=True)
+logits = out.logits[0]
 import math
+hidden = []
+for h in (getattr(out, "hidden_states", None) or []):
+    v = h[0][len(p) - 1].float().tolist()
+    hidden.append(math.sqrt(sum(x * x for x in v) / len(v)))
 argmax, rank, prob, top = [], [], [], []
 for i, row in enumerate(logits[len(p) - 1:].float().tolist()):
     m = max(row)
@@ -71,7 +76,7 @@ for i, row in enumerate(logits[len(p) - 1:].float().tolist()):
         rank.append(len(row) + 1)
         prob.append(0.0)
     top.append([[j, math.exp(row[j] - m) / z] for j in order[:5]])
-print(json.dumps({"class": type(model).__name__, "argmax": argmax, "rank": rank, "prob": prob, "top": top}))
+print(json.dumps({"class": type(model).__name__, "argmax": argmax, "rank": rank, "prob": prob, "top": top, "hidden": hidden}))
 `
 
 // teacherForcedRun runs the teacher-forcing script with python (a variable for tests).
@@ -96,8 +101,9 @@ func teacherForcedWith(python, modelDir, arch string, prompt, generated []int) (
 		return nil, "", tailText(strings.TrimSpace(out)+" ("+err.Error()+")", 1500)
 	}
 	var res struct {
-		Class  string `json:"class"`
-		Argmax []int  `json:"argmax"`
+		Class  string    `json:"class"`
+		Argmax []int     `json:"argmax"`
+		Hidden []float64 `json:"hidden"`
 		judgeRanks
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -106,6 +112,9 @@ func teacherForcedWith(python, modelDir, arch string, prompt, generated []int) (
 	}
 	if len(res.Rank) == len(generated) && len(res.Prob) == len(generated) && len(res.Top) == len(generated) {
 		evalJudgeRanks = &res.judgeRanks
+	}
+	if len(res.Hidden) > 0 {
+		evalJudgeHidden = res.Hidden
 	}
 	return res.Argmax, res.Class, ""
 }
@@ -117,6 +126,8 @@ type judgeRanks struct {
 }
 
 var evalJudgeRanks *judgeRanks
+
+var evalJudgeHidden []float64
 
 // judgeEnvForFn: the judge environment for the model, measured and built (eval_judge.go); a
 // variable for tests.
@@ -255,6 +266,7 @@ func portRank(logits [][2]float64, want int) (rank int, gap float64, top int) {
 func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalTokensAgreed = 0
 	evalJudgeRanks = nil
+	evalJudgeHidden = nil
 	evalFirstWrongRank = 0
 	evalPortRank, evalPortGap = 0, 0
 	arch := modelArchitecture(modelDir)
