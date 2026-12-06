@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,11 +36,12 @@ type DirectionStat struct {
 	// the direction's best of the measures only real work raises: the most of the model's
 	// bytes its runner took in (per mille), the units whose kernels that runner launched
 	// itself, the generated tokens agreeing with the model's own implementation
-	BestTookPermille int `json:"best_took_permille"`
-	BestUnits        int `json:"best_units"`
-	BestTokens       int `json:"best_tokens"`
-	BestGroups       int `json:"best_groups,omitempty"`
-	BestRank         int `json:"best_rank,omitempty"`
+	BestTookPermille int  `json:"best_took_permille"`
+	BestUnits        int  `json:"best_units"`
+	BestTokens       int  `json:"best_tokens"`
+	BestGroups       int  `json:"best_groups,omitempty"`
+	BestRank         int  `json:"best_rank,omitempty"`
+	RankReopened     bool `json:"rank_reopened,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -108,6 +110,12 @@ func loadDirections(dir, unitID string) *DirectionBook {
 		_ = json.Unmarshal(raw, b)
 		if b.Dirs == nil {
 			b.Dirs = map[string]*DirectionStat{}
+		}
+	}
+	for key, d := range b.Dirs {
+		closedAt := d.ClosedAt
+		if d.reopenForRank() {
+			log.Printf(directionReopenedFmt, unitID, key, closedAt.UTC().Format("01/02 15:04"), directionLength())
 		}
 	}
 	return b
@@ -274,6 +282,16 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 func (d *DirectionStat) Closed() bool {
 	return d != nil && !d.ClosedAt.IsZero() && d.LastGate != GateReferenceImplMissing
 }
+
+func (d *DirectionStat) reopenForRank() bool {
+	if !d.Closed() || d.LastGate != "integration_wrong_tokens" || d.BestRank > 0 || d.RankReopened {
+		return false
+	}
+	d.ClosedAt, d.Budget, d.RankReopened = time.Time{}, d.Verifications+directionLength(), true
+	return true
+}
+
+const directionReopenedFmt = "eval_direction: %[1]s: the direction %[2]s, closed at %[3]s on integration_wrong_tokens before the rank the model's implementation gives the port's token at the first position they differ was measured, is given %[4]d verification(s) more"
 
 const gateDirectionClosedFmt = "integration_direction_closed: the processes of %[1]s are the direction %[2]s, closed at %[3]s after %[4]d verification(s) with no meaningful progress — at most %[5]d%% of the model taken in by its runner, kernels of at most %[6]d unit(s) launched by it, %[7]d token(s) agreeing; a run in it is not evaluated again"
 

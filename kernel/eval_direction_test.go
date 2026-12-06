@@ -345,3 +345,33 @@ func TestARunnerCopiedUnderAFreshNameIsTheSameDirection(t *testing.T) {
 		t.Fatalf("no book: %q", k)
 	}
 }
+
+func TestADirectionClosedOnWrongTokensBeforeTheRankWasMeasuredIsReopenedOnce(t *testing.T) {
+	closed := time.Date(2026, 12, 5, 22, 40, 3, 0, time.UTC)
+	dir := t.TempDir()
+	writeDirections(dir, &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{
+		"build/generate_cli [port]":            {Key: "build/generate_cli [port]", Verifications: 9, Budget: 9, BestTookPermille: 1000, BestUnits: 5, BestGroups: 27, ClosedAt: closed, LastGate: "integration_wrong_tokens"},
+		"python3.10 pytools/e2e_gen.py [port]": {Key: "python3.10 pytools/e2e_gen.py [port]", Verifications: 3, Budget: 3, ClosedAt: closed, LastGate: "integration_e2e_loader_not_port"},
+	}})
+	b := loadDirections(dir, "uintegration01529aaa82b9")
+	d := b.Dirs["build/generate_cli [port]"]
+	if d.Closed() || d.Budget != 12 || !d.RankReopened {
+		t.Fatalf("reopened: %+v", d)
+	}
+	if o := b.Dirs["python3.10 pytools/e2e_gen.py [port]"]; !o.Closed() || o.RankReopened {
+		t.Fatalf("closed on another gate: %+v", o)
+	}
+	if again := loadDirections(dir, "uintegration01529aaa82b9").Dirs["build/generate_cli [port]"]; again.Closed() || again.Budget != 12 {
+		t.Fatalf("read again before it is stored: %+v", again)
+	}
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 2}
+	at := closed
+	for i := 0; i < 3; i++ {
+		at = at.Add(10 * time.Minute)
+		b.noteDirection(d.Key, "integration_wrong_tokens", at, m)
+	}
+	writeDirections(dir, b)
+	if d := loadDirections(dir, "uintegration01529aaa82b9").Dirs["build/generate_cli [port]"]; !d.Closed() || d.BestRank != 2 || d.Budget != 12 {
+		t.Fatalf("closed again at the same rank, not reopened: %+v", d)
+	}
+}
