@@ -913,3 +913,68 @@ func TestARefusedConversationIsNotSentBackToThePreferredModel(t *testing.T) {
 		t.Fatalf("a conversation not refused: %s %v", m, ok)
 	}
 }
+
+func TestAnOrganizationThatCannotReceiveRepliesStartsNoConversationForAnHour(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	var mu sync.Mutex
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/completion") {
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		var req CompletionRequest
+		json.Unmarshal(b, &req)
+		org := strings.Split(r.URL.Path, "/")[3]
+		mu.Lock()
+		sent = append(sent, org+":"+req.Model)
+		mu.Unlock()
+		if org == "orgA" {
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":{"details":{"error_visibility":"user_facing"},"message":"This organization can't receive replies from Claude right now. An Admin of this organization can find the next step in the Anthropic Verification Portal: https://portal.anthropic.com/verify?org=orgA"}}`)
+			return
+		}
+		io.WriteString(w, "event: message_stop\ndata: {}\n\n")
+	}))
+	defer srv.Close()
+	oldWin := apiWin
+	apiWin = newAPIWindow(1000, time.Millisecond)
+	t.Cleanup(func() { apiWin = oldWin })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	if b, err := c.Completion("new-1", &CompletionRequest{Prompt: "x", Model: "claude-sonnet-4-6", CreateConversationParams: &CreateConversationParams{}}); err != nil {
+		t.Fatal(err)
+	} else {
+		b.Close()
+	}
+	if _, org, _ := c.account("new-1"); org != "orgB" {
+		t.Fatalf("new-1 kept in %s", org)
+	}
+	if b, err := c.Completion("new-2", &CompletionRequest{Prompt: "x", Model: "claude-sonnet-4-6", CreateConversationParams: &CreateConversationParams{}}); err != nil {
+		t.Fatal(err)
+	} else {
+		b.Close()
+	}
+	allAccounts.mu.Lock()
+	until := allAccounts.byOrg("orgA").spentUntil("claude-sonnet-4-6")
+	allAccounts.mu.Unlock()
+	if d := time.Until(until); d < 55*time.Minute || d > 61*time.Minute {
+		t.Fatalf("orgA's every model spent for %v", d)
+	}
+	allAccounts.bind("made-3", "orgA")
+	if _, err := c.Completion("made-3", &CompletionRequest{Prompt: "x", Model: "claude-opus-5-5"}); err == nil {
+		t.Fatal("a conversation of orgA went on")
+	} else if _, ok := err.(*AccountSpentError); !ok {
+		t.Fatalf("made-3: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(sent, " ") != "orgA:claude-opus-5-5 orgB:claude-opus-5-5 orgB:claude-opus-5-5 orgA:claude-opus-5-5" {
+		t.Fatalf("%q", sent)
+	}
+}

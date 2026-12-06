@@ -261,6 +261,18 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 				continue
 			}
 
+			if isOrgRefused(errStr) && req != nil {
+				c.acc.spend(orgID, "", time.Now().Add(orgRefusedFor))
+				handled, _, end := onQuota(errStr, orgRefusedFor)
+				if end != nil {
+					watch.stop()
+					return nil, end
+				}
+				if handled {
+					lastErr = fmt.Errorf("API %d: %s", resp.StatusCode, truncBody(errBody))
+					continue
+				}
+			}
 			if isAccountRefused(errStr) {
 				kernel.SetProxyAccountUnusable(truncBody(errBody))
 			}
@@ -782,6 +794,12 @@ func isRateLimit(body string) bool {
 // isAccountRefused: the proxy refuses the account itself, not a request ("你当前的车暂时无法使用，
 // 请重新选择车辆", 403 — 11/19 08:29:51): no unit is started beside the running ones until a
 // request of the account is answered again (kernel/proxy_quota.go).
+const orgRefusedFor = time.Hour
+
+func isOrgRefused(body string) bool {
+	return contains(body, "can't receive replies from Claude")
+}
+
 func isAccountRefused(body string) bool {
 	return contains(body, "重新选择车辆") || contains(body, "车暂时无法使用")
 }
