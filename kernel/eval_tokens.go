@@ -9,6 +9,7 @@ package kernel
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,6 +37,29 @@ func e2eTokens(output string) (prompt, generated []int) {
 		}
 	}
 	return prompt, generated
+}
+
+var e2eLogitsLineRe = regexp.MustCompile(`(?m)^\s*logits\s*:\s*(.*\S)\s*$`)
+
+func e2eLogits(output string) [][2]float64 {
+	m := e2eLogitsLineRe.FindStringSubmatch(output)
+	if m == nil {
+		return nil
+	}
+	var out [][2]float64
+	for _, f := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' }) {
+		idv := strings.SplitN(f, ":", 2)
+		if len(idv) != 2 {
+			return nil
+		}
+		id, err1 := strconv.Atoi(idv[0])
+		v, err2 := strconv.ParseFloat(idv[1], 64)
+		if err1 != nil || err2 != nil || id < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil
+		}
+		out = append(out, [2]float64{float64(id), v})
+	}
+	return out
 }
 
 // e2eTokensGate: the run printed both its prompt's and its generated token ids. 11/09 and

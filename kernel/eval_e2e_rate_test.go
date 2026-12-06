@@ -73,3 +73,32 @@ func TestWithoutTheProbesLinesTheOutputIsRead(t *testing.T) {
 		t.Fatalf("%v %v", p, g)
 	}
 }
+
+func TestTheRunnersLogitsLineIsThePortsLogits(t *testing.T) {
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	br := EvalBenchRun{Bench: EvalBench{File: "e2e.sh"}, ModelBytes: 100,
+		Loaders: []E2ELoader{
+			{PID: 7, Exe: "/usr/local/bin/python3.10", Cmdline: "python3 ref.py", Port: true, Weights: 26, TookBytes: 100, Seconds: 30},
+			{PID: 9, Exe: "/ws/build/generate_cli", Port: true, Weights: 26, TookBytes: 100, PortKernels: []string{"gdn_rec_kernel"}, Seconds: 8},
+		},
+		TokensBy: map[int][]string{
+			7: {"logits: 16:9.5 198:9.1"},
+			9: {"prompt: 248044", "logits: 198:12.5, 16:-11.25e0 220:3", "generated: 198 16", "logits: 1:1"},
+		}}
+	got := e2eRunnerLogits(br, perUnit)
+	if len(got) != 3 || got[0] != [2]float64{198, 12.5} || got[1] != [2]float64{16, -11.25} || got[2] != [2]float64{220, 3} {
+		t.Fatalf("the runner's first logits line: %v", got)
+	}
+	br.TokensBy[9] = []string{"prompt: 248044", "generated: 198 16"}
+	if got := e2eRunnerLogits(br, perUnit); got != nil {
+		t.Fatalf("another process's line was taken: %v", got)
+	}
+	for _, bad := range []string{"logits: 198=12.5", "logits: x:1", "logits: 198:nan", "logits: -3:1"} {
+		if got := e2eLogits(bad); got != nil {
+			t.Fatalf("%q read as %v", bad, got)
+		}
+	}
+	if got := e2eRunnerLogits(EvalBenchRun{PortLogits: [][2]float64{{1, 2}}}, nil); len(got) != 1 {
+		t.Fatalf("without the probe's lines: %v", got)
+	}
+}

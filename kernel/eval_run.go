@@ -40,7 +40,8 @@ type EvalBenchRun struct {
 	// TokensBy: per process, the "prompt:" and "generated:" lines it printed (the launch
 	// probe's out lines); PromptIDs and GeneratedIDs are those of the process that ran the
 	// port on the model (eval_e2e_rate.go, e2eRunnerTokens)
-	TokensBy map[int][]string `json:"tokens_by,omitempty"`
+	TokensBy   map[int][]string `json:"tokens_by,omitempty"`
+	PortLogits [][2]float64     `json:"port_logits,omitempty"`
 	// RunnerAllUnits: the planner answered which units the model uses, so the runner launches
 	// a kernel of every one of them itself (e2eRunner); RunnerGroups: per tensor group its op
 	// lines name, the kernels named for it — the runner launches at least one of each group's
