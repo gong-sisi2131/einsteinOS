@@ -261,7 +261,7 @@ func TestTheProbeRecordsTheLogitsLineAProcessPrints(t *testing.T) {
 	}
 	c := filepath.Join(dir, "c.c")
 	os.WriteFile(c, []byte(`#include <stdio.h>
-int main(void){ puts("prompt: 248044"); printf("logits: %d:%.3f %d:%.3f\n", 198, 12.5, 16, 11.25); puts("generated: 198 16"); puts("logitsx 1"); return 0; }`), 0o644)
+int main(void){ puts("prompt: 248044"); printf("logits: %d:%.3f %d:%.3f\n", 198, 12.5, 16, 11.25); printf("hidden: 0:%.4f 1:%.4f\n", 0.0123, 0.8125); puts("generated: 198 16"); puts("logitsx 1"); puts("hiddenx: 1"); return 0; }`), 0o644)
 	cprog := filepath.Join(dir, "cprog")
 	if out, err := exec.Command("cc", "-O2", "-o", cprog, c).CombinedOutput(); err != nil {
 		t.Fatalf("cc: %v\n%s", err, out)
@@ -274,7 +274,7 @@ int main(void){ puts("prompt: 248044"); printf("logits: %d:%.3f %d:%.3f\n", 198,
 	for _, lines := range readProbeLog(logPath).Out {
 		got = append(got, lines...)
 	}
-	if strings.Join(got, "|") != "prompt: 248044|logits: 198:12.500 16:11.250|generated: 198 16" {
+	if strings.Join(got, "|") != "prompt: 248044|logits: 198:12.500 16:11.250|hidden: 0:0.0123 1:0.8125|generated: 198 16" {
 		t.Fatalf("lines: %q", got)
 	}
 }
