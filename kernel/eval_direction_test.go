@@ -457,3 +457,40 @@ func TestADirectionClosedBeforeThePortsLogitsWereMeasuredIsReopenedOnce(t *testi
 		t.Fatalf("closed again with no logits line, not reopened: %+v", d)
 	}
 }
+
+func TestMoreHiddenStatesAgreeingFromTheFirstIsMeaningfulProgress(t *testing.T) {
+	b := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{}}
+	key := "build/generate_cli [port]"
+	at := time.Date(2026, 12, 6, 7, 30, 0, 0, time.UTC)
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 12515}
+	note := func(tokens, hidden int, measured bool) (*DirectionStat, bool) {
+		m.Tokens, m.Hidden, m.HiddenMeasured = tokens, hidden, measured
+		at = at.Add(10 * time.Minute)
+		return b.noteDirection(key, "integration_wrong_tokens", at, m)
+	}
+	note(0, 0, false)
+	if d, p := note(0, 3, true); p || d.BestHidden != 3 || !d.HiddenSeen {
+		t.Fatalf("first measured, 3 agreeing: %v %+v", p, d)
+	}
+	if d, p := note(0, 3, true); p {
+		t.Fatalf("3 again: %v %+v", p, d)
+	}
+	if d, p := note(0, 7, true); !p || d.BestHidden != 7 {
+		t.Fatalf("3 to 7: %v %+v", p, d)
+	}
+	if d, p := note(0, 5, true); p || d.BestHidden != 7 {
+		t.Fatalf("7 to 5: %v %+v", p, d)
+	}
+	if d, p := note(0, 0, false); p || d.BestHidden != 7 {
+		t.Fatalf("no hidden line: %v %+v", p, d)
+	}
+	if s := b.summary(71908466688); !strings.Contains(s, "7 of the implementation's hidden states agreeing from the first") {
+		t.Fatalf("summary: %s", s)
+	}
+	if d, p := note(1, 41, true); !p || d.BestHidden != 7 {
+		t.Fatalf("generated token 0 agreeing: %v %+v", p, d)
+	}
+	if directionHiddenText(0, false) != "not measured" || directionHiddenText(0, true) != "0" {
+		t.Fatal("texts")
+	}
+}

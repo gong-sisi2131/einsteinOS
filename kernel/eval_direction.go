@@ -45,6 +45,8 @@ type DirectionStat struct {
 	BestPortRank     int     `json:"best_port_rank,omitempty"`
 	BestPortGap      float64 `json:"best_port_gap,omitempty"`
 	PortReopened     bool    `json:"port_reopened,omitempty"`
+	BestHidden       int     `json:"best_hidden,omitempty"`
+	HiddenSeen       bool    `json:"hidden_seen,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -57,6 +59,8 @@ type DirectionMeasure struct {
 	Rank                                 int
 	PortRank                             int
 	PortGap                              float64
+	Hidden                               int
+	HiddenMeasured                       bool
 }
 
 // directionLength: the verifications a direction is given at first and at each meaningful
@@ -268,7 +272,12 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	portAt0 := m.PortRank > 0 && m.Tokens == 0 && d.BestTokens == 0
 	portBetter := portAt0 && d.BestPortRank > 0 && (m.PortRank < d.BestPortRank ||
 		m.PortRank == d.BestPortRank && m.PortGap > 0 && d.BestPortGap > 0 && m.PortGap <= d.BestPortGap*directionPortGapShare)
-	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter || portBetter)
+	hiddenAt0 := m.HiddenMeasured && m.Tokens == 0 && d.BestTokens == 0
+	hiddenBetter := hiddenAt0 && d.HiddenSeen && m.Hidden > d.BestHidden
+	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter || portBetter || hiddenBetter)
+	if hiddenAt0 && (!d.HiddenSeen || m.Hidden > d.BestHidden) {
+		d.BestHidden, d.HiddenSeen = m.Hidden, true
+	}
 	switch {
 	case !portAt0:
 	case d.BestPortRank == 0 || m.PortRank < d.BestPortRank:
@@ -329,11 +338,12 @@ func directionClosedGate(file string, d *DirectionStat) (string, string) {
 }
 
 const (
-	directionsHeadFmt = "\nthe directions this unit's end-to-end runs have taken (measured; each: verifications used of its budget, the most of the model's %[1]s its runner took in, units whose kernels that runner launched itself, tokens agreeing with the model's own implementation):"
-	directionLineFmt  = "\n  %[1]s — %[2]d/%[3]d, %[4]d%%, %[5]d unit(s), %[6]d token(s)%[7]s"
-	directionShutFmt  = ", closed at %[1]s"
-	directionPortFmt  = ", the port's logits ranking the implementation's token %[1]s"
-	directionRankFmt  = ", the model's implementation ranking the port's token %[1]d at the first position they differ"
+	directionsHeadFmt  = "\nthe directions this unit's end-to-end runs have taken (measured; each: verifications used of its budget, the most of the model's %[1]s its runner took in, units whose kernels that runner launched itself, tokens agreeing with the model's own implementation):"
+	directionLineFmt   = "\n  %[1]s — %[2]d/%[3]d, %[4]d%%, %[5]d unit(s), %[6]d token(s)%[7]s"
+	directionShutFmt   = ", closed at %[1]s"
+	directionHiddenFmt = ", %[1]d of the implementation's hidden states agreeing from the first"
+	directionPortFmt   = ", the port's logits ranking the implementation's token %[1]s"
+	directionRankFmt   = ", the model's implementation ranking the port's token %[1]d at the first position they differ"
 )
 
 // summary: the book's directions as measured, oldest first — facts only, inserted into the gate
@@ -355,6 +365,9 @@ func (b *DirectionBook) summary(modelBytes int64) string {
 		}
 		if d.BestPortRank > 0 {
 			shut += fmt.Sprintf(directionPortFmt, directionPortText(d.BestPortRank, d.BestPortGap))
+		}
+		if d.HiddenSeen {
+			shut += fmt.Sprintf(directionHiddenFmt, d.BestHidden)
 		}
 		if d.Closed() {
 			shut += fmt.Sprintf(directionShutFmt, d.ClosedAt.UTC().Format("01/02 15:04"))
@@ -389,6 +402,13 @@ const (
 	directionPortNotAmong = "not among them"
 	directionPortNotRead  = "not measured"
 )
+
+func directionHiddenText(n int, measured bool) string {
+	if !measured {
+		return directionPortNotRead
+	}
+	return strconv.Itoa(n)
+}
 
 func directionPortText(rank int, gap float64) string {
 	switch {

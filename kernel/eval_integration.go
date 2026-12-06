@@ -204,16 +204,18 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		}
 		evalTokensAgreed, evalFirstWrongRank = 0, 0
 		evalPortRank, evalPortGap = 0, 0
+		evalHiddenAgreed, evalHiddenMeasured = 0, false
 		k, t := e2eGates(repo, sha, ws, unitID, rec.E2E, prev)
 		if book != nil {
 			m := measureDirection(rec.E2E, e2eUsedPortKernels(ws, unitID), evalTokensAgreed)
 			m.Rank = evalFirstWrongRank
 			m.PortRank, m.PortGap = evalPortRank, evalPortGap
+			m.Hidden, m.HiddenMeasured = evalHiddenAgreed, evalHiddenMeasured
 			if evalPortRank > 0 && evalPortGap < 0 {
 				m.PortRank, m.PortGap = directionPortAbsent, 0
 			}
 			d, progressed := book.noteDirection(key, k, time.Now(), m)
-			log.Printf(evalDirectionFmt, repo, shortSHA(sha), key, d.Verifications, d.Budget, m.TookPermille/10, m.Units, m.UnitsOf, m.Tokens, progressed, m.Groups, m.GroupsOf, m.Rank, directionPortText(m.PortRank, m.PortGap))
+			log.Printf(evalDirectionFmt, repo, shortSHA(sha), key, d.Verifications, d.Budget, m.TookPermille/10, m.Units, m.UnitsOf, m.Tokens, progressed, m.Groups, m.GroupsOf, m.Rank, directionPortText(m.PortRank, m.PortGap), directionHiddenText(m.Hidden, m.HiddenMeasured))
 			if err := storeDirections(devRepo, book); err != nil {
 				log.Printf("eval: %s %s: the directions were not stored: %v", repo, shortSHA(sha), err)
 			}
@@ -258,7 +260,7 @@ const evalE2EFirstFmt = "eval: %[1]s %[2]s: %[3]s is not yet the port's run on t
 
 // %[1]s repo, %[2]s commit, %[3]s the direction, %[4]d its verifications, %[5]d its budget,
 // %[6]d%% of the model taken in by its runner, %[7]d of %[8]d units, %[9]d tokens, %[10]v progress
-const evalDirectionFmt = "eval: %[1]s %[2]s: the run's direction: %[3]s — verification %[4]d of %[5]d; its runner took in %[6]d%% of the model, launched kernels of %[7]d of %[8]d units, %[9]d token(s) agree, a kernel launched for %[11]d of the %[12]d tensor groups the planner's op lines name, the model's implementation ranking the port's token %[13]d at the first position they differ (0: not measured), the port's logits ranking the implementation's token %[14]s; meaningful progress: %[10]v"
+const evalDirectionFmt = "eval: %[1]s %[2]s: the run's direction: %[3]s — verification %[4]d of %[5]d; its runner took in %[6]d%% of the model, launched kernels of %[7]d of %[8]d units, %[9]d token(s) agree, a kernel launched for %[11]d of the %[12]d tensor groups the planner's op lines name, the model's implementation ranking the port's token %[13]d at the first position they differ (0: not measured), the port's logits ranking the implementation's token %[14]s, %[15]s of the implementation's hidden states agreeing from the first; meaningful progress: %[10]v"
 
 // %[1]s repo, %[2]s commit, %[3]s the gate's text
 const evalE2EGateTextFmt = "eval: %[1]s %[2]s: the gate's text, as sent to the conversation:\n%[3]s"
