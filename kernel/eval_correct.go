@@ -28,6 +28,8 @@ const (
 	GateReferenceImplMissing     = "integration_reference_impl_missing"
 	gateReferenceImplMissingFmt  = GateReferenceImplMissing + ": %[1]s, the implementation %[2]s/config.json names, could not be run on it here, so what the port generated could not be checked: %[3]s"
 	gateWrongTokensFmt           = "integration_wrong_tokens: given the same prompt and the tokens before it, %[1]s (the implementation the model's config.json names) ranks first another token than the port generated at %[2]d of %[3]d position(s); the first, generated token %[4]d: the port %[5]d, %[1]s %[6]d"
+	gateWrongTokensAtFmt         = "\n  generated token %[1]d: the port %[2]d, the implementation %[3]d"
+	gateWrongTokensRankFmt       = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
 	evalCorrectScriptName        = "einsteinos_teacher_forced.py"
 	evalCorrectUnavailableMarker = "unavailable:"
 )
@@ -257,5 +259,19 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 		evalTokensAgreed = len(want)
 		return "", ""
 	}
-	return "integration_wrong_tokens", fmt.Sprintf(gateWrongTokensFmt, class, diff, len(want), first, br.GeneratedIDs[first], want[first])
+	text = fmt.Sprintf(gateWrongTokensFmt, class, diff, len(want), first, br.GeneratedIDs[first], want[first])
+	for i := range want {
+		if want[i] == br.GeneratedIDs[i] {
+			continue
+		}
+		text += fmt.Sprintf(gateWrongTokensAtFmt, i, br.GeneratedIDs[i], want[i])
+		if r := evalJudgeRanks; r != nil {
+			var five []string
+			for _, c := range r.Top[i] {
+				five = append(five, fmt.Sprintf("%d %.4g", int(c[0]), c[1]))
+			}
+			text += fmt.Sprintf(gateWrongTokensRankFmt, br.GeneratedIDs[i], r.Rank[i], r.Prob[i], strings.Join(five, ", "))
+		}
+	}
+	return "integration_wrong_tokens", text
 }

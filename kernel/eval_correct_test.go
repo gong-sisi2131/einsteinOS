@@ -159,3 +159,42 @@ AutoModelForCausalLM = Qwen3_5MoeForCausalLM
 		t.Fatalf("first five %v", r.Top)
 	}
 }
+
+func TestEveryWrongTokenIsGivenWithItsRankAndTheFirstFive(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "Qwen3.6-35B-A3B")
+	os.MkdirAll(model, 0o755)
+	os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
+	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 16, 198, 16, 198, 16, 198, 16}}
+	old := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = old }()
+	ranks := &judgeRanks{
+		Rank: []int{2, 1, 1, 1, 1, 1, 1, 340},
+		Prob: []float64{0.31, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.0001},
+		Top:  make([][][2]float64, 8),
+	}
+	ranks.Top[0] = [][2]float64{{16, 0.62}, {198, 0.31}, {11, 0.02}, {13, 0.01}, {220, 0.01}}
+	ranks.Top[7] = [][2]float64{{198, 0.88}, {271, 0.05}, {16, 0.01}, {13, 0.01}, {220, 0.01}}
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		evalJudgeRanks = ranks
+		return []int{16, 16, 198, 16, 198, 16, 198, 198}, arch, ""
+	}
+	k, txt := evalCorrectGate(br, model)
+	for _, want := range []string{
+		"at 2 of 8", "the first, generated token 0: the port 198, Qwen3_5MoeForCausalLM 16",
+		"generated token 0: the port 198, the implementation 16; the implementation ranks the port's 198 2 with probability 0.31, its first five: 16 0.62, 198 0.31, 11 0.02, 13 0.01, 220 0.01",
+		"generated token 7: the port 16, the implementation 198; the implementation ranks the port's 16 340 with probability 0.0001, its first five: 198 0.88, 271 0.05",
+	} {
+		if k != "integration_wrong_tokens" || !strings.Contains(txt, want) {
+			t.Fatalf("%q missing:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "generated token 1:") {
+		t.Fatalf("an agreeing position is listed:\n%s", txt)
+	}
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		return []int{16, 16, 198, 16, 198, 16, 198, 198}, arch, ""
+	}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "generated token 7: the port 16, the implementation 198") || strings.Contains(txt, "ranks the port's") {
+		t.Fatalf("without the judge's ranks:\n%s", txt)
+	}
+}
