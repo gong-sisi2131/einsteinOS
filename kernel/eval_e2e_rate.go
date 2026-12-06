@@ -54,7 +54,7 @@ func e2eRunnerLogits(br EvalBenchRun, perUnit map[string][]string) [][2]float64 
 	return e2eLogits(strings.Join(br.TokensBy[r.PID], "\n"))
 }
 
-func e2eRunnerHidden(br EvalBenchRun, perUnit map[string][]string) [][2]float64 {
+func e2eRunnerHidden(br EvalBenchRun, perUnit map[string][]string) []HiddenValue {
 	if br.TokensBy == nil {
 		return br.PortHidden
 	}

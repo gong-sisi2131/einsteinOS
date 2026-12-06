@@ -245,16 +245,16 @@ func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
 		evalJudgeHidden = hidden
 		return []int{16, 198}, arch, ""
 	}
-	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 198}, PortHidden: [][2]float64{{0, 0.0123}, {1, 0.83}, {2, 3.4}, {3, 2.4}}}
+	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 198}, PortHidden: []HiddenValue{{"0", 0.0123}, {"1", 0.83}, {"2", 3.4}, {"3", 2.4}}}
 	_, txt := evalCorrectGate(br, model)
 	if !strings.Contains(txt, "i as the implementation's 4 hidden states give them: first apart by more than 2% at i=2, the implementation 1.1, the port 3.4; each i, the implementation/the port: 0:0.0123/0.0123 1:0.82/0.83 2:1.1/3.4 3:2.4/2.4") || evalHiddenAgreed != 2 || !evalHiddenMeasured {
 		t.Fatalf("agreed %d:\n%s", evalHiddenAgreed, txt)
 	}
-	br.PortHidden = [][2]float64{{0, 0.0123}, {1, 0.82}, {2, 1.1}, {3, 2.41}}
+	br.PortHidden = []HiddenValue{{"0", 0.0123}, {"1", 0.82}, {"2", 1.1}, {"3", 2.41}}
 	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "within 2% at every i") || evalHiddenAgreed != 4 {
 		t.Fatalf("all within, agreed %d:\n%s", evalHiddenAgreed, txt)
 	}
-	br.PortHidden = [][2]float64{{0, 0.0123}, {2, 1.1}}
+	br.PortHidden = []HiddenValue{{"0", 0.0123}, {"2", 1.1}}
 	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "at i=1, the implementation 0.82, the port none") || evalHiddenAgreed != 1 {
 		t.Fatalf("i=1 not printed, agreed %d:\n%s", evalHiddenAgreed, txt)
 	}

@@ -46,7 +46,32 @@ var (
 
 func e2eLogits(output string) [][2]float64 { return e2ePairs(e2eLogitsLineRe, output) }
 
-func e2eHidden(output string) [][2]float64 { return e2ePairs(e2eHiddenLineRe, output) }
+type HiddenValue struct {
+	Key string  `json:"k"`
+	V   float64 `json:"v"`
+}
+
+var e2eHiddenKeyRe = regexp.MustCompile(`^[A-Za-z0-9_.]+$`)
+
+func e2eHidden(output string) []HiddenValue {
+	m := e2eHiddenLineRe.FindStringSubmatch(output)
+	if m == nil {
+		return nil
+	}
+	var out []HiddenValue
+	for _, f := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' }) {
+		i := strings.LastIndex(f, ":")
+		if i <= 0 || !e2eHiddenKeyRe.MatchString(f[:i]) {
+			return nil
+		}
+		v, err := strconv.ParseFloat(f[i+1:], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil
+		}
+		out = append(out, HiddenValue{f[:i], v})
+	}
+	return out
+}
 
 func e2ePairs(re *regexp.Regexp, output string) [][2]float64 {
 	m := re.FindStringSubmatch(output)

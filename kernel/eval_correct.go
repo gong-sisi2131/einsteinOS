@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -259,7 +260,7 @@ var evalHiddenMeasured bool
 
 const hiddenApartShare = 0.02
 
-func hiddenText(ref []float64, port [][2]float64) (text string, agreed int, measured bool) {
+func hiddenText(ref []float64, port []HiddenValue) (text string, agreed int, measured bool) {
 	if len(ref) == 0 {
 		return "", 0, false
 	}
@@ -272,7 +273,9 @@ func hiddenText(ref []float64, port [][2]float64) (text string, agreed int, meas
 	}
 	got := map[int]float64{}
 	for _, p := range port {
-		got[int(p[0])] = p[1]
+		if i, err := strconv.Atoi(p.Key); err == nil {
+			got[i] = p.V
+		}
 	}
 	apart := -1
 	var each []string

@@ -112,10 +112,10 @@ func TestTheRunnersHiddenLineIsThePortsHiddenStates(t *testing.T) {
 		},
 		TokensBy: map[int][]string{
 			7: {"hidden: 0:1 1:1"},
-			9: {"prompt: 248044", "logits: 198:12.5", "hidden: 0:0.0123 1:0.8125 40:2.5e0", "generated: 198 16", "hidden: 0:9"},
+			9: {"prompt: 248044", "logits: 198:12.5", "hidden: embed:0.0123 layer0.out:0.8125 40:2.5e0", "generated: 198 16", "hidden: 0:9"},
 		}}
 	got := e2eRunnerHidden(br, perUnit)
-	if len(got) != 3 || got[0] != [2]float64{0, 0.0123} || got[2] != [2]float64{40, 2.5} {
+	if len(got) != 3 || got[0] != (HiddenValue{"embed", 0.0123}) || got[1] != (HiddenValue{"layer0.out", 0.8125}) || got[2] != (HiddenValue{"40", 2.5}) {
 		t.Fatalf("the runner's first hidden line: %v", got)
 	}
 	if l := e2eRunnerLogits(br, perUnit); len(l) != 1 || l[0] != [2]float64{198, 12.5} {
@@ -124,5 +124,10 @@ func TestTheRunnersHiddenLineIsThePortsHiddenStates(t *testing.T) {
 	br.TokensBy[9] = []string{"generated: 198 16"}
 	if got := e2eRunnerHidden(br, perUnit); got != nil {
 		t.Fatalf("another process's line was taken: %v", got)
+	}
+	for _, bad := range []string{"hidden: embed=1", "hidden: a b:1", "hidden: :1", "hidden: x:nan"} {
+		if got := e2eHidden(bad); got != nil {
+			t.Fatalf("%q read as %v", bad, got)
+		}
 	}
 }
