@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,6 +34,9 @@ const (
 	gateWrongTokensPortFmt       = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
 	gateWrongTokensPortAbsentFmt = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
 	gateWrongTokensNoPortFmt     = "\n  generated token 0: the runner printed no \"logits: <id>:<logit> …\" line, where its own logits rank the implementation's %[1]d not measured"
+	gateWrongTokensHiddenFmt     = "\n  hidden-state RMS at the prompt's last position, i as the implementation's %[1]d hidden states give them: first apart by more than %[2]g%% at i=%[3]d, the implementation %.4[4]g, the port %[5]s; each i, the implementation/the port: %[6]s"
+	gateWrongTokensHiddenSameFmt = "\n  hidden-state RMS at the prompt's last position, i as the implementation's %[1]d hidden states give them: within %[2]g%% at every i; each i, the implementation/the port: %[3]s"
+	gateWrongTokensNoHiddenFmt   = "\n  hidden-state RMS at the prompt's last position: the runner printed no \"hidden: <i>:<rms> …\" line; the implementation's, i as its %[1]d hidden states give them: %[2]s"
 	gateWrongTokensRankFmt       = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
 	evalCorrectScriptName        = "einsteinos_teacher_forced.py"
 	evalCorrectUnavailableMarker = "unavailable:"
@@ -249,6 +253,50 @@ var evalPortRank int
 
 var evalPortGap float64
 
+var evalHiddenAgreed int
+
+var evalHiddenMeasured bool
+
+const hiddenApartShare = 0.02
+
+func hiddenText(ref []float64, port [][2]float64) (text string, agreed int, measured bool) {
+	if len(ref) == 0 {
+		return "", 0, false
+	}
+	if len(port) == 0 {
+		var each []string
+		for i, r := range ref {
+			each = append(each, fmt.Sprintf("%d:%.4g", i, r))
+		}
+		return fmt.Sprintf(gateWrongTokensNoHiddenFmt, len(ref), strings.Join(each, " ")), 0, false
+	}
+	got := map[int]float64{}
+	for _, p := range port {
+		got[int(p[0])] = p[1]
+	}
+	apart := -1
+	var each []string
+	for i, r := range ref {
+		p, ok := got[i]
+		ps := "none"
+		if ok {
+			ps = fmt.Sprintf("%.4g", p)
+		}
+		each = append(each, fmt.Sprintf("%d:%.4g/%s", i, r, ps))
+		if apart < 0 && (!ok || math.Abs(p-r) > hiddenApartShare*math.Abs(r) && math.Abs(p-r) > 1e-6) {
+			apart = i
+		}
+	}
+	if apart < 0 {
+		return fmt.Sprintf(gateWrongTokensHiddenSameFmt, len(ref), hiddenApartShare*100, strings.Join(each, " ")), len(ref), true
+	}
+	ps := "none"
+	if p, ok := got[apart]; ok {
+		ps = fmt.Sprintf("%.4g", p)
+	}
+	return fmt.Sprintf(gateWrongTokensHiddenFmt, len(ref), hiddenApartShare*100, apart, ref[apart], ps, strings.Join(each, " ")), apart, true
+}
+
 func portRank(logits [][2]float64, want int) (rank int, gap float64, top int) {
 	if len(logits) == 0 {
 		return 0, 0, 0
@@ -269,6 +317,7 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalJudgeHidden = nil
 	evalFirstWrongRank = 0
 	evalPortRank, evalPortGap = 0, 0
+	evalHiddenAgreed, evalHiddenMeasured = 0, false
 	arch := modelArchitecture(modelDir)
 	if arch == "" {
 		arch = "AutoModelForCausalLM"
@@ -325,6 +374,9 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 		default:
 			text += fmt.Sprintf(gateWrongTokensPortFmt, want[0], rank, len(br.PortLogits), gap, top)
 		}
+		var h string
+		h, evalHiddenAgreed, evalHiddenMeasured = hiddenText(evalJudgeHidden, br.PortHidden)
+		text += h
 	}
 	return "integration_wrong_tokens", text
 }

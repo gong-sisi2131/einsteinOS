@@ -233,3 +233,42 @@ func TestThePortsOwnLogitsAreReadAtTheFirstGeneratedToken(t *testing.T) {
 		t.Fatalf("generated token 0 agreeing:\n%s", txt)
 	}
 }
+
+func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "Qwen3.6-35B-A3B")
+	os.MkdirAll(model, 0o755)
+	os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
+	old := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = old }()
+	hidden := []float64{0.0123, 0.82, 1.1, 2.4}
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		evalJudgeHidden = hidden
+		return []int{16, 198}, arch, ""
+	}
+	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 198}, PortHidden: [][2]float64{{0, 0.0123}, {1, 0.83}, {2, 3.4}, {3, 2.4}}}
+	_, txt := evalCorrectGate(br, model)
+	if !strings.Contains(txt, "i as the implementation's 4 hidden states give them: first apart by more than 2% at i=2, the implementation 1.1, the port 3.4; each i, the implementation/the port: 0:0.0123/0.0123 1:0.82/0.83 2:1.1/3.4 3:2.4/2.4") || evalHiddenAgreed != 2 || !evalHiddenMeasured {
+		t.Fatalf("agreed %d:\n%s", evalHiddenAgreed, txt)
+	}
+	br.PortHidden = [][2]float64{{0, 0.0123}, {1, 0.82}, {2, 1.1}, {3, 2.41}}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "within 2% at every i") || evalHiddenAgreed != 4 {
+		t.Fatalf("all within, agreed %d:\n%s", evalHiddenAgreed, txt)
+	}
+	br.PortHidden = [][2]float64{{0, 0.0123}, {2, 1.1}}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "at i=1, the implementation 0.82, the port none") || evalHiddenAgreed != 1 {
+		t.Fatalf("i=1 not printed, agreed %d:\n%s", evalHiddenAgreed, txt)
+	}
+	br.PortHidden = nil
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the runner printed no \"hidden: <i>:<rms> …\" line; the implementation's, i as its 4 hidden states give them: 0:0.0123 1:0.82 2:1.1 3:2.4") || evalHiddenMeasured {
+		t.Fatalf("no line:\n%s", txt)
+	}
+	hidden = nil
+	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "hidden-state") {
+		t.Fatalf("the judge gave no hidden states:\n%s", txt)
+	}
+	hidden = []float64{0.0123}
+	br.GeneratedIDs = []int{16, 16}
+	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "hidden-state") {
+		t.Fatalf("generated token 0 agreeing:\n%s", txt)
+	}
+}
