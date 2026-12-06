@@ -198,3 +198,32 @@ func TestEveryWrongTokenIsGivenWithItsRankAndTheFirstFive(t *testing.T) {
 		t.Fatalf("without the judge's ranks:\n%s", txt)
 	}
 }
+
+func TestThePortsOwnLogitsAreReadAtTheFirstGeneratedToken(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "Qwen3.6-35B-A3B")
+	os.MkdirAll(model, 0o755)
+	os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
+	old := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = old }()
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		return []int{16, 198, 16}, arch, ""
+	}
+	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 16, 198}, PortLogits: [][2]float64{{198, 12.5}, {220, 3}, {16, 11.25}}}
+	_, txt := evalCorrectGate(br, model)
+	if !strings.Contains(txt, "generated token 0 in the port's \"logits:\" line: the implementation's 16 ranked 2 of 3, 1.25 below the port's first, 198") || evalPortRank != 2 || evalPortGap != 1.25 {
+		t.Fatalf("rank %d gap %v:\n%s", evalPortRank, evalPortGap, txt)
+	}
+	br.PortLogits = [][2]float64{{198, 12.5}, {220, 3}}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the implementation's 16 not among its 2, the port's first 198") || evalPortRank != 3 || evalPortGap != -1 {
+		t.Fatalf("absent, rank %d gap %v:\n%s", evalPortRank, evalPortGap, txt)
+	}
+	br.PortLogits = nil
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the runner printed no \"logits: <id>:<logit> …\" line, where its own logits rank the implementation's 16 not measured") || evalPortRank != 0 {
+		t.Fatalf("no line:\n%s", txt)
+	}
+	br.GeneratedIDs = []int{16, 16, 198}
+	br.PortLogits = [][2]float64{{16, 12.5}}
+	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "\"logits:\"") || evalPortRank != 0 {
+		t.Fatalf("generated token 0 agreeing:\n%s", txt)
+	}
+}

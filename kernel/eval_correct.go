@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,9 @@ const (
 	gateReferenceImplMissingFmt  = GateReferenceImplMissing + ": %[1]s, the implementation %[2]s/config.json names, could not be run on it here, so what the port generated could not be checked: %[3]s"
 	gateWrongTokensFmt           = "integration_wrong_tokens: given the same prompt and the tokens before it, %[1]s (the implementation the model's config.json names) ranks first another token than the port generated at %[2]d of %[3]d position(s); the first, generated token %[4]d: the port %[5]d, %[1]s %[6]d"
 	gateWrongTokensAtFmt         = "\n  generated token %[1]d: the port %[2]d, the implementation %[3]d"
+	gateWrongTokensPortFmt       = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
+	gateWrongTokensPortAbsentFmt = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
+	gateWrongTokensNoPortFmt     = "\n  generated token 0: the runner printed no \"logits: <id>:<logit> …\" line, where its own logits rank the implementation's %[1]d not measured"
 	gateWrongTokensRankFmt       = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
 	evalCorrectScriptName        = "einsteinos_teacher_forced.py"
 	evalCorrectUnavailableMarker = "unavailable:"
@@ -230,10 +234,29 @@ var evalTokensAgreed int
 
 var evalFirstWrongRank int
 
+var evalPortRank int
+
+var evalPortGap float64
+
+func portRank(logits [][2]float64, want int) (rank int, gap float64, top int) {
+	if len(logits) == 0 {
+		return 0, 0, 0
+	}
+	s := append([][2]float64(nil), logits...)
+	sort.SliceStable(s, func(i, j int) bool { return s[i][1] > s[j][1] })
+	for i, l := range s {
+		if int(l[0]) == want {
+			return i + 1, s[0][1] - l[1], int(s[0][0])
+		}
+	}
+	return len(s) + 1, -1, int(s[0][0])
+}
+
 func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalTokensAgreed = 0
 	evalJudgeRanks = nil
 	evalFirstWrongRank = 0
+	evalPortRank, evalPortGap = 0, 0
 	arch := modelArchitecture(modelDir)
 	if arch == "" {
 		arch = "AutoModelForCausalLM"
@@ -277,6 +300,18 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 				five = append(five, fmt.Sprintf("%d %.4g", int(c[0]), c[1]))
 			}
 			text += fmt.Sprintf(gateWrongTokensRankFmt, br.GeneratedIDs[i], r.Rank[i], r.Prob[i], strings.Join(five, ", "))
+		}
+	}
+	if first == 0 {
+		rank, gap, top := portRank(br.PortLogits, want[0])
+		evalPortRank, evalPortGap = rank, gap
+		switch {
+		case rank == 0:
+			text += fmt.Sprintf(gateWrongTokensNoPortFmt, want[0])
+		case gap < 0:
+			text += fmt.Sprintf(gateWrongTokensPortAbsentFmt, want[0], len(br.PortLogits), top)
+		default:
+			text += fmt.Sprintf(gateWrongTokensPortFmt, want[0], rank, len(br.PortLogits), gap, top)
 		}
 	}
 	return "integration_wrong_tokens", text
