@@ -44,6 +44,7 @@ type DirectionStat struct {
 	RankReopened     bool    `json:"rank_reopened,omitempty"`
 	BestPortRank     int     `json:"best_port_rank,omitempty"`
 	BestPortGap      float64 `json:"best_port_gap,omitempty"`
+	PortReopened     bool    `json:"port_reopened,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -120,6 +121,8 @@ func loadDirections(dir, unitID string) *DirectionBook {
 		closedAt := d.ClosedAt
 		if d.reopenForRank() {
 			log.Printf(directionReopenedFmt, unitID, key, closedAt.UTC().Format("01/02 15:04"), directionLength())
+		} else if d.reopenForPort() {
+			log.Printf(directionPortReopenedFmt, unitID, key, closedAt.UTC().Format("01/02 15:04"), directionLength())
 		}
 	}
 	return b
@@ -304,6 +307,16 @@ func (d *DirectionStat) reopenForRank() bool {
 	d.ClosedAt, d.Budget, d.RankReopened = time.Time{}, d.Verifications+directionLength(), true
 	return true
 }
+
+func (d *DirectionStat) reopenForPort() bool {
+	if !d.Closed() || d.LastGate != "integration_wrong_tokens" || d.BestPortRank > 0 || d.PortReopened {
+		return false
+	}
+	d.ClosedAt, d.Budget, d.PortReopened = time.Time{}, d.Verifications+directionLength(), true
+	return true
+}
+
+const directionPortReopenedFmt = "eval_direction: %[1]s: the direction %[2]s, closed at %[3]s on integration_wrong_tokens before the rank the port's own logits give the implementation's token at generated token 0 was measured, is given %[4]d verification(s) more"
 
 const directionReopenedFmt = "eval_direction: %[1]s: the direction %[2]s, closed at %[3]s on integration_wrong_tokens before the rank the model's implementation gives the port's token at the first position they differ was measured, is given %[4]d verification(s) more"
 

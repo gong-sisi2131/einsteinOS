@@ -357,7 +357,7 @@ func TestADirectionClosedOnWrongTokensBeforeTheRankWasMeasuredIsReopenedOnce(t *
 	closed := time.Date(2026, 12, 5, 22, 40, 3, 0, time.UTC)
 	dir := t.TempDir()
 	writeDirections(dir, &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{
-		"build/generate_cli [port]":            {Key: "build/generate_cli [port]", Verifications: 9, Budget: 9, BestTookPermille: 1000, BestUnits: 5, BestGroups: 27, ClosedAt: closed, LastGate: "integration_wrong_tokens"},
+		"build/generate_cli [port]":            {Key: "build/generate_cli [port]", Verifications: 9, Budget: 9, BestTookPermille: 1000, BestUnits: 5, BestGroups: 27, ClosedAt: closed, LastGate: "integration_wrong_tokens", PortReopened: true},
 		"python3.10 pytools/e2e_gen.py [port]": {Key: "python3.10 pytools/e2e_gen.py [port]", Verifications: 3, Budget: 3, ClosedAt: closed, LastGate: "integration_e2e_loader_not_port"},
 	}})
 	b := loadDirections(dir, "uintegration01529aaa82b9")
@@ -428,5 +428,32 @@ func TestThePortsOwnLogitsComingCloserIsMeaningfulProgress(t *testing.T) {
 	}
 	if directionPortText(directionPortAbsent, 0) != "not among them" || directionPortText(0, 0) != "not measured" {
 		t.Fatal("texts")
+	}
+}
+
+func TestADirectionClosedBeforeThePortsLogitsWereMeasuredIsReopenedOnce(t *testing.T) {
+	closed := time.Date(2026, 12, 6, 5, 3, 20, 0, time.UTC)
+	dir := t.TempDir()
+	writeDirections(dir, &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{
+		"build/generate_cli [port]": {Key: "build/generate_cli [port]", Verifications: 12, Budget: 12, BestTookPermille: 1000, BestUnits: 5, BestGroups: 27, BestRank: 12515, RankReopened: true, ClosedAt: closed, LastGate: "integration_wrong_tokens"},
+		"build/kept [port]":         {Key: "build/kept [port]", Verifications: 3, Budget: 3, BestRank: 40, RankReopened: true, BestPortRank: 9, ClosedAt: closed, LastGate: "integration_wrong_tokens"},
+	}})
+	b := loadDirections(dir, "uintegration01529aaa82b9")
+	d := b.Dirs["build/generate_cli [port]"]
+	if d.Closed() || d.Budget != 15 || !d.PortReopened {
+		t.Fatalf("reopened: %+v", d)
+	}
+	if k := b.Dirs["build/kept [port]"]; !k.Closed() {
+		t.Fatalf("closed with its port's logits measured: %+v", k)
+	}
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 12515}
+	at := closed
+	for i := 0; i < 3; i++ {
+		at = at.Add(10 * time.Minute)
+		b.noteDirection(d.Key, "integration_wrong_tokens", at, m)
+	}
+	writeDirections(dir, b)
+	if d := loadDirections(dir, "uintegration01529aaa82b9").Dirs["build/generate_cli [port]"]; !d.Closed() || d.Budget != 15 {
+		t.Fatalf("closed again with no logits line, not reopened: %+v", d)
 	}
 }
