@@ -51,7 +51,21 @@ p, g = spec["prompt"], spec["generated"]
 ids = torch.tensor([p + g[:-1]], device=model.device)
 with torch.no_grad():
     logits = model(input_ids=ids).logits[0]
-print(json.dumps({"class": type(model).__name__, "argmax": logits[len(p) - 1:].argmax(-1).tolist()}))
+import math
+argmax, rank, prob, top = [], [], [], []
+for i, row in enumerate(logits[len(p) - 1:].float().tolist()):
+    m = max(row)
+    z = sum(math.exp(v - m) for v in row)
+    order = sorted(range(len(row)), key=lambda j: -row[j])
+    argmax.append(order[0])
+    if 0 <= g[i] < len(row):
+        rank.append(1 + sum(1 for v in row if v > row[g[i]]))
+        prob.append(math.exp(row[g[i]] - m) / z)
+    else:
+        rank.append(len(row) + 1)
+        prob.append(0.0)
+    top.append([[j, math.exp(row[j] - m) / z] for j in order[:5]])
+print(json.dumps({"class": type(model).__name__, "argmax": argmax, "rank": rank, "prob": prob, "top": top}))
 `
 
 // teacherForcedRun runs the teacher-forcing script with python (a variable for tests).
@@ -78,13 +92,25 @@ func teacherForcedWith(python, modelDir, arch string, prompt, generated []int) (
 	var res struct {
 		Class  string `json:"class"`
 		Argmax []int  `json:"argmax"`
+		judgeRanks
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if json.Unmarshal([]byte(lines[len(lines)-1]), &res) != nil {
 		return nil, "", tailText(out, 1500)
 	}
+	if len(res.Rank) == len(generated) && len(res.Prob) == len(generated) && len(res.Top) == len(generated) {
+		evalJudgeRanks = &res.judgeRanks
+	}
 	return res.Argmax, res.Class, ""
 }
+
+type judgeRanks struct {
+	Rank []int          `json:"rank"`
+	Prob []float64      `json:"prob"`
+	Top  [][][2]float64 `json:"top"`
+}
+
+var evalJudgeRanks *judgeRanks
 
 // judgeEnvForFn: the judge environment for the model, measured and built (eval_judge.go); a
 // variable for tests.
@@ -202,6 +228,7 @@ var evalTokensAgreed int
 
 func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalTokensAgreed = 0
+	evalJudgeRanks = nil
 	arch := modelArchitecture(modelDir)
 	if arch == "" {
 		arch = "AutoModelForCausalLM"

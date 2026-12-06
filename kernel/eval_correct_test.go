@@ -95,3 +95,67 @@ func TestTheJudgeRunsOnlyInItsOwnEnvironment(t *testing.T) {
 		t.Fatalf("%s: %s (ran %v)", k, txt, ran)
 	}
 }
+
+func TestTheJudgeGivesEachPositionsRankAndFirstFive(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	shim := t.TempDir()
+	os.MkdirAll(filepath.Join(shim, "torch"), 0o755)
+	os.WriteFile(filepath.Join(shim, "torch", "__init__.py"), []byte(`import contextlib
+bfloat16 = "bfloat16"
+class cuda:
+    @staticmethod
+    def is_available():
+        return False
+class T:
+    def __init__(self, d):
+        self.d = d
+    def __getitem__(self, k):
+        return T(self.d[k])
+    def float(self):
+        return self
+    def tolist(self):
+        return self.d
+def tensor(d, device=None):
+    return T(d)
+def no_grad():
+    return contextlib.nullcontext()
+`), 0o644)
+	os.WriteFile(filepath.Join(shim, "transformers.py"), []byte(`import torch
+ROWS = [[0, 1, 5, 2, 0, 0], [3, 0, 0, 1, 4, 0], [0, 0, 0, 0, 0, 7]]
+class Out:
+    def __init__(self, n):
+        self.logits = torch.T([ROWS[:n]])
+class Qwen3_5MoeForCausalLM:
+    device = None
+    @classmethod
+    def from_pretrained(cls, path, **kw):
+        return cls()
+    def eval(self):
+        pass
+    def __call__(self, input_ids):
+        return Out(len(input_ids.d[0]))
+AutoModelForCausalLM = Qwen3_5MoeForCausalLM
+`), 0o644)
+	old := teacherForcedRun
+	defer func() { teacherForcedRun = old }()
+	teacherForcedRun = func(python, script, spec string) (string, error) {
+		cmd := exec.Command(python, script, spec)
+		cmd.Env = append(os.Environ(), "PYTHONPATH="+shim)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	evalJudgeRanks = nil
+	argmax, class, why := teacherForcedWith("python3", t.TempDir(), "Qwen3_5MoeForCausalLM", []int{1}, []int{3, 4, 9})
+	if why != "" || class != "Qwen3_5MoeForCausalLM" || fmt.Sprint(argmax) != "[2 4 5]" {
+		t.Fatalf("argmax %v class %q why %q", argmax, class, why)
+	}
+	r := evalJudgeRanks
+	if r == nil || fmt.Sprint(r.Rank) != "[2 1 7]" || r.Prob[2] != 0 || r.Prob[1] <= r.Prob[0] {
+		t.Fatalf("ranks %+v", r)
+	}
+	if r.Top[0][0][0] != 2 || r.Top[0][1][0] != 3 || len(r.Top[0]) != 5 || r.Top[2][0][0] != 5 {
+		t.Fatalf("first five %v", r.Top)
+	}
+}
