@@ -39,10 +39,17 @@ func e2eTokens(output string) (prompt, generated []int) {
 	return prompt, generated
 }
 
-var e2eLogitsLineRe = regexp.MustCompile(`(?m)^\s*logits\s*:\s*(.*\S)\s*$`)
+var (
+	e2eLogitsLineRe = regexp.MustCompile(`(?m)^\s*logits\s*:\s*(.*\S)\s*$`)
+	e2eHiddenLineRe = regexp.MustCompile(`(?m)^\s*hidden\s*:\s*(.*\S)\s*$`)
+)
 
-func e2eLogits(output string) [][2]float64 {
-	m := e2eLogitsLineRe.FindStringSubmatch(output)
+func e2eLogits(output string) [][2]float64 { return e2ePairs(e2eLogitsLineRe, output) }
+
+func e2eHidden(output string) [][2]float64 { return e2ePairs(e2eHiddenLineRe, output) }
+
+func e2ePairs(re *regexp.Regexp, output string) [][2]float64 {
+	m := re.FindStringSubmatch(output)
 	if m == nil {
 		return nil
 	}

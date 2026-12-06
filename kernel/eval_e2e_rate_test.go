@@ -102,3 +102,27 @@ func TestTheRunnersLogitsLineIsThePortsLogits(t *testing.T) {
 		t.Fatalf("without the probe's lines: %v", got)
 	}
 }
+
+func TestTheRunnersHiddenLineIsThePortsHiddenStates(t *testing.T) {
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	br := EvalBenchRun{Bench: EvalBench{File: "e2e.sh"}, ModelBytes: 100,
+		Loaders: []E2ELoader{
+			{PID: 7, Exe: "/usr/local/bin/python3.10", Cmdline: "python3 ref.py", Port: true, Weights: 26, TookBytes: 100, Seconds: 30},
+			{PID: 9, Exe: "/ws/build/generate_cli", Port: true, Weights: 26, TookBytes: 100, PortKernels: []string{"gdn_rec_kernel"}, Seconds: 8},
+		},
+		TokensBy: map[int][]string{
+			7: {"hidden: 0:1 1:1"},
+			9: {"prompt: 248044", "logits: 198:12.5", "hidden: 0:0.0123 1:0.8125 40:2.5e0", "generated: 198 16", "hidden: 0:9"},
+		}}
+	got := e2eRunnerHidden(br, perUnit)
+	if len(got) != 3 || got[0] != [2]float64{0, 0.0123} || got[2] != [2]float64{40, 2.5} {
+		t.Fatalf("the runner's first hidden line: %v", got)
+	}
+	if l := e2eRunnerLogits(br, perUnit); len(l) != 1 || l[0] != [2]float64{198, 12.5} {
+		t.Fatalf("its logits line beside it: %v", l)
+	}
+	br.TokensBy[9] = []string{"generated: 198 16"}
+	if got := e2eRunnerHidden(br, perUnit); got != nil {
+		t.Fatalf("another process's line was taken: %v", got)
+	}
+}

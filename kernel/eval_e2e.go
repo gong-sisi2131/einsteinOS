@@ -70,6 +70,7 @@ func evalRunE2E(ws, unitID string) EvalBenchRun {
 	br.Programs = workspacePrograms(ws, tr.Exes)
 	br.PromptIDs, br.GeneratedIDs = e2eTokens(out)
 	br.PortLogits = e2eLogits(out)
+	br.PortHidden = e2eHidden(out)
 	br.Weights = tr.Weights
 	var byPID map[int][]string
 	if logPath != "" {
@@ -95,6 +96,7 @@ func evalRunE2E(ws, unitID string) EvalBenchRun {
 	// the token ids are the runner's: what another process printed is not the port's output
 	br.PromptIDs, br.GeneratedIDs = e2eRunnerTokens(br, perUnit)
 	br.PortLogits = e2eRunnerLogits(br, perUnit)
+	br.PortHidden = e2eRunnerHidden(br, perUnit)
 	// the rate is the kernel's: what the script printed is kept, not judged
 	br.Printed, br.Metrics = br.Metrics, nil
 	if m, why := e2eMeasureRate(br, perUnit); why == "" {

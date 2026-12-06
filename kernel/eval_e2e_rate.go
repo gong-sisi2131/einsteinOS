@@ -54,6 +54,17 @@ func e2eRunnerLogits(br EvalBenchRun, perUnit map[string][]string) [][2]float64 
 	return e2eLogits(strings.Join(br.TokensBy[r.PID], "\n"))
 }
 
+func e2eRunnerHidden(br EvalBenchRun, perUnit map[string][]string) [][2]float64 {
+	if br.TokensBy == nil {
+		return br.PortHidden
+	}
+	r, ok := e2eRunner(br, perUnit)
+	if !ok {
+		return nil
+	}
+	return e2eHidden(strings.Join(br.TokensBy[r.PID], "\n"))
+}
+
 // e2eTokenPrinters: the processes that printed token lines, one entry each.
 func e2eTokenPrinters(br EvalBenchRun) string {
 	var pids []int

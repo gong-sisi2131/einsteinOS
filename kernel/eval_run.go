@@ -42,6 +42,7 @@ type EvalBenchRun struct {
 	// port on the model (eval_e2e_rate.go, e2eRunnerTokens)
 	TokensBy   map[int][]string `json:"tokens_by,omitempty"`
 	PortLogits [][2]float64     `json:"port_logits,omitempty"`
+	PortHidden [][2]float64     `json:"port_hidden,omitempty"`
 	// RunnerAllUnits: the planner answered which units the model uses, so the runner launches
 	// a kernel of every one of them itself (e2eRunner); RunnerGroups: per tensor group its op
 	// lines name, the kernels named for it — the runner launches at least one of each group's
