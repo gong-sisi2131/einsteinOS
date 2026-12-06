@@ -262,3 +262,51 @@ func TestAReaderThatLaunchedNoKernelDoesNotNameTheRun(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 }
+
+func TestTheRankOfTheFirstWrongTokenRisingIsMeaningfulProgress(t *testing.T) {
+	b := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{}}
+	key := "build/generate_cli [port]"
+	at := time.Date(2026, 12, 5, 22, 26, 0, 0, time.UTC)
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27}
+	note := func(tokens, rank int) (*DirectionStat, bool) {
+		m.Tokens, m.Rank = tokens, rank
+		at = at.Add(10 * time.Minute)
+		return b.noteDirection(key, "integration_wrong_tokens", at, m)
+	}
+	note(0, 40)
+	if d, p := note(0, 40); p || d.BestRank != 40 || d.Budget != 3 {
+		t.Fatalf("the same rank: %v %+v", p, d)
+	}
+	if d, p := note(0, 2); !p || d.BestRank != 2 || d.Budget != 6 {
+		t.Fatalf("198 from 40th to 2nd: %v %+v", p, d)
+	}
+	if d, p := note(0, 0); p || d.BestRank != 2 {
+		t.Fatalf("no rank measured: %v %+v", p, d)
+	}
+	if d, p := note(1, 300); !p || d.BestTokens != 1 || d.BestRank != 300 {
+		t.Fatalf("position 0 agreeing, position 1 ranked 300: %v %+v", p, d)
+	}
+	if d, p := note(0, 1); p || d.BestRank != 300 {
+		t.Fatalf("a rank at an earlier position: %v %+v", p, d)
+	}
+	if d, p := note(1, 120); !p || d.BestRank != 120 {
+		t.Fatalf("position 1 from 300th to 120th: %v %+v", p, d)
+	}
+	if s := b.summary(71908466688); !strings.Contains(s, "1 token(s), the model's implementation ranking the port's token 120 at the first position they differ") {
+		t.Fatalf("summary: %s", s)
+	}
+
+	model := filepath.Join(t.TempDir(), "Qwen3.6-35B-A3B")
+	os.MkdirAll(model, 0o755)
+	os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
+	old := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = old }()
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		evalJudgeRanks = &judgeRanks{Rank: []int{1, 7, 1}, Prob: []float64{0.9, 0.05, 0.9}, Top: make([][][2]float64, 3)}
+		return []int{198, 271, 9}, arch, ""
+	}
+	evalCorrectGate(EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 16, 198}}, model)
+	if evalTokensAgreed != 1 || evalFirstWrongRank != 7 {
+		t.Fatalf("agreed %d, rank %d", evalTokensAgreed, evalFirstWrongRank)
+	}
+}

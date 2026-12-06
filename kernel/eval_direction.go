@@ -38,6 +38,7 @@ type DirectionStat struct {
 	BestUnits        int `json:"best_units"`
 	BestTokens       int `json:"best_tokens"`
 	BestGroups       int `json:"best_groups,omitempty"`
+	BestRank         int `json:"best_rank,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -47,6 +48,7 @@ type DirectionStat struct {
 type DirectionMeasure struct {
 	TookPermille, Units, UnitsOf, Tokens int
 	Groups, GroupsOf                     int
+	Rank                                 int
 }
 
 // directionLength: the verifications a direction is given at first and at each meaningful
@@ -246,7 +248,14 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 		return d, false
 	}
 	d.Verifications++
-	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups)
+	rankBetter := m.Rank > 0 && m.Tokens == d.BestTokens && d.BestRank > 0 && m.Rank < d.BestRank
+	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter)
+	switch {
+	case m.Tokens > d.BestTokens:
+		d.BestRank = m.Rank
+	case m.Tokens == d.BestTokens && m.Rank > 0 && (d.BestRank == 0 || m.Rank < d.BestRank):
+		d.BestRank = m.Rank
+	}
 	d.BestTookPermille = max(d.BestTookPermille, m.TookPermille)
 	d.BestUnits = max(d.BestUnits, m.Units)
 	d.BestTokens = max(d.BestTokens, m.Tokens)
@@ -277,6 +286,7 @@ const (
 	directionsHeadFmt = "\nthe directions this unit's end-to-end runs have taken (measured; each: verifications used of its budget, the most of the model's %[1]s its runner took in, units whose kernels that runner launched itself, tokens agreeing with the model's own implementation):"
 	directionLineFmt  = "\n  %[1]s — %[2]d/%[3]d, %[4]d%%, %[5]d unit(s), %[6]d token(s)%[7]s"
 	directionShutFmt  = ", closed at %[1]s"
+	directionRankFmt  = ", the model's implementation ranking the port's token %[1]d at the first position they differ"
 )
 
 // summary: the book's directions as measured, oldest first — facts only, inserted into the gate
@@ -293,8 +303,11 @@ func (b *DirectionBook) summary(modelBytes int64) string {
 	out := fmt.Sprintf(directionsHeadFmt, gib(modelBytes))
 	for _, d := range ds {
 		shut := ""
+		if d.BestRank > 0 {
+			shut = fmt.Sprintf(directionRankFmt, d.BestRank)
+		}
 		if d.Closed() {
-			shut = fmt.Sprintf(directionShutFmt, d.ClosedAt.UTC().Format("01/02 15:04"))
+			shut += fmt.Sprintf(directionShutFmt, d.ClosedAt.UTC().Format("01/02 15:04"))
 		}
 		out += fmt.Sprintf(directionLineFmt, d.Key, d.Verifications, d.Budget, d.BestTookPermille/10, d.BestUnits, d.BestTokens, shut)
 	}

@@ -228,9 +228,12 @@ func modelArchitecture(modelDir string) string {
 // found agreeing with the model's own implementation (a direction's measure, eval_direction.go).
 var evalTokensAgreed int
 
+var evalFirstWrongRank int
+
 func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalTokensAgreed = 0
 	evalJudgeRanks = nil
+	evalFirstWrongRank = 0
 	arch := modelArchitecture(modelDir)
 	if arch == "" {
 		arch = "AutoModelForCausalLM"
@@ -255,6 +258,9 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 		}
 	}
 	evalTokensAgreed = first
+	if r := evalJudgeRanks; r != nil && first >= 0 {
+		evalFirstWrongRank = r.Rank[first]
+	}
 	if diff == 0 {
 		evalTokensAgreed = len(want)
 		return "", ""
