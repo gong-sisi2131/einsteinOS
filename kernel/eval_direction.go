@@ -36,12 +36,14 @@ type DirectionStat struct {
 	// the direction's best of the measures only real work raises: the most of the model's
 	// bytes its runner took in (per mille), the units whose kernels that runner launched
 	// itself, the generated tokens agreeing with the model's own implementation
-	BestTookPermille int  `json:"best_took_permille"`
-	BestUnits        int  `json:"best_units"`
-	BestTokens       int  `json:"best_tokens"`
-	BestGroups       int  `json:"best_groups,omitempty"`
-	BestRank         int  `json:"best_rank,omitempty"`
-	RankReopened     bool `json:"rank_reopened,omitempty"`
+	BestTookPermille int     `json:"best_took_permille"`
+	BestUnits        int     `json:"best_units"`
+	BestTokens       int     `json:"best_tokens"`
+	BestGroups       int     `json:"best_groups,omitempty"`
+	BestRank         int     `json:"best_rank,omitempty"`
+	RankReopened     bool    `json:"rank_reopened,omitempty"`
+	BestPortRank     int     `json:"best_port_rank,omitempty"`
+	BestPortGap      float64 `json:"best_port_gap,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -52,6 +54,8 @@ type DirectionMeasure struct {
 	TookPermille, Units, UnitsOf, Tokens int
 	Groups, GroupsOf                     int
 	Rank                                 int
+	PortRank                             int
+	PortGap                              float64
 }
 
 // directionLength: the verifications a direction is given at first and at each meaningful
@@ -258,7 +262,17 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	}
 	d.Verifications++
 	rankBetter := m.Rank > 0 && m.Tokens == d.BestTokens && d.BestRank > 0 && m.Rank < d.BestRank
-	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter)
+	portAt0 := m.PortRank > 0 && m.Tokens == 0 && d.BestTokens == 0
+	portBetter := portAt0 && d.BestPortRank > 0 && (m.PortRank < d.BestPortRank ||
+		m.PortRank == d.BestPortRank && m.PortGap > 0 && d.BestPortGap > 0 && m.PortGap <= d.BestPortGap*directionPortGapShare)
+	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter || portBetter)
+	switch {
+	case !portAt0:
+	case d.BestPortRank == 0 || m.PortRank < d.BestPortRank:
+		d.BestPortRank, d.BestPortGap = m.PortRank, m.PortGap
+	case m.PortRank == d.BestPortRank && m.PortGap > 0 && (d.BestPortGap <= 0 || m.PortGap < d.BestPortGap):
+		d.BestPortGap = m.PortGap
+	}
 	switch {
 	case m.Tokens > d.BestTokens:
 		d.BestRank = m.Rank
@@ -305,6 +319,7 @@ const (
 	directionsHeadFmt = "\nthe directions this unit's end-to-end runs have taken (measured; each: verifications used of its budget, the most of the model's %[1]s its runner took in, units whose kernels that runner launched itself, tokens agreeing with the model's own implementation):"
 	directionLineFmt  = "\n  %[1]s — %[2]d/%[3]d, %[4]d%%, %[5]d unit(s), %[6]d token(s)%[7]s"
 	directionShutFmt  = ", closed at %[1]s"
+	directionPortFmt  = ", the port's logits ranking the implementation's token %[1]s"
 	directionRankFmt  = ", the model's implementation ranking the port's token %[1]d at the first position they differ"
 )
 
@@ -324,6 +339,9 @@ func (b *DirectionBook) summary(modelBytes int64) string {
 		shut := ""
 		if d.BestRank > 0 {
 			shut = fmt.Sprintf(directionRankFmt, d.BestRank)
+		}
+		if d.BestPortRank > 0 {
+			shut += fmt.Sprintf(directionPortFmt, directionPortText(d.BestPortRank, d.BestPortGap))
 		}
 		if d.Closed() {
 			shut += fmt.Sprintf(directionShutFmt, d.ClosedAt.UTC().Format("01/02 15:04"))
@@ -349,6 +367,24 @@ func directionProgramPaths(key string) []string {
 		out = append(out, f[len(f)-1])
 	}
 	return out
+}
+
+const (
+	directionPortAbsent   = 1 << 30
+	directionPortGapShare = 0.95
+	directionPortRankFmt  = "%[1]d, %.4[2]g below its first"
+	directionPortNotAmong = "not among them"
+	directionPortNotRead  = "not measured"
+)
+
+func directionPortText(rank int, gap float64) string {
+	switch {
+	case rank == 0:
+		return directionPortNotRead
+	case rank == directionPortAbsent:
+		return directionPortNotAmong
+	}
+	return fmt.Sprintf(directionPortRankFmt, rank, gap)
 }
 
 const directionSameBytesFmt = "\n%[1]s is byte for byte %[2]s, so the run is the direction %[3]s"

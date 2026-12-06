@@ -382,3 +382,51 @@ func TestADirectionClosedOnWrongTokensBeforeTheRankWasMeasuredIsReopenedOnce(t *
 		t.Fatalf("closed again at the same rank, not reopened: %+v", d)
 	}
 }
+
+func TestThePortsOwnLogitsComingCloserIsMeaningfulProgress(t *testing.T) {
+	b := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{}}
+	key := "build/generate_cli [port]"
+	at := time.Date(2026, 12, 6, 6, 30, 0, 0, time.UTC)
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 12515}
+	note := func(tokens, rank int, gap float64) (*DirectionStat, bool) {
+		m.Tokens, m.PortRank, m.PortGap = tokens, rank, gap
+		at = at.Add(10 * time.Minute)
+		return b.noteDirection(key, "integration_wrong_tokens", at, m)
+	}
+	if d, _ := note(0, directionPortAbsent, 0); d.BestPortRank != directionPortAbsent {
+		t.Fatalf("16 not among the port's logits: %+v", d)
+	}
+	if d, p := note(0, directionPortAbsent, 0); p {
+		t.Fatalf("still not among them: %+v", d)
+	}
+	if d, p := note(0, 40, 6.5); !p || d.BestPortRank != 40 || d.BestPortGap != 6.5 {
+		t.Fatalf("16 among them at 40: %v %+v", p, d)
+	}
+	if d, p := note(0, 40, 6.4); p || d.BestPortGap != 6.4 {
+		t.Fatalf("6.5 to 6.4 below the first: %v %+v", p, d)
+	}
+	if d, p := note(0, 40, 6.0); !p || d.BestPortGap != 6.0 {
+		t.Fatalf("6.4 to 6.0 below the first: %v %+v", p, d)
+	}
+	if d, p := note(0, 55, 7); p || d.BestPortRank != 40 || d.BestPortGap != 6.0 {
+		t.Fatalf("40 to 55: %v %+v", p, d)
+	}
+	if d, p := note(0, 3, 0.4); !p || d.BestPortRank != 3 {
+		t.Fatalf("40 to 3: %v %+v", p, d)
+	}
+	if d, p := note(0, 0, 0); p || d.BestPortRank != 3 {
+		t.Fatalf("no logits line: %v %+v", p, d)
+	}
+	if s := b.summary(71908466688); !strings.Contains(s, "the port's logits ranking the implementation's token 3, 0.4 below its first") {
+		t.Fatalf("summary: %s", s)
+	}
+	if d, p := note(1, 2, 0.1); !p || d.BestPortRank != 3 {
+		t.Fatalf("generated token 0 agreeing: %v %+v", p, d)
+	}
+	if d, p := note(1, 1, 0.05); p || d.BestPortRank != 3 {
+		t.Fatalf("logits after generated token 0 agreed: %v %+v", p, d)
+	}
+	if directionPortText(directionPortAbsent, 0) != "not among them" || directionPortText(0, 0) != "not measured" {
+		t.Fatal("texts")
+	}
+}
