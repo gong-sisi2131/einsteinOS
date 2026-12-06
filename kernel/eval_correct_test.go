@@ -247,19 +247,23 @@ func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
 	}
 	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 198}, PortHidden: []HiddenValue{{"0", 0.0123}, {"1", 0.83}, {"2", 3.4}, {"3", 2.4}}}
 	_, txt := evalCorrectGate(br, model)
-	if !strings.Contains(txt, "i as the implementation's 4 hidden states give them: first apart by more than 2% at i=2, the implementation 1.1, the port 3.4; each i, the implementation/the port: 0:0.0123/0.0123 1:0.82/0.83 2:1.1/3.4 3:2.4/2.4") || evalHiddenAgreed != 2 || !evalHiddenMeasured {
+	if !strings.Contains(txt, "first apart by more than 2% at layer1.out, the implementation 1.1, the port 3.4; each, the implementation/the port: embed:0.0123/0.0123 layer0.out:0.82/0.83 layer1.out:1.1/3.4 norm.out:2.4/2.4") || evalHiddenAgreed != 2 || !evalHiddenMeasured {
 		t.Fatalf("agreed %d:\n%s", evalHiddenAgreed, txt)
 	}
 	br.PortHidden = []HiddenValue{{"0", 0.0123}, {"1", 0.82}, {"2", 1.1}, {"3", 2.41}}
-	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "within 2% at every i") || evalHiddenAgreed != 4 {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "within 2% at each") || evalHiddenAgreed != 4 {
 		t.Fatalf("all within, agreed %d:\n%s", evalHiddenAgreed, txt)
 	}
 	br.PortHidden = []HiddenValue{{"0", 0.0123}, {"2", 1.1}}
-	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "at i=1, the implementation 0.82, the port none") || evalHiddenAgreed != 1 {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "at layer0.out, the implementation 0.82, the port none") || evalHiddenAgreed != 1 {
 		t.Fatalf("i=1 not printed, agreed %d:\n%s", evalHiddenAgreed, txt)
 	}
+	br.PortHidden = []HiddenValue{{"embed", 0.0123}, {"layer0.out", 0.82}, {"layer1.out", 1.6}, {"norm.out", 2.4}}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "at layer1.out, the implementation 1.1, the port 1.6") || evalHiddenAgreed != 2 {
+		t.Fatalf("by name, agreed %d:\n%s", evalHiddenAgreed, txt)
+	}
 	br.PortHidden = nil
-	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the runner printed no \"hidden: <i>:<rms> …\" line; the implementation's, i as its 4 hidden states give them: 0:0.0123 1:0.82 2:1.1 3:2.4") || evalHiddenMeasured {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the runner printed no \"hidden: <name>:<rms> …\" line; the implementation's: embed:0.0123 layer0.out:0.82 layer1.out:1.1 norm.out:2.4") || evalHiddenMeasured {
 		t.Fatalf("no line:\n%s", txt)
 	}
 	hidden = nil
@@ -270,5 +274,12 @@ func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
 	br.GeneratedIDs = []int{16, 16}
 	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "hidden-state") {
 		t.Fatalf("generated token 0 agreeing:\n%s", txt)
+	}
+}
+
+func TestTheImplementationsHiddenStatesAreNamed(t *testing.T) {
+	n := hiddenNames(41)
+	if n[0] != "embed" || n[1] != "layer0.out" || n[39] != "layer38.out" || n[40] != "norm.out" {
+		t.Fatalf("names: %v", n)
 	}
 }

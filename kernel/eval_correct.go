@@ -35,9 +35,9 @@ const (
 	gateWrongTokensPortFmt       = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
 	gateWrongTokensPortAbsentFmt = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
 	gateWrongTokensNoPortFmt     = "\n  generated token 0: the runner printed no \"logits: <id>:<logit> …\" line, where its own logits rank the implementation's %[1]d not measured"
-	gateWrongTokensHiddenFmt     = "\n  hidden-state RMS at the prompt's last position, i as the implementation's %[1]d hidden states give them: first apart by more than %[2]g%% at i=%[3]d, the implementation %.4[4]g, the port %[5]s; each i, the implementation/the port: %[6]s"
-	gateWrongTokensHiddenSameFmt = "\n  hidden-state RMS at the prompt's last position, i as the implementation's %[1]d hidden states give them: within %[2]g%% at every i; each i, the implementation/the port: %[3]s"
-	gateWrongTokensNoHiddenFmt   = "\n  hidden-state RMS at the prompt's last position: the runner printed no \"hidden: <i>:<rms> …\" line; the implementation's, i as its %[1]d hidden states give them: %[2]s"
+	gateWrongTokensHiddenFmt     = "\n  hidden-state RMS at the prompt's last position: first apart by more than %[1]g%% at %[2]s, the implementation %.4[3]g, the port %[4]s; each, the implementation/the port: %[5]s"
+	gateWrongTokensHiddenSameFmt = "\n  hidden-state RMS at the prompt's last position: within %[1]g%% at each; each, the implementation/the port: %[2]s"
+	gateWrongTokensNoHiddenFmt   = "\n  hidden-state RMS at the prompt's last position: the runner printed no \"hidden: <name>:<rms> …\" line; the implementation's: %[1]s"
 	gateWrongTokensRankFmt       = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
 	evalCorrectScriptName        = "einsteinos_teacher_forced.py"
 	evalCorrectUnavailableMarker = "unavailable:"
@@ -260,44 +260,62 @@ var evalHiddenMeasured bool
 
 const hiddenApartShare = 0.02
 
+func hiddenNames(n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		switch {
+		case i == 0:
+			names[i] = "embed"
+		case i == n-1:
+			names[i] = "norm.out"
+		default:
+			names[i] = fmt.Sprintf("layer%d.out", i-1)
+		}
+	}
+	return names
+}
+
 func hiddenText(ref []float64, port []HiddenValue) (text string, agreed int, measured bool) {
 	if len(ref) == 0 {
 		return "", 0, false
 	}
+	names := hiddenNames(len(ref))
 	if len(port) == 0 {
 		var each []string
 		for i, r := range ref {
-			each = append(each, fmt.Sprintf("%d:%.4g", i, r))
+			each = append(each, fmt.Sprintf("%s:%.4g", names[i], r))
 		}
-		return fmt.Sprintf(gateWrongTokensNoHiddenFmt, len(ref), strings.Join(each, " ")), 0, false
+		return fmt.Sprintf(gateWrongTokensNoHiddenFmt, strings.Join(each, " ")), 0, false
 	}
-	got := map[int]float64{}
+	got := map[string]float64{}
 	for _, p := range port {
-		if i, err := strconv.Atoi(p.Key); err == nil {
-			got[i] = p.V
+		if i, err := strconv.Atoi(p.Key); err == nil && i >= 0 && i < len(names) {
+			got[names[i]] = p.V
+		} else {
+			got[p.Key] = p.V
 		}
 	}
 	apart := -1
 	var each []string
 	for i, r := range ref {
-		p, ok := got[i]
+		p, ok := got[names[i]]
 		ps := "none"
 		if ok {
 			ps = fmt.Sprintf("%.4g", p)
 		}
-		each = append(each, fmt.Sprintf("%d:%.4g/%s", i, r, ps))
+		each = append(each, fmt.Sprintf("%s:%.4g/%s", names[i], r, ps))
 		if apart < 0 && (!ok || math.Abs(p-r) > hiddenApartShare*math.Abs(r) && math.Abs(p-r) > 1e-6) {
 			apart = i
 		}
 	}
 	if apart < 0 {
-		return fmt.Sprintf(gateWrongTokensHiddenSameFmt, len(ref), hiddenApartShare*100, strings.Join(each, " ")), len(ref), true
+		return fmt.Sprintf(gateWrongTokensHiddenSameFmt, hiddenApartShare*100, strings.Join(each, " ")), len(ref), true
 	}
 	ps := "none"
-	if p, ok := got[apart]; ok {
+	if p, ok := got[names[apart]]; ok {
 		ps = fmt.Sprintf("%.4g", p)
 	}
-	return fmt.Sprintf(gateWrongTokensHiddenFmt, len(ref), hiddenApartShare*100, apart, ref[apart], ps, strings.Join(each, " ")), apart, true
+	return fmt.Sprintf(gateWrongTokensHiddenFmt, hiddenApartShare*100, names[apart], ref[apart], ps, strings.Join(each, " ")), apart, true
 }
 
 func portRank(logits [][2]float64, want int) (rank int, gap float64, top int) {
