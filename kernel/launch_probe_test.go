@@ -248,3 +248,33 @@ func TestTheProbeRecordsTheCodeAProcessReads(t *testing.T) {
 		t.Fatalf("a library loaded by its bare name is not recorded by its path:\n%s", joined)
 	}
 }
+
+func TestTheProbeRecordsTheLogitsLineAProcessPrints(t *testing.T) {
+	withProbeDir(t)
+	dir := t.TempDir()
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler")
+	}
+	lib, err := launchProbeLib()
+	if err != nil {
+		t.Fatalf("launchProbeLib: %v", err)
+	}
+	c := filepath.Join(dir, "c.c")
+	os.WriteFile(c, []byte(`#include <stdio.h>
+int main(void){ puts("prompt: 248044"); printf("logits: %d:%.3f %d:%.3f\n", 198, 12.5, 16, 11.25); puts("generated: 198 16"); puts("logitsx 1"); return 0; }`), 0o644)
+	cprog := filepath.Join(dir, "cprog")
+	if out, err := exec.Command("cc", "-O2", "-o", cprog, c).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", err, out)
+	}
+	logPath := filepath.Join(dir, "launch.log")
+	if out, err := exec.Command("bash", "-c", launchProbeEnv(lib, logPath)+shq(cprog)).CombinedOutput(); err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	var got []string
+	for _, lines := range readProbeLog(logPath).Out {
+		got = append(got, lines...)
+	}
+	if strings.Join(got, "|") != "prompt: 248044|logits: 198:12.500 16:11.250|generated: 198 16" {
+		t.Fatalf("lines: %q", got)
+	}
+}

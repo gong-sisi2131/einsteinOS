@@ -197,6 +197,7 @@ static int probe_token_line(const char *s, size_t n) {
   size_t w = 0;
   if (n - i >= 6 && memcmp(s + i, "prompt", 6) == 0) w = 6;
   else if (n - i >= 9 && memcmp(s + i, "generated", 9) == 0) w = 9;
+  else if (n - i >= 6 && memcmp(s + i, "logits", 6) == 0) w = 6;
   if (!w) return 0;
   i += w;
   while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
