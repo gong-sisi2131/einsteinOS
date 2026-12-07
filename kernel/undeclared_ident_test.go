@@ -42,3 +42,41 @@ func TestWhereAnUndeclaredNameIsWrittenIsGiven(t *testing.T) {
 		t.Fatal("no undeclared identifier, something said")
 	}
 }
+
+// 12/07 09:47:40 the text said no source of the workspace writes GDN_HV, a constant, only
+// "GDN_HV(" having been looked for; 09:31:07 "unknown type name 'GdnState'" was not looked up.
+func TestANameDeclaredAsNoFunctionIsFoundWhereItIsWritten(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		"include/baloon/q35_model.hpp": "#pragma once\nconstexpr int GDN_HV = 32;\n#define GDN_S 128\nstruct GdnState {\n  float* conv;\n};\nusing GdnPtr = GdnState*;\nenum Kind { GDN_QKV = 8192, OTHER };\ntypedef unsigned short GdnBf16;\nstatic const size_t GDN_VDIM{4096};\n",
+		"src/driver/q35_gdn.cu":        "constexpr int GDN_AB = 2 * GDN_HV; // GDN_S\nint x = GDN_HV == 3;\nint f() { return GDN_HV; }\n  return GDN_HV;\n",
+	})
+	out := "include/baloon/q35_gdn.hpp:15:28: error: use of undeclared identifier 'GDN_HV'\n" +
+		"src/driver/q35_gdn.cu:1:29: error: unknown type name 'GdnState'\n" +
+		"src/driver/q35_gdn.cu:3:39: error: use of undeclared identifier 'GDN_S'\n" +
+		"src/driver/q35_gdn.cu:4:39: error: use of undeclared identifier 'GDN_QKV'\n" +
+		"src/driver/q35_gdn.cu:4:59: error: use of undeclared identifier 'GdnPtr'\n" +
+		"src/driver/q35_gdn.cu:5:59: error: use of undeclared identifier 'GdnBf16'\n"
+	got := undeclaredNear(ws, out)
+	for _, w := range []string{
+		"  GDN_HV:\n    include/baloon/q35_model.hpp:2: constexpr int GDN_HV = 32;\n  GdnState:",
+		"  GdnState:\n    include/baloon/q35_model.hpp:4: struct GdnState {",
+		"include/baloon/q35_model.hpp:3: #define GDN_S 128",
+		"include/baloon/q35_model.hpp:8: enum Kind { GDN_QKV = 8192, OTHER };",
+		"include/baloon/q35_model.hpp:7: using GdnPtr = GdnState*;",
+		"include/baloon/q35_model.hpp:9: typedef unsigned short GdnBf16;",
+	} {
+		if !strings.Contains(got, w) {
+			t.Fatalf("missing %q in:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "q35_gdn.cu:1: constexpr int GDN_AB") || strings.Contains(got, "q35_gdn.cu:2:") || strings.Contains(got, "q35_gdn.cu:3:") || strings.Contains(got, "q35_gdn.cu:4:") {
+		t.Fatalf("a use was taken for where the name is written:\n%s", got)
+	}
+	if !strings.Contains(undeclaredNear(ws, "a.cu:1:1: error: use of undeclared identifier 'GDN_NONE'\n"), "no source of the workspace writes GDN_NONE outside a comment") {
+		t.Fatal("a name written nowhere")
+	}
+	if got := defsOfName(ws, "GDN_VDIM"); len(got) != 1 {
+		t.Fatalf("a brace-initialized constant: %+v", got)
+	}
+}

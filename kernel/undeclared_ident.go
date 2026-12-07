@@ -18,7 +18,10 @@ import (
 )
 
 var (
-	undeclaredRe = regexp.MustCompile(`error: use of undeclared identifier '([A-Za-z_][A-Za-z0-9_]*)'`)
+	// a name used and not declared, or a type named and not declared: 12/07 09:31:07
+	// src/driver/q35_gdn.cu:1:29 failed with "unknown type name 'GdnState'", and nothing was
+	// looked up for it
+	undeclaredRe = regexp.MustCompile(`error: (?:use of undeclared identifier|unknown type name) '([A-Za-z_][A-Za-z0-9_]*)'`)
 	ifOpenRe     = regexp.MustCompile(`^\s*#\s*(if|ifdef|ifndef)\b\s*(.*)$`)
 	ifElseRe     = regexp.MustCompile(`^\s*#\s*(else|elif)\b\s*(.*)$`)
 	ifEndRe      = regexp.MustCompile(`^\s*#\s*endif\b`)
@@ -63,8 +66,14 @@ type identDef struct {
 
 // defsOfName: the lines of the workspace's sources that write name followed by "(", outside //
 // comments, each with the #if, #ifdef and #ifndef conditions open at that line.
+//
+// A name is written too where it is declared as no function is: a macro, a type, an alias, a
+// variable or constant given a type, an enumerator given a value. 12/07 09:47:40 the compile
+// failed on `constexpr int GDN_AB = 2 * GDN_HV;` and the text said no source of the workspace
+// writes GDN_HV, a constant, which a line `constexpr int GDN_HV = 32;` would not have changed:
+// only "GDN_HV(" was looked for.
 func defsOfName(ws, name string) []identDef {
-	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\s*\(`)
+	re := nameWrittenRe(name)
 	var out []identDef
 	_ = filepath.Walk(ws, func(p string, fi os.FileInfo, err error) error {
 		if err != nil {
@@ -115,7 +124,7 @@ func defsOfName(ws, name string) []identDef {
 			if i := strings.Index(code, "//"); i >= 0 {
 				code = code[:i]
 			}
-			if !re.MatchString(code) || strings.Contains(code, "#include") {
+			if !(re.MatchString(code) || typedDecl(code, name)) || strings.Contains(code, "#include") {
 				continue
 			}
 			d := identDef{file: rel, n: n, text: strings.TrimSpace(l)}
@@ -166,3 +175,42 @@ func undeclaredNear(ws, out string) string {
 	}
 	return fmt.Sprintf(undeclaredNearFmt, b.String())
 }
+
+// nameWrittenRe: a line that calls or defines name as a function, or declares it as a macro, a
+// type, an alias or an enumerator given a value; a variable or constant given a type is
+// typedDecl's.
+func nameWrittenRe(name string) *regexp.Regexp {
+	n := regexp.QuoteMeta(name)
+	return regexp.MustCompile(`\b` + n + `\s*\(` +
+		`|#\s*define\s+` + n + `\b` +
+		`|\b(?:struct|class|union|enum(?:\s+class)?)\s+` + n + `\b` +
+		`|\busing\s+` + n + `\s*=` +
+		`|\btypedef\b.*\b` + n + `\s*;` +
+		`|^\s*` + n + `\s*=[^=]` +
+		`|[{,]\s*` + n + `\s*=[^=]`)
+}
+
+// typedPrefixRe: what stands before a declared name — a type, maybe qualified, maybe a pointer
+// or a reference, with no "=" or "(" before it ("2 * GDN_HV" is a use, not a declaration)
+var typedPrefixRe = regexp.MustCompile(`^[^=(]*[A-Za-z_][A-Za-z0-9_:<>,]*(?:\s+|\s*[*&]+\s*)$`)
+
+// typedDecl: the line declares name as a variable or constant of a type.
+func typedDecl(code, name string) bool {
+	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\s*(?:=[^=]|\{|;|\[)`)
+	for _, m := range re.FindAllStringIndex(code, -1) {
+		pre := code[:m[0]]
+		if !typedPrefixRe.MatchString(pre) {
+			continue
+		}
+		words := strings.Fields(strings.NewReplacer("*", " ", "&", " ").Replace(pre))
+		if len(words) > 0 && notATypeWord[words[len(words)-1]] {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// notATypeWord: words a name follows in a use, not a declaration ("return GDN_HV;").
+var notATypeWord = map[string]bool{"return": true, "case": true, "throw": true, "else": true, "do": true,
+	"goto": true, "co_return": true, "co_yield": true, "sizeof": true, "delete": true, "new": true, "typeid": true}
