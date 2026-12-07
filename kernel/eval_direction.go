@@ -186,8 +186,18 @@ func directionProgram(ws string, l E2ELoader) string {
 // A unit's parity binary, a helper reading the files, a script renamed around the same runner
 // are the same direction.
 func directionKey(ws string, br EvalBenchRun, perUnit map[string][]string) string {
+	l, ok := directionLoader(ws, br, perUnit)
+	if !ok {
+		return "(no process read the model)"
+	}
+	return directionProgram(ws, l)
+}
+
+// directionLoader: the process a run's direction is named by — its runner, or without one the
+// process that took in the most of the model.
+func directionLoader(ws string, br EvalBenchRun, perUnit map[string][]string) (E2ELoader, bool) {
 	if r, ok := e2eRunner(br, perUnit); ok {
-		return directionProgram(ws, r)
+		return r, true
 	}
 	var best E2ELoader
 	found := false
@@ -236,10 +246,7 @@ func directionKey(ws string, br EvalBenchRun, perUnit map[string][]string) strin
 			best, found = l, true
 		}
 	}
-	if !found {
-		return "(no process read the model)"
-	}
-	return directionProgram(ws, best)
+	return best, found
 }
 
 // noteDirection counts one verification of the run in direction key and returns its record

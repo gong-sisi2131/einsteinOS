@@ -517,3 +517,34 @@ func TestARunnerBuiltFromTheRateProgramsCounterpartIsThatSourcesDirection(t *tes
 		t.Fatalf("no counterpart: %q", got)
 	}
 }
+
+// 12/07 11:54:46 build/gen_run12, compiled from src/driver/generate_cli.cpp, stopped on its own
+// check while loading and launched no kernel: no runner, and the direction was named by it. The
+// process the direction is named by, runner or not, is the one whose source is looked for.
+func TestARunWithNoRunnerIsTheDirectionOfTheSourceItsLoaderWasBuiltFrom(t *testing.T) {
+	ws := t.TempDir()
+	os.MkdirAll(filepath.Join(ws, "build"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "gen_run12"), []byte("\x7fELF gen_run12"), 0o755)
+	br := EvalBenchRun{ModelBytes: 100, Loaders: []E2ELoader{
+		{PID: 3, Exe: "/usr/bin/python3", Weights: 1, TookBytes: 5},
+		{PID: 4, Exe: filepath.Join(ws, "build", "gen_run12"), Port: true, Built: true, Weights: 26, TookBytes: 63},
+	}}
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	if _, ok := e2eRunner(br, perUnit); ok {
+		t.Fatal("a process that launched no kernel was taken for the runner")
+	}
+	l, ok := directionLoader(ws, br, perUnit)
+	if !ok || l.PID != 4 {
+		t.Fatalf("%+v %v", l, ok)
+	}
+	if k := directionKey(ws, br, perUnit); !strings.HasPrefix(k, "build/gen_run12") {
+		t.Fatalf("the key by name: %q", k)
+	}
+	build := ProcTrace{Cmdlines: []string{"/usr/local/corex/bin/clang++ -DGEN_RUN12=1 src/driver/generate_cli.cpp -o build/gen_run12"}}
+	if src := runnerSource(ws, l.Exe, build, []string{"src/driver/generate_cli.cpp"}); src != "src/driver/generate_cli.cpp" {
+		t.Fatalf("source %q", src)
+	}
+	if _, ok := directionLoader(ws, EvalBenchRun{}, perUnit); ok {
+		t.Fatal("a run no process of which read the model")
+	}
+}

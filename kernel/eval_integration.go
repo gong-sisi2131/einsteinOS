@@ -191,7 +191,11 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		perUnit := e2eUsedPortKernels(ws, unitID)
 		key := directionKey(ws, rec.E2E, perUnit)
 		var sameText string
-		if r, ok := e2eRunner(rec.E2E, perUnit); ok {
+		// the process the direction is named by, the runner or, with none, the one that took in the
+		// most of the model: 12/07 11:54:46 build/gen_run12, compiled from src/driver/generate_cli.cpp,
+		// stopped on its own check while loading, launched no kernel, was no runner, and was counted
+		// verification 1 of 3 of a direction by its name, generate_cli's having closed at 12/06 09:01
+		if r, ok := directionLoader(ws, rec.E2E, perUnit); ok {
 			if src := runnerSource(ws, r.Exe, lastUnitBuild(unitID), rateCounterpartFiles(ws, integrationRatePrograms(unitID))); src != "" {
 				if i := strings.LastIndex(key, " ["); i >= 0 {
 					named := key[:i]
