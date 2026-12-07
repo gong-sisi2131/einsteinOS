@@ -15,6 +15,7 @@ package kernel
 import (
 	"strings"
 	"sync"
+	"time"
 )
 
 // GroundedRound: a round's text describes this machine only if the round made no tool
@@ -31,6 +32,7 @@ var (
 
 // NoteRoundText records one round's text if GroundedRound holds for it.
 func NoteRoundText(convID, text string, roundTools int, localResultsDelivered bool) {
+	noteConvRoundEnded(convID, time.Now())
 	if convID == "" || strings.TrimSpace(text) == "" || !GroundedRound(roundTools, localResultsDelivered) {
 		return
 	}
@@ -55,4 +57,26 @@ func ConvGrounded(convID string) string {
 		return b.String()
 	}
 	return ""
+}
+
+var (
+	convRoundMu   sync.Mutex
+	convRoundEnd  = map[string]time.Time{}
+	convRoundCond = sync.NewCond(&convRoundMu)
+)
+
+func noteConvRoundEnded(convID string, at time.Time) {
+	if convID == "" {
+		return
+	}
+	convRoundMu.Lock()
+	convRoundEnd[convID] = at
+	convRoundMu.Unlock()
+	convRoundCond.Broadcast()
+}
+
+func convRoundEndedAt(convID string) time.Time {
+	convRoundMu.Lock()
+	defer convRoundMu.Unlock()
+	return convRoundEnd[convID]
 }
