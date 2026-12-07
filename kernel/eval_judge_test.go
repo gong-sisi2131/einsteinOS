@@ -335,3 +335,29 @@ func TestTheJudgeRunsWithoutTheMachinesPythonPath(t *testing.T) {
 		t.Fatalf("PYTHONPATH reached:\n%s", strings.Join(leaked, "\n"))
 	}
 }
+
+// A judge environment already built is found without building or downloading anything; with none
+// built, nothing is returned.
+func TestABuiltJudgeEnvironmentIsFoundWithoutBuildingOne(t *testing.T) {
+	home := t.TempDir()
+	old := judgeHome
+	judgeHome = func() string { return home }
+	defer func() { judgeHome = old }()
+	if py, _ := judgeBuiltEnvFn("Qwen3_5MoeForCausalLM"); py != "" {
+		t.Fatalf("none built: %q", py)
+	}
+	half := filepath.Join(home, "transformers-4.55.1-torch-2.4-py3.10", "bin")
+	os.MkdirAll(half, 0o755)
+	os.WriteFile(filepath.Join(half, "python"), []byte("#!/bin/sh\necho 'transformers 4.55.1 torch 2.4'\n"), 0o755)
+	if py, _ := judgeBuiltEnvFn("Qwen3_5MoeForCausalLM"); py != "" {
+		t.Fatalf("an environment with no marker, not finished: %q", py)
+	}
+	built := filepath.Join(home, "transformers-5.20.2-torch-2.14-py3.10")
+	os.MkdirAll(filepath.Join(built, "bin"), 0o755)
+	os.WriteFile(filepath.Join(built, "bin", "python"), []byte("#!/bin/sh\necho 'transformers 5.20.2 torch 2.14.1+cpu'\n"), 0o755)
+	os.WriteFile(filepath.Join(built, "einsteinos_judge.json"), []byte("{}"), 0o644)
+	py, v := judgeBuiltEnvFn("Qwen3_5MoeForCausalLM")
+	if py != filepath.Join(built, "bin", "python") || v != "transformers 5.20.2 torch 2.14.1+cpu" {
+		t.Fatalf("%q %q", py, v)
+	}
+}

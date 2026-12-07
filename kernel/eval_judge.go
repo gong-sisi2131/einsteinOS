@@ -474,6 +474,27 @@ func buildJudgeEnv(spec judgeSpec, arch string) (python, versions string, err er
 	return python, v, nil
 }
 
+// judgeBuiltEnvFn: a judge environment already built on this machine that loads arch — its
+// python and the versions it runs with — without building or downloading anything; "" when
+// there is none (a variable for tests). What only reads the model's implementation, as
+// eval_e2e_tensor.go does, takes this: 12/07 10:57:57 a failed run's tensor was looked up with
+// the environment built for it, the wheels' download took 18 minutes and failed, and the unit's
+// verification waited on it.
+var judgeBuiltEnvFn = func(arch string) (python, versions string) {
+	markers, _ := filepath.Glob(filepath.Join(judgeHome(), "transformers-*", "einsteinos_judge.json"))
+	sort.Sort(sort.Reverse(sort.StringSlice(markers)))
+	for _, m := range markers {
+		py := filepath.Join(filepath.Dir(m), "bin", "python")
+		out, err := judgeRunFn(judgeEnviron(os.Environ()), py, "-c", judgeCheckScript, arch)
+		if err != nil {
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		return py, lines[len(lines)-1]
+	}
+	return "", ""
+}
+
 // judgeSpecFor: measureJudgeSpec, kept beside the environments — the next judge of the same
 // model type on the same python reads it instead of downloading the wheels again (five, 22 s
 // against PyPI on 11/20).

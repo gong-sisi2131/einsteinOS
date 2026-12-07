@@ -173,6 +173,8 @@ const (
 	e2eTensorModuleFmt = "\n%[1]s is a parameter of the module %[2]s, class %[3]s (%[4]s):\n%[5]s"
 	// %[1]s the tensor
 	e2eTensorNoModuleFmt = "\n%[1]s: no module of the implementation has its path, nor that path with one segment left out"
+	// %[1]s where the judge's environments are built
+	e2eTensorNoEnvFmt = "no judge environment that loads the model's class is built on this machine yet (under %[1]s); the evaluation builds one when it judges the run's tokens"
 	// %[1]s why
 	e2eTensorUnavailableFmt = "\nthe model's implementation could not be built to say where it uses %[1]s: %[2]s"
 )
@@ -207,22 +209,24 @@ func e2eTensorSourceText(out, modelDir string) string {
 		return t
 	}
 	e2eTensorMu.Unlock()
-	text := e2eTensorSourceMeasure(modelDir, arch, tensors)
-	e2eTensorMu.Lock()
-	e2eTensorCache[key] = text
-	e2eTensorMu.Unlock()
+	text, measured := e2eTensorSourceMeasure(modelDir, arch, tensors)
+	if measured { // what could not be measured is tried again: an environment may be built since
+		e2eTensorMu.Lock()
+		e2eTensorCache[key] = text
+		e2eTensorMu.Unlock()
+	}
 	return text
 }
 
-func e2eTensorSourceMeasure(modelDir, arch string, tensors []string) string {
+func e2eTensorSourceMeasure(modelDir, arch string, tensors []string) (string, bool) {
 	named := strings.Join(tensors, ", ")
-	python, versions, err := judgeEnvForFn(modelDir, arch)
-	if err != nil {
-		return fmt.Sprintf(e2eTensorUnavailableFmt, named, err.Error())
+	python, versions := judgeBuiltEnvFn(arch)
+	if python == "" {
+		return fmt.Sprintf(e2eTensorUnavailableFmt, named, fmt.Sprintf(e2eTensorNoEnvFmt, judgeHome())), false
 	}
 	dir, err := os.MkdirTemp("", "einsteinos_tensor_")
 	if err != nil {
-		return fmt.Sprintf(e2eTensorUnavailableFmt, named, err.Error())
+		return fmt.Sprintf(e2eTensorUnavailableFmt, named, err.Error()), false
 	}
 	defer os.RemoveAll(dir)
 	spec, _ := json.Marshal(map[string]any{"model": modelDir, "arch": arch, "tensors": tensors})
@@ -248,7 +252,7 @@ func e2eTensorSourceMeasure(modelDir, arch string, tensors []string) string {
 		if err != nil {
 			why += " (" + err.Error() + ")"
 		}
-		return fmt.Sprintf(e2eTensorUnavailableFmt, named, why)
+		return fmt.Sprintf(e2eTensorUnavailableFmt, named, why), false
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, e2eTensorHeadFmt, res.Class, python+" ("+versions+")")
@@ -263,5 +267,5 @@ func e2eTensorSourceMeasure(modelDir, arch string, tensors []string) string {
 		}
 		fmt.Fprintf(&b, e2eTensorModuleFmt, t.Tensor, t.Module, t.Class, fmt.Sprintf("%s:%d", t.File, t.Line), truncStr(strings.TrimRight(src, "\n"), e2eTensorSourceMax))
 	}
-	return b.String()
+	return b.String(), true
 }

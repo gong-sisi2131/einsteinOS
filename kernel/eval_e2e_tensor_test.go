@@ -22,11 +22,19 @@ func TestAFailedRunNamingATensorIsGivenWhereTheImplementationUsesIt(t *testing.T
 	os.WriteFile(filepath.Join(dir, "model.safetensors.index.json"), idx, 0o644)
 	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
 	out := "pcie_num: 128/256\nerror: load_model: model.language_model.norm.weight: stored values have mean 1.627906, centred near 1, not 0; the (1+w) fold would double the scale\ne2e: gen_run12 model decode FAILED (exit=1)"
-	oldEnv, oldRun := judgeEnvForFn, e2eTensorRun
-	defer func() { judgeEnvForFn, e2eTensorRun = oldEnv, oldRun }()
+	oldEnv, oldBuilt, oldRun := judgeEnvForFn, judgeBuiltEnvFn, e2eTensorRun
+	defer func() { judgeEnvForFn, judgeBuiltEnvFn, e2eTensorRun = oldEnv, oldBuilt, oldRun }()
 	judgeEnvForFn = func(string, string) (string, string, error) {
-		return "/judge/bin/python", "transformers 5.20.2 torch 2.14.1+cpu", nil
+		t.Fatal("the judge environment was built to look up a tensor")
+		return "", "", nil
 	}
+	// 12/07 10:57:57 the lookup built the environment and waited 18 minutes on its wheels: with
+	// none built, it says so at once, and is tried again later
+	judgeBuiltEnvFn = func(string) (string, string) { return "", "" }
+	if got := e2eTensorSourceText(out, dir); !strings.Contains(got, "no judge environment that loads the model's class is built on this machine yet") {
+		t.Fatalf("no environment built: %q", got)
+	}
+	judgeBuiltEnvFn = func(string) (string, string) { return "/judge/bin/python", "transformers 5.20.2 torch 2.14.1+cpu" }
 	var spec map[string]any
 	e2eTensorRun = func(python, script, specPath string) (string, error) {
 		b, _ := os.ReadFile(specPath)
