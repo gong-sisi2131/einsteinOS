@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,5 +80,49 @@ func TestANameDeclaredAsNoFunctionIsFoundWhereItIsWritten(t *testing.T) {
 	}
 	if got := defsOfName(ws, "GDN_VDIM"); len(got) != 1 {
 		t.Fatalf("a brace-initialized constant: %+v", got)
+	}
+}
+
+// 12/07 09:31:07 q35_gdn.cu failed on GdnState and GDN_* names after the gdn part had rewritten
+// it: the lines that wrote them when the conversations began, and are gone, are said, with whose
+// commands changed the file.
+func TestANameTakenOutOfTheMirrorSinceTheConversationsBeganIsSaid(t *testing.T) {
+	unit := "uonce"
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"src/driver/q35_gdn.cu":      "// q35_gdn.cu\nconstexpr int GDN_HV = 32;\nstruct GdnState { float* conv; };\nint keep = 1;\n",
+		"include/baloon/q35_gdn.hpp": "#pragma once\n",
+	})
+	gdn := "5b1ff658-0000-0000"
+	noteMirrorConv(unit, dir, "b54c6bed-own", "")
+	noteMirrorConv(unit, dir, gdn, "gdn")
+	t.Cleanup(func() {
+		mirrorUnitsMu.Lock()
+		delete(mirrorUnits, unit)
+		mirrorUnitsMu.Unlock()
+	})
+	os.WriteFile(filepath.Join(dir, "src/driver/q35_gdn.cu"), []byte("cudaError_t gdn_state_alloc(GdnState& st) { return 0; }\nint keep = 1;\n"), 0o644)
+	u := mirrorUnitNamed(unit)
+	u.mu.Lock()
+	u.writes = append(u.writes, mirrorWrite{File: "src/driver/q35_gdn.cu", Conv: gdn})
+	u.mu.Unlock()
+	out := "src/driver/q35_gdn.cu:1:29: error: unknown type name 'GdnState'\n" +
+		"include/baloon/q35_gdn.hpp:15:28: error: use of undeclared identifier 'GDN_HV'\n" +
+		"x.cu:1:1: error: use of undeclared identifier 'keep'\n"
+	got := undeclaredOnceWritten(unit, out)
+	for _, w := range []string{
+		"[WHERE THE NAMES THE COMPILER CALLS UNDECLARED WERE WRITTEN WHEN THE UNIT'S CONVERSATIONS BEGAN, AND ARE NO LONGER",
+		"  GdnState:\n    src/driver/q35_gdn.cu:3: struct GdnState { float* conv; }; — changed since by gdn (conversation 5b1ff658)",
+		"  GDN_HV:\n    src/driver/q35_gdn.cu:2: constexpr int GDN_HV = 32; — changed since by gdn (conversation 5b1ff658)",
+	} {
+		if !strings.Contains(got, w) {
+			t.Fatalf("missing %q in:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "keep") {
+		t.Fatalf("a line the file still holds was said:\n%s", got)
+	}
+	if undeclaredOnceWritten("uno-such-unit", out) != "" {
+		t.Fatal("a unit with no mirror")
 	}
 }

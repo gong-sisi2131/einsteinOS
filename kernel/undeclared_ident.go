@@ -214,3 +214,74 @@ func typedDecl(code, name string) bool {
 // notATypeWord: words a name follows in a use, not a declaration ("return GDN_HV;").
 var notATypeWord = map[string]bool{"return": true, "case": true, "throw": true, "else": true, "do": true,
 	"goto": true, "co_return": true, "co_yield": true, "sizeof": true, "delete": true, "new": true, "typeid": true}
+
+// A name the compiler calls undeclared may have been written in a file of the mirror when the
+// unit's conversations began, and taken out since. 12/07 09:31:07 src/driver/q35_gdn.cu failed
+// on GdnState, GDN_QKV, GDN_HV, GDN_S and more, the gdn part's conversations having rewritten the
+// file — 250 of its lines taken out, 108 put in — and no text said where those names had been
+// written before the rewrite, or by whose command they went.
+
+const (
+	// %[1]s the places
+	undeclaredOnceFmt = "[WHERE THE NAMES THE COMPILER CALLS UNDECLARED WERE WRITTEN WHEN THE UNIT'S CONVERSATIONS BEGAN, AND ARE NO LONGER — measured from the unit's mirror]\n%[1]s"
+	// %[1]s the file, %[2]d the line, %[3]s the line, %[4]s who changed the file since
+	undeclaredOnceDefFmt = "    %[1]s:%[2]d: %[3]s — changed since by %[4]s\n"
+)
+
+// undeclaredOnceWritten: for each name the compiler calls undeclared, the lines of the files the
+// unit's mirror held when its conversations began that wrote it and that the file holds no more.
+func undeclaredOnceWritten(unitID, out string) string {
+	names := undeclaredNames(out)
+	if len(names) == 0 {
+		return ""
+	}
+	mirrorUnitsMu.Lock()
+	u := mirrorUnits[unitID]
+	mirrorUnitsMu.Unlock()
+	if u == nil {
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var files []string
+	for f := range u.start {
+		files = append(files, f)
+	}
+	sort.Strings(files)
+	var b strings.Builder
+	for i, name := range names {
+		if i == undeclaredNamesMax {
+			break
+		}
+		re := nameWrittenRe(name)
+		var lines []string
+		for _, f := range files {
+			now := map[string]bool{}
+			if cur, err := os.ReadFile(filepath.Join(u.dir, filepath.FromSlash(f))); err == nil {
+				for _, l := range strings.Split(string(cur), "\n") {
+					now[strings.TrimSpace(l)] = true
+				}
+			}
+			for n, l := range strings.Split(string(u.start[f]), "\n") {
+				code := l
+				if j := strings.Index(code, "//"); j >= 0 {
+					code = code[:j]
+				}
+				if !(re.MatchString(code) || typedDecl(code, name)) || strings.Contains(code, "#include") || now[strings.TrimSpace(l)] {
+					continue
+				}
+				if len(lines) < undeclaredDefsMax {
+					lines = append(lines, fmt.Sprintf(undeclaredOnceDefFmt, f, n+1, truncStr(strings.TrimSpace(l), 160), u.changedBy(f)))
+				}
+			}
+		}
+		if len(lines) > 0 {
+			b.WriteString(fmt.Sprintf(undeclaredHeadFmt, name))
+			b.WriteString(strings.Join(lines, ""))
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf(undeclaredOnceFmt, b.String())
+}

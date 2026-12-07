@@ -987,6 +987,25 @@ func partWroteOthersBy(unitID, conv, part string, files map[string][]string) []s
 	return out
 }
 
+// changedBy: the conversations whose commands changed f in this attempt, the last first, each
+// with its part; "no command" when none did. Called with u.mu held.
+func (u *mirrorUnit) changedBy(f string) string {
+	var by []string
+	seen := map[string]bool{}
+	for i := len(u.writes) - 1; i >= 0; i-- {
+		w := u.writes[i]
+		if w.File != f || seen[w.Conv] {
+			continue
+		}
+		seen[w.Conv] = true
+		by = append(by, fmt.Sprintf(mirrorChangedByFmt, partName(u.part[w.Conv]), shortID(w.Conv)))
+	}
+	if len(by) == 0 {
+		return "no command of the unit's conversations"
+	}
+	return strings.Join(by, ", ")
+}
+
 // whose: the part whose file f is in the unit's mirror — first written by its conversation, or
 // given it by the planner. Called with u.mu held.
 func (u *mirrorUnit) whose(f string) string {
