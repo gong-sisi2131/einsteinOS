@@ -50,8 +50,18 @@ func fakePyPI(t *testing.T, rel map[string]struct {
 	})
 	mux.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/files/"), ".whl")
+		b := fakeWheel(t, rel[v].models, rel[v].torchMin)
+		var last int
+		// the names are read from the end, by Range, as PyPI's files allow
+		if n, _ := fmt.Sscanf(r.Header.Get("Range"), "bytes=-%d", &last); n == 1 {
+			from := max(len(b)-last, 0)
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(b)-1, len(b)))
+			w.WriteHeader(http.StatusPartialContent)
+			w.Write(b[from:])
+			return
+		}
 		downloads++
-		w.Write(fakeWheel(t, rel[v].models, rel[v].torchMin))
+		w.Write(b)
 	})
 	srv = httptest.NewServer(mux)
 	return srv, &downloads
@@ -500,5 +510,67 @@ func TestAWheelReadInPartIsFetchedOnFromWhereItStopped(t *testing.T) {
 	srv.Close()
 	if b, err := judgeGet(u); err != nil || !bytes.Equal(b, full) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// 12/07 the search for the first release shipping models/qwen3_5_moe/ halves 252 releases, about
+// eight ~10 MB wheels, only to ask whether one directory is in each, and every attempt ran out of
+// time in a body: the names are read from the end of a wheel, by Range, without the whole file.
+func TestTheNamesOfAWheelAreReadFromItsEndWithoutTheWholeFile(t *testing.T) {
+	whl := fakeWheel(t, []string{"qwen3_moe", "qwen3_5_moe"}, "2.4")
+	pad := bytes.Repeat([]byte("PAD-"), 800000) // 3.2 MB of head no one needs to read
+	full := append(append([]byte{}, pad...), whl...)
+	sent := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := r.Header.Get("Range")
+		var last int
+		n, _ := fmt.Sscanf(h, "bytes=-%d", &last)
+		if h == "" || n != 1 {
+			t.Errorf("the whole file was asked for: %q", h)
+			w.Write(full)
+			return
+		}
+		from := max(len(full)-last, 0)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(full)-1, len(full)))
+		w.WriteHeader(http.StatusPartialContent)
+		sent += len(full) - from
+		w.Write(full[from:])
+	}))
+	defer srv.Close()
+	names, err := zipNamesFromEnd(srv.URL + "/packages/transformers-9.9.9-py3-none-any.whl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var has bool
+	for _, n := range names {
+		if strings.HasPrefix(n, "transformers/models/qwen3_5_moe/") {
+			has = true
+		}
+	}
+	if !has {
+		t.Fatalf("%v", names)
+	}
+	if sent > zipEndBytes+1024 || sent >= len(full) {
+		t.Fatalf("%d of %d bytes read to list the names", sent, len(full))
+	}
+}
+
+func TestAZipsNamesAreReadFromATailHoldingItsCentralDirectory(t *testing.T) {
+	whl := fakeWheel(t, []string{"qwen3_5_moe"}, "2.4")
+	full := append(bytes.Repeat([]byte("x"), 1000), whl...)
+	names, err := zipNamesIn(full[900:], int64(len(full)), 900)
+	if err != nil || len(names) == 0 {
+		t.Fatalf("%v %v", names, err)
+	}
+	// a tail without the end record is no zip
+	if _, err := zipNamesIn(full[:200], int64(len(full)), 0); err == nil {
+		t.Fatal("a head was read as a zip")
+	}
+	if _, _, err := contentRange("bytes */5"); err == nil {
+		t.Fatal("an unsatisfied range")
+	}
+	total, from, err := contentRange("bytes 900-1999/2000")
+	if err != nil || total != 2000 || from != 900 {
+		t.Fatalf("%d %d %v", total, from, err)
 	}
 }

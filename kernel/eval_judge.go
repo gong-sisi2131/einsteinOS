@@ -332,12 +332,26 @@ func measureJudgeSpec(mt, python string) (judgeSpec, error) {
 		wheels[r.version] = z
 		return z, nil
 	}
+	prefix := "transformers/models/" + mt + "/"
 	ships := func(r judgeRelease) (bool, error) {
+		// the names alone, from the end of the wheel, when the whole one is not already read:
+		// a wheel is ~10 MB and this search reads about log2(252) = 8 of them only to ask whether
+		// one directory is in it. 12/07 between 17:05 and 18:27 four attempts spent 9m33s each
+		// fetching the whole first wheel of the search, and every one ran out of time in its body.
+		if _, ok := wheels[r.version]; !ok {
+			if names, err := zipNamesFromEnd(r.url); err == nil {
+				for _, n := range names {
+					if strings.HasPrefix(n, prefix) {
+						return true, nil
+					}
+				}
+				return false, nil
+			}
+		}
 		z, err := wheel(r)
 		if err != nil {
 			return false, err
 		}
-		prefix := "transformers/models/" + mt + "/"
 		for _, f := range z.File {
 			if strings.HasPrefix(f.Name, prefix) {
 				return true, nil
@@ -586,4 +600,100 @@ func judgeSpecFor(mt, python string) (judgeSpec, error) {
 	b, _ := json.MarshalIndent(s, "", "  ")
 	os.WriteFile(path, b, 0o644)
 	return s, nil
+}
+
+// zipEndBytes: how much of a zip's end is read for its central directory — its entry names.
+const zipEndBytes = 512 << 10
+
+// zipNamesFromEnd: the names in the zip at u, read from its last zipEndBytes by Range, without
+// fetching the whole file; an error when the range cannot be fetched or holds no whole central
+// directory (a zip whose directory is longer than that, or a server answering no Range).
+func zipNamesFromEnd(u string) ([]string, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Range", fmt.Sprintf("bytes=-%d", zipEndBytes))
+	var errs []string
+	for _, proxy := range refFetchRoutes() {
+		tr := &http.Transport{}
+		if proxy != "" {
+			if pu, err := url.Parse(proxy); err == nil {
+				tr.Proxy = http.ProxyURL(pu)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), judgeHTTPTimeout)
+		r := req.Clone(ctx)
+		resp, err := (&http.Client{Transport: tr}).Do(r)
+		if err != nil {
+			cancel()
+			errs = append(errs, fmt.Sprintf("%s: %v", refRouteName(proxy), err))
+			continue
+		}
+		b, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		cancel()
+		if err != nil || resp.StatusCode != http.StatusPartialContent {
+			errs = append(errs, fmt.Sprintf("%s: HTTP %d %v", refRouteName(proxy), resp.StatusCode, err))
+			continue
+		}
+		total, from, err := contentRange(resp.Header.Get("Content-Range"))
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", refRouteName(proxy), err))
+			continue
+		}
+		names, err := zipNamesIn(b, total, from)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", refRouteName(proxy), err))
+			continue
+		}
+		return names, nil
+	}
+	return nil, errors.New(strings.Join(errs, "; "))
+}
+
+var contentRangeRe = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
+
+// contentRange: the whole file's length and where the part begins.
+func contentRange(h string) (total, from int64, err error) {
+	m := contentRangeRe.FindStringSubmatch(strings.TrimSpace(h))
+	if m == nil {
+		return 0, 0, fmt.Errorf("Content-Range %q", h)
+	}
+	from, _ = strconv.ParseInt(m[1], 10, 64)
+	total, _ = strconv.ParseInt(m[3], 10, 64)
+	return total, from, nil
+}
+
+// zipNamesIn: the names of the zip whose last bytes are tail, the whole file being total bytes
+// long and tail beginning at from; an error when the central directory is not wholly in tail.
+func zipNamesIn(tail []byte, total, from int64) ([]string, error) {
+	if from == 0 {
+		z, err := zip.NewReader(bytes.NewReader(tail), int64(len(tail)))
+		if err != nil {
+			return nil, err
+		}
+		return zipNames(z), nil
+	}
+	// the reader is given the whole length, with zeros where the file's head is not read: it
+	// reads the end record and the central directory, both in the tail, and no entry's data
+	whole := make([]byte, total)
+	copy(whole[from:], tail)
+	z, err := zip.NewReader(bytes.NewReader(whole), total)
+	if err != nil {
+		return nil, err
+	}
+	names := zipNames(z)
+	if len(names) == 0 {
+		return nil, errors.New("no name in the zip's central directory")
+	}
+	return names, nil
+}
+
+func zipNames(z *zip.Reader) []string {
+	out := make([]string, 0, len(z.File))
+	for _, f := range z.File {
+		out = append(out, f.Name)
+	}
+	return out
 }
