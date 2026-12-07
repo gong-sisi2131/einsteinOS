@@ -606,7 +606,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			tree := verifiedTreeOf(mirror, base)
 			o := devVerifyOnly(cloneDir, mirror, r.branch, baseRef, unit.ID, r.gpuUsable(), base, r.shown(unit))
 			noteMirrorVerifyGates(unit.ID, o.Result.Gates)
-			noteMirrorTold(unit.ID, time.Now())
+			noteMirrorTold(unit.ID, time.Now(), time.Since(startedAt))
 			if errors.Is(o.Err, errBranchMoved) {
 				endWhy = mirrorEndBranchMovedFmt
 				return true, "" // nothing it writes now can be verified: the unit runs again, alone

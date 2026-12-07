@@ -886,6 +886,7 @@ func ConvDone(convID string, status string) {
 	}
 	persistConvRegistryLocked()
 	convRegistryMu.Unlock()
+	wakeMirrorSettle()
 }
 
 func FindConv(repo, role string, phase int) *ConvRecord {

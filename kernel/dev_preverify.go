@@ -894,16 +894,19 @@ func kernelCopiedRowsChanged(prev *preVerifyResult, now UnitVerifyOutcome, mapNo
 	return fmt.Sprintf(kernelCopiedRowsChangedFmt, len(both), prev.at.Format("15:04:05"), mapPath, len(out), cut(out), len(in), cut(in))
 }
 
-const preVerifySettledFmt = "dev_preverify: %[1]s unit %[2]s: the mirror was taken %[3]v later, once no command ran on it and none had ended for %[4]v since the last verification's text was told; commands of %[5]s ran meanwhile"
+const (
+	preVerifySettledFmt = "dev_preverify: %[1]s unit %[2]s: the mirror was taken %[3]v later, once each part given the last verification's text had ended a round since"
+	preVerifyTookFmt    = "dev_preverify: %[1]s unit %[2]s: the mirror was taken %[3]v later, as long after the last verification's text as that verification took; without a round ended since it: %[4]s"
+)
 
 func preVerifySettle(repo, unitID string) time.Duration {
-	waited, convs := mirrorSettle(unitID)
-	if waited >= time.Second {
-		who := strings.Join(convs, " ")
-		if who == "" {
-			who = "none"
-		}
-		log.Printf(preVerifySettledFmt, repo, unitID, waited.Truncate(time.Second), mirrorSettleQuiet, who)
+	waited, unanswered := mirrorSettle(unitID)
+	switch {
+	case waited == 0:
+	case len(unanswered) == 0:
+		log.Printf(preVerifySettledFmt, repo, unitID, waited.Truncate(time.Second))
+	default:
+		log.Printf(preVerifyTookFmt, repo, unitID, waited.Truncate(time.Second), strings.Join(unanswered, ", "))
 	}
 	return waited
 }

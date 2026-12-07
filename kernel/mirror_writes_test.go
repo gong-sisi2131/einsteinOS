@@ -1504,61 +1504,74 @@ func TestTheBuildLinesNamingAFileTheCompilerNamesAreGiven(t *testing.T) {
 	}
 }
 
-func TestAVerificationRightAfterAResultWaitsForThePartsCommandsToSettle(t *testing.T) {
-	oq, om, op := mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll
-	mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = 150*time.Millisecond, 1500*time.Millisecond, 5*time.Millisecond
-	t.Cleanup(func() { mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = oq, om, op })
-	unit := "usettle" + strings.ReplaceAll(t.Name(), "/", "")
+func TestAVerificationRightAfterAResultWaitsForEachPartToAnswerIt(t *testing.T) {
+	unit := "usettle"
 	dir := t.TempDir()
-	noteMirrorConv(unit, dir, "b54c6bed-fd2e-4f1d", "")
-	noteMirrorConv(unit, dir, "21f8be9f-1aaa-48d2", "driver")
-	if w, _ := mirrorSettle(unit); w > 50*time.Millisecond {
-		t.Fatalf("no result told yet, waited %v", w)
+	registerMirrorVerify(unit, func() (bool, string) { return false, "" })
+	t.Cleanup(func() { registerMirrorVerify(unit, nil) })
+	own, driver, gdn := "b54c6bed-fd2e-4f1d", "21f8be9f-1aaa-48d2", "a17f575e-0000-0000"
+	noteMirrorConv(unit, dir, own, "")
+	noteMirrorConv(unit, dir, driver, "driver")
+	noteMirrorConv(unit, dir, gdn, "gdn")
+	if w, _ := mirrorSettle(unit); w != 0 {
+		t.Fatalf("no text told yet, waited %v", w)
 	}
-	noteMirrorTold(unit, time.Now())
-	if w, c := mirrorSettle(unit); w < 140*time.Millisecond || w > 600*time.Millisecond || len(c) != 0 {
-		t.Fatalf("no command after the result: waited %v for %v", w, c)
-	}
-	noteMirrorTold(unit, time.Now())
-	done := make(chan struct{})
+	noteMirrorTold(unit, time.Now(), 3*time.Second)
+	mirrorVerifyShare(unit, "integration_wrong_tokens: generated token 1: the port 13, the implementation 17")
 	go func() {
-		MirrorCommand("21f8be9f-1aaa-48d2", func() string { time.Sleep(400 * time.Millisecond); return "" })
-		close(done)
+		time.Sleep(100 * time.Millisecond)
+		mirrorVerifyNews(unit, driver)
+		time.Sleep(100 * time.Millisecond)
+		noteConvRoundEnded(driver, time.Now())
+		time.Sleep(100 * time.Millisecond)
+		mirrorVerifyNews(unit, gdn)
+		time.Sleep(50 * time.Millisecond)
+		noteMirrorPartEnded(unit, "gdn")
 	}()
-	time.Sleep(20 * time.Millisecond)
-	w, c := mirrorSettle(unit)
-	<-done
-	if w < 500*time.Millisecond || w > 1200*time.Millisecond || strings.Join(c, ",") != shortID("21f8be9f-1aaa-48d2") {
-		t.Fatalf("the driver part's command: waited %v for %v", w, c)
+	w, un := mirrorSettle(unit)
+	if w < 300*time.Millisecond || w > 2*time.Second || len(un) != 0 {
+		t.Fatalf("the driver part's round ended and the gdn part ended: waited %v, unanswered %v", w, un)
 	}
-	noteMirrorTold(unit, time.Now().Add(-2*time.Second))
-	if w, _ := mirrorSettle(unit); w > 50*time.Millisecond {
-		t.Fatalf("a result told long before: waited %v", w)
+	noteMirrorTold(unit, time.Now(), 400*time.Millisecond)
+	mirrorVerifyShare(unit, "integration_wrong_tokens: …")
+	w, un = mirrorSettle(unit)
+	if w < 350*time.Millisecond || w > 2*time.Second || strings.Join(un, ",") != shortID(driver)+" (driver)" {
+		t.Fatalf("the driver part not given the next text: waited %v, unanswered %v", w, un)
 	}
-	noteMirrorTold(unit, time.Now())
-	go MirrorCommand("21f8be9f-1aaa-48d2", func() string { time.Sleep(3 * time.Second); return "" })
-	time.Sleep(20 * time.Millisecond)
-	if w, _ := mirrorSettle(unit); w < 1300*time.Millisecond || w > 2200*time.Millisecond {
-		t.Fatalf("a command running past the most waited: waited %v", w)
+	noteMirrorTold(unit, time.Now().Add(-time.Second), 500*time.Millisecond)
+	if w, _ := mirrorSettle(unit); w != 0 {
+		t.Fatalf("a text told longer ago than its verification took: waited %v", w)
 	}
 }
 
-func TestAVerificationSaysHowLongItWaitedForTheMirrorToSettle(t *testing.T) {
-	oq, om, op := mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll
-	mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = 1100*time.Millisecond, 3*time.Second, 5*time.Millisecond
-	t.Cleanup(func() { mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = oq, om, op })
+func TestAVerificationSaysWhyItTookTheMirrorWhenItDid(t *testing.T) {
 	unit := "usettlelog"
-	noteMirrorConv(unit, t.TempDir(), "21f8be9f-1aaa-48d2", "driver")
+	dir := t.TempDir()
+	registerMirrorVerify(unit, func() (bool, string) { return false, "" })
+	t.Cleanup(func() { registerMirrorVerify(unit, nil) })
+	driver := "21f8be9f-1aaa-48d2"
+	noteMirrorConv(unit, dir, "b54c6bed-fd2e-4f1d", "")
+	noteMirrorConv(unit, dir, driver, "driver")
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	noteMirrorTold(unit, time.Now())
-	go MirrorCommand("21f8be9f-1aaa-48d2", func() string { time.Sleep(200 * time.Millisecond); return "" })
-	time.Sleep(20 * time.Millisecond)
-	if w := preVerifySettle("Niko1221/Strata", unit); w < 1200*time.Millisecond {
-		t.Fatalf("waited %v", w)
+	noteMirrorTold(unit, time.Now(), 1200*time.Millisecond)
+	mirrorVerifyShare(unit, "integration_wrong_tokens: …")
+	preVerifySettle("Niko1221/Strata", unit)
+	if !strings.Contains(buf.String(), "dev_preverify: Niko1221/Strata unit usettlelog: the mirror was taken 1s later, as long after the last verification's text as that verification took; without a round ended since it: "+shortID(driver)+" (driver)") {
+		t.Fatalf("log: %s", buf.String())
 	}
-	if !strings.Contains(buf.String(), "dev_preverify: Niko1221/Strata unit usettlelog: the mirror was taken 1s later") || !strings.Contains(buf.String(), "commands of "+shortID("21f8be9f-1aaa-48d2")+" ran meanwhile") {
+	buf.Reset()
+	noteMirrorTold(unit, time.Now(), 5*time.Second)
+	mirrorVerifyShare(unit, "integration_wrong_tokens: …")
+	go func() {
+		time.Sleep(600 * time.Millisecond)
+		mirrorVerifyNews(unit, driver)
+		time.Sleep(500 * time.Millisecond)
+		noteConvRoundEnded(driver, time.Now())
+	}()
+	preVerifySettle("Niko1221/Strata", unit)
+	if !strings.Contains(buf.String(), "the mirror was taken 1s later, once each part given the last verification's text had ended a round since") {
 		t.Fatalf("log: %s", buf.String())
 	}
 }

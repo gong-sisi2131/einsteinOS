@@ -91,11 +91,9 @@ type mirrorUnit struct {
 	linesBy map[string]map[string]string
 	// ended: the parts whose conversations ended for good (noteMirrorPartEnded) — the files the
 	// planner gave them are no longer theirs alone
-	ended    map[string]bool
-	running  map[string]int
-	lastEnd  time.Time
-	lastConv string
-	toldAt   time.Time
+	ended  map[string]bool
+	toldAt time.Time
+	took   time.Duration
 }
 
 // mirrorKeepMax: a file larger than this is not kept and cannot be written back.
@@ -165,56 +163,75 @@ func mirrorUnitNamed(unitID string) *mirrorUnit {
 	return mirrorUnits[unitID]
 }
 
-func noteMirrorTold(unitID string, at time.Time) {
+func noteMirrorTold(unitID string, at time.Time, took time.Duration) {
 	if u := mirrorUnitNamed(unitID); u != nil {
 		u.mu.Lock()
-		u.toldAt = at
+		u.toldAt, u.took = at, took
 		u.mu.Unlock()
 	}
 }
 
-var (
-	mirrorSettleQuiet = 90 * time.Second
-	mirrorSettleMax   = 5 * time.Minute
-	mirrorSettlePoll  = 2 * time.Second
-)
+func wakeMirrorSettle() {
+	convRoundMu.Lock()
+	convRoundMu.Unlock()
+	convRoundCond.Broadcast()
+}
 
-func mirrorSettle(unitID string) (waited time.Duration, convs []string) {
+func convRunning(conv string) bool {
+	convRegistryMu.Lock()
+	defer convRegistryMu.Unlock()
+	rec, ok := mergedConvLocked(conv)
+	return !ok || rec.Status == "" || rec.Status == "running"
+}
+
+func (u *mirrorUnit) unanswered(told time.Time) []string {
+	u.mu.Lock()
+	parts := map[string]string{}
+	for conv, part := range u.part {
+		if part != "" && !u.ended[partName(part)] {
+			parts[conv] = part
+		}
+	}
+	u.mu.Unlock()
+	var out []string
+	for conv, part := range parts {
+		if !convRunning(conv) {
+			continue
+		}
+		heard := mirrorHeardAt(u.unit, conv)
+		if !heard.IsZero() && !heard.Before(told) && convRoundEnd[conv].After(heard) {
+			continue
+		}
+		out = append(out, shortID(conv)+" ("+partName(part)+")")
+	}
+	sort.Strings(out)
+	return out
+}
+
+func mirrorSettle(unitID string) (waited time.Duration, unanswered []string) {
 	u := mirrorUnitNamed(unitID)
 	if u == nil {
 		return 0, nil
 	}
+	u.mu.Lock()
+	told, took := u.toldAt, u.took
+	u.mu.Unlock()
 	start := time.Now()
-	seen := map[string]bool{}
+	deadline := told.Add(took)
+	if told.IsZero() || !start.Before(deadline) {
+		return 0, nil
+	}
+	timer := time.AfterFunc(time.Until(deadline), wakeMirrorSettle)
+	defer timer.Stop()
+	convRoundMu.Lock()
+	defer convRoundMu.Unlock()
 	for {
-		u.mu.Lock()
-		told, last, lastConv := u.toldAt, u.lastEnd, u.lastConv
-		busy := len(u.running) > 0
-		for c := range u.running {
-			seen[c] = true
+		unanswered = u.unanswered(told)
+		if len(unanswered) == 0 || !time.Now().Before(deadline) {
+			return time.Since(start), unanswered
 		}
-		u.mu.Unlock()
-		now := time.Now()
-		if told.IsZero() || now.Sub(told) >= mirrorSettleMax {
-			break
-		}
-		if last.After(told) && lastConv != "" {
-			seen[lastConv] = true
-		}
-		from := told
-		if last.After(from) {
-			from = last
-		}
-		if !busy && now.Sub(from) >= mirrorSettleQuiet {
-			break
-		}
-		time.Sleep(mirrorSettlePoll)
+		convRoundCond.Wait()
 	}
-	for c := range seen {
-		convs = append(convs, shortID(c))
-	}
-	sort.Strings(convs)
-	return time.Since(start), convs
 }
 
 func mirrorUnitOf(conv string) *mirrorUnit {
@@ -255,21 +272,11 @@ func MirrorCommand(conv string, run func() string) string {
 		u.mu.Unlock()
 		defer func() { <-u.turn }()
 	}
-	u.mu.Lock()
-	if u.running == nil {
-		u.running = map[string]int{}
-	}
-	u.running[conv]++
-	u.mu.Unlock()
 	before := statMirror(u.dir)
 	out := run()
 	after := statMirror(u.dir)
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.running[conv]--; u.running[conv] <= 0 {
-		delete(u.running, conv)
-	}
-	u.lastEnd, u.lastConv = time.Now(), conv
 	// what the command must not have done is undone first, and told
 	back := u.undo(conv, before, after)
 	undone := map[string]bool{}
@@ -733,6 +740,7 @@ func noteMirrorPartEnded(unitID, part string) {
 		u.ended = map[string]bool{}
 	}
 	u.ended[partName(part)] = true
+	go wakeMirrorSettle()
 }
 
 func noteMirrorPartFiles(unitID string, files map[string][]string) {
