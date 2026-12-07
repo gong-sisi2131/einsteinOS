@@ -406,7 +406,14 @@ func judgePipEnv(env []string) []string {
 		}
 		out = append(out, e)
 	}
-	return append(out, "PIP_CONFIG_FILE="+os.DevNull)
+	out = append(out, "PIP_CONFIG_FILE="+os.DevNull)
+	// what pip downloads — torch's CPU build from its own index, the wheels judgeGet never reads —
+	// is cached on the disk that outlives the machine, as judgeWheelDir is: 12/07 a2c4a1f8 had to
+	// fetch again what 58e31738 had fetched before it went down
+	if d := crashDir(); d != "" {
+		out = append(out, "PIP_CACHE_DIR="+filepath.Join(d, "judge_pip_cache"))
+	}
+	return out
 }
 
 // judgeStep runs one network step directly, then with the machine's proxy in its environment,

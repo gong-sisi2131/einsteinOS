@@ -367,3 +367,19 @@ func TestTheJudgesWheelsAreKeptOnTheDiskThatOutlivesTheMachine(t *testing.T) {
 		t.Fatal("an index's answer was kept")
 	}
 }
+
+// pip's downloads, torch's among them, are cached on the disk that outlives the machine when there
+// is one, and the machine's own pip settings are still left out.
+func TestPipsDownloadsAreCachedOnTheDiskThatOutlivesTheMachine(t *testing.T) {
+	env := []string{"PATH=/bin", "PIP_INDEX_URL=http://x", "pip_cache_dir=/tmp/y"}
+	t.Setenv("EINSTEINOS_CRASH_DIR", "")
+	got := strings.Join(judgePipEnv(env), " ")
+	if strings.Contains(got, "PIP_INDEX_URL") || strings.Contains(got, "pip_cache_dir") || strings.Contains(got, "PIP_CACHE_DIR") {
+		t.Fatalf("%s", got)
+	}
+	crash := t.TempDir()
+	t.Setenv("EINSTEINOS_CRASH_DIR", crash)
+	if got := strings.Join(judgePipEnv(env), " "); !strings.Contains(got, "PIP_CACHE_DIR="+filepath.Join(crash, "judge_pip_cache")) {
+		t.Fatalf("%s", got)
+	}
+}
