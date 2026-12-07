@@ -491,3 +491,77 @@ func e2eClosedDirections(tree, unitID string, book *DirectionBook) []string {
 	sort.Strings(out)
 	return out
 }
+
+const directionSourceFmt = "\n%[1]s was built from %[2]s, the rate program's counterpart, so the run is the direction %[3]s"
+
+func runnerSource(ws, exe string, build ProcTrace, counterparts []string) string {
+	if exe == "" || len(counterparts) == 0 {
+		return ""
+	}
+	abs := func(p string) string {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(ws, p)
+		}
+		return filepath.Clean(p)
+	}
+	counterpart := func(arg string) string {
+		for _, c := range counterparts {
+			if arg == c || strings.HasSuffix(arg, "/"+c) {
+				return c
+			}
+		}
+		return ""
+	}
+	type step struct {
+		out  string
+		args []string
+	}
+	var steps []step
+	for _, cl := range buildCmdlines(build) {
+		m := outputArgRe.FindAllStringSubmatch(cl, -1)
+		if len(m) == 0 {
+			continue
+		}
+		steps = append(steps, step{abs(m[len(m)-1][1]), strings.Fields(cl)})
+	}
+	var from func(target string, depth int) string
+	from = func(target string, depth int) string {
+		if depth > 2 {
+			return ""
+		}
+		for _, s := range steps {
+			if s.out != target {
+				continue
+			}
+			for _, a := range s.args {
+				if c := counterpart(a); c != "" {
+					return c
+				}
+				if strings.HasSuffix(a, ".o") {
+					if c := from(abs(a), depth+1); c != "" {
+						return c
+					}
+				}
+			}
+		}
+		return ""
+	}
+	if c := from(filepath.Clean(exe), 0); c != "" {
+		return c
+	}
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		return ""
+	}
+	for _, s := range steps {
+		if strings.HasSuffix(s.out, ".o") || s.out == filepath.Clean(exe) {
+			continue
+		}
+		if c := from(s.out, 0); c != "" {
+			if other, err := os.ReadFile(s.out); err == nil && bytes.Equal(raw, other) {
+				return c
+			}
+		}
+	}
+	return ""
+}

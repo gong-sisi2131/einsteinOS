@@ -484,3 +484,36 @@ func TestMoreHiddenStatesAgreeingFromTheFirstIsMeaningfulProgress(t *testing.T) 
 		t.Fatal("texts")
 	}
 }
+
+func TestARunnerBuiltFromTheRateProgramsCounterpartIsThatSourcesDirection(t *testing.T) {
+	ws := t.TempDir()
+	os.MkdirAll(filepath.Join(ws, "build"), 0o755)
+	os.MkdirAll(filepath.Join(ws, ".obj"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "gen_run9"), []byte("\x7fELF gen_run9 -DBALOON_GEN_RUN8=1"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "generate_cli"), []byte("\x7fELF generate_cli"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "gen_run11"), []byte("\x7fELF generate_cli"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "concurrent_main"), []byte("\x7fELF concurrent_main"), 0o755)
+	build := ProcTrace{Cmdlines: []string{
+		"/usr/local/corex/bin/clang++ -x cuda --cuda-gpu-arch=ivcore10 -DBALOON_GEN_RUN8=1 -Isrc -c src/driver/generate_cli.cpp -o " + ws + "/.obj/gen_run9_dev.o",
+		"/usr/local/corex/bin/clang++ " + ws + "/.obj/gen_run9_dev.o " + ws + "/.obj/q35_gdn.o -o " + ws + "/build/gen_run9 -lcudart",
+		"/usr/local/corex/bin/clang++ -std=c++17 -O2 src/driver/generate_cli.cpp -o build/generate_cli",
+		"/usr/local/corex/bin/clang++ -std=c++17 src/rt/concurrent_main.cpp -o build/concurrent_main",
+	}}
+	cp := []string{"src/driver/generate_cli.cpp"}
+	for exe, want := range map[string]string{
+		"gen_run9":        "src/driver/generate_cli.cpp",
+		"generate_cli":    "src/driver/generate_cli.cpp",
+		"gen_run11":       "src/driver/generate_cli.cpp",
+		"concurrent_main": "",
+	} {
+		if got := runnerSource(ws, filepath.Join(ws, "build", exe), build, cp); got != want {
+			t.Fatalf("%s: %q, want %q", exe, got, want)
+		}
+	}
+	if got := runnerSource(ws, filepath.Join(ws, "build", "gen_run9"), ProcTrace{}, cp); got != "" {
+		t.Fatalf("no build kept: %q", got)
+	}
+	if got := runnerSource(ws, filepath.Join(ws, "build", "gen_run9"), build, nil); got != "" {
+		t.Fatalf("no counterpart: %q", got)
+	}
+}

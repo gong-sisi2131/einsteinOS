@@ -188,11 +188,22 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 			book = loadDirections(dir, unitID)
 		}
 		rateRan := e2eRateCounterpartText(ws, integrationRatePrograms(unitID), rec.E2E)
-		key := directionKey(ws, rec.E2E, e2eUsedPortKernels(ws, unitID))
+		perUnit := e2eUsedPortKernels(ws, unitID)
+		key := directionKey(ws, rec.E2E, perUnit)
 		var sameText string
+		if r, ok := e2eRunner(rec.E2E, perUnit); ok {
+			if src := runnerSource(ws, r.Exe, lastUnitBuild(unitID), rateCounterpartFiles(ws, integrationRatePrograms(unitID))); src != "" {
+				if i := strings.LastIndex(key, " ["); i >= 0 {
+					named := key[:i]
+					key = src + key[i:]
+					sameText = fmt.Sprintf(directionSourceFmt, named, src, key)
+					log.Printf("eval: %s %s: %s", repo, shortSHA(sha), strings.TrimSpace(sameText))
+				}
+			}
+		}
 		if same, text := book.sameBytes(ws, key); text != "" {
 			log.Printf("eval: %s %s: %s", repo, shortSHA(sha), strings.TrimSpace(text))
-			key, sameText = same, text
+			key, sameText = same, sameText+text
 		}
 		if book != nil && book.Dirs[key].Closed() {
 			// a closed direction is rejected as measured, its gates not run again
