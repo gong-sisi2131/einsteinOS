@@ -289,7 +289,7 @@ const evalE2EGateTextMax = 4000
 // tokens, and generated what the model's own implementation does.
 func e2eGates(repo, sha, ws, unitID string, br EvalBenchRun, prev *EvalRecord) (string, string) {
 	for _, g := range []func() (string, string){
-		func() (string, string) { return e2eGate(br) },
+		func() (string, string) { return e2eGateTheory(unitID, br) },
 		func() (string, string) { return e2eMachineGate(br) },
 		func() (string, string) { return e2eOtherImplGate(br, e2eModelNames()) },
 		func() (string, string) { return e2eModelGate(br, evalModel()) },

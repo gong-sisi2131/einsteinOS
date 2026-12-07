@@ -229,6 +229,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	closed := closedDirectionsBlock(e2eClosedDirections(tree, unit.ID, book))
 	rateProgs := theoryRatePrograms(string(theory))
 	RegisterIntegrationRatePrograms(unit.ID, rateProgs)
+	RegisterIntegrationTheory(unit.ID, string(theory)) // what the unit's runs are said against (theory_tensor.go)
 	log.Printf(rateProgramsLogFmt, unit.ID, len(rateProgs), len(theory), rateProgramsShown(rateProgs))
 	modReads := moduleReadsFacts(tree, string(theory))
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
