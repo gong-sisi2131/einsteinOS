@@ -89,6 +89,17 @@ func judgeLocalName(u string) string {
 }
 
 // %[1]v the error, %[2]s where the file may be put
+// %[1]d the bytes an attempt has read of the file so far
+const judgeHadFmt = " (%[1]d byte(s) of it read so far, kept; the next attempt asks for the rest)"
+
+// judgeHadText: what of the file is already read, when any is.
+func judgeHadText(had []byte) string {
+	if len(had) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(judgeHadFmt, len(had))
+}
+
 const judgeGetFailedFmt = "%[1]v — the file put at %[2]s is read instead"
 
 // judgeGet: u from judgeWheelDir when it is there, else GET u directly, then through the
@@ -98,21 +109,37 @@ func judgeGet(u string) ([]byte, error) {
 	if b, err := os.ReadFile(local); err == nil {
 		return b, nil
 	}
-	b, err := judgeFetch(u)
+	// a wheel is kept, and what of it one attempt read is kept too, so the next attempt asks for
+	// the rest instead of the whole file again
+	part := ""
+	if crashDir() != "" && strings.HasSuffix(local, ".whl") && os.MkdirAll(filepath.Dir(local), 0o755) == nil {
+		part = local + ".part"
+	}
+	b, err := judgeFetchFrom(u, part)
 	if err != nil {
 		return nil, fmt.Errorf(judgeGetFailedFmt, err, local)
 	}
-	// a wheel — a release's file, the same at every fetch, unlike an index's answer — is kept on
-	// the disk that outlives the machine, so it is not fetched again
-	if crashDir() != "" && strings.HasSuffix(local, ".whl") && os.MkdirAll(filepath.Dir(local), 0o755) == nil {
-		os.WriteFile(local+".part", b, 0o644)
-		os.Rename(local+".part", local)
+	if part != "" {
+		os.WriteFile(part, b, 0o644)
+		os.Rename(part, local)
 	}
 	return b, nil
 }
 
 // judgeFetch: GET u directly, then through the machine's proxy.
-func judgeFetch(u string) ([]byte, error) {
+func judgeFetch(u string) ([]byte, error) { return judgeFetchFrom(u, "") }
+
+// judgeFetchFrom: judgeFetch, keeping in part (when given) what each attempt read of u and
+// asking the next for the rest of it, by Range. A wheel is ~10 MB and a reply that comes slowly
+// enough runs out of time in the middle of its body every time it is fetched whole: 12/07 the
+// judge's four attempts between 17:05 and 18:27 each ended "HTTP 200 context deadline exceeded"
+// on transformers-5.27.0-py3-none-any.whl, the first wheel of a search through 252 releases,
+// each starting again from its first byte.
+func judgeFetchFrom(u, part string) ([]byte, error) {
+	var had []byte
+	if part != "" {
+		had, _ = os.ReadFile(part)
+	}
 	var errs []string
 	for _, proxy := range refFetchRoutes() {
 		tr := &http.Transport{}
@@ -127,20 +154,38 @@ func judgeFetch(u string) ([]byte, error) {
 			cancel()
 			return nil, err
 		}
+		if len(had) > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", len(had)))
+		}
 		resp, err := (&http.Client{Transport: tr}).Do(req)
 		if err != nil {
 			cancel()
-			errs = append(errs, fmt.Sprintf("%s: %v", refRouteName(proxy), err))
+			errs = append(errs, fmt.Sprintf("%s: %v%s", refRouteName(proxy), err, judgeHadText(had)))
 			continue
 		}
+		// 206 answers the Range and carries the rest; 200 ignores it and carries the whole file
+		whole := resp.StatusCode == http.StatusOK
+		rest := resp.StatusCode == http.StatusPartialContent && len(had) > 0
+		// read on error too: a body that runs out of time in the middle still read a prefix
 		b, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		cancel()
-		if err != nil || resp.StatusCode != http.StatusOK {
-			errs = append(errs, fmt.Sprintf("%s: %s: HTTP %d %v", refRouteName(proxy), u, resp.StatusCode, err))
-			continue
+		if rest {
+			b = append(append([]byte{}, had...), b...)
 		}
-		return b, nil
+		// a body that ends early is a part of the file, not the file: the reply says how long it
+		// is, and a shorter one is read on from, never taken whole
+		if err == nil && (whole || rest) && resp.ContentLength >= 0 && int64(len(b)) < int64(len(had))+resp.ContentLength {
+			err = fmt.Errorf("the body ended after %d of its %d bytes", int64(len(b))-int64(len(had)), resp.ContentLength)
+		}
+		if err == nil && (whole || rest) {
+			return b, nil
+		}
+		if (whole || rest) && len(b) > len(had) && part != "" {
+			os.WriteFile(part, b, 0o644) // the prefix this attempt read, for the next to go on from
+			had = b
+		}
+		errs = append(errs, fmt.Sprintf("%s: %s: HTTP %d %v%s", refRouteName(proxy), u, resp.StatusCode, err, judgeHadText(had)))
 	}
 	// every route's failure: 11/22 16:58 and 19:14 only the proxy's was given, and the direct
 	// route — which curl took in 2 s at 22:3x — failed unseen

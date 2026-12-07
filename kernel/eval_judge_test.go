@@ -440,3 +440,65 @@ func TestAFailedJudgeSearchSaysWhichWheelsItHadRead(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// 12/07 the judge's four attempts between 17:05 and 18:27 each ended "HTTP 200 context deadline
+// exceeded" on the same wheel, each starting again from its first byte: what an attempt read is
+// kept and the next asks for the rest.
+func TestAWheelReadInPartIsFetchedOnFromWhereItStopped(t *testing.T) {
+	full := bytes.Repeat([]byte("W"), 5000)
+	chunk := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from, code := 0, http.StatusOK
+		if h := r.Header.Get("Range"); h != "" {
+			fmt.Sscanf(h, "bytes=%d-", &from)
+			if from >= len(full) {
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(full)-1, len(full)))
+			code = http.StatusPartialContent
+		}
+		// the reply says how much is coming, as the real one does, and then stops short of it,
+		// as a body that runs out of time does
+		w.Header().Set("Content-Length", fmt.Sprint(len(full)-from))
+		w.WriteHeader(code)
+		chunk++
+		end := min(from+2000, len(full))
+		w.Write(full[from:end])
+	}))
+	defer srv.Close()
+	crash := t.TempDir()
+	t.Setenv("EINSTEINOS_CRASH_DIR", crash)
+	home := t.TempDir()
+	oldHome := judgeHome
+	judgeHome = func() string { return home }
+	defer func() { judgeHome = oldHome }()
+	u := srv.URL + "/packages/transformers-9.9.9-py3-none-any.whl"
+	// each attempt reads 2000 more bytes; the third completes the file
+	var got []byte
+	for i := 0; i < 3; i++ {
+		b, err := judgeGet(u)
+		if err == nil {
+			got = b
+			break
+		}
+		if !strings.Contains(err.Error(), "byte(s) of it read so far, kept; the next attempt asks for the rest") {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if !bytes.Equal(got, full) {
+		t.Fatalf("%d bytes of %d after 3 attempts, %d chunks", len(got), len(full), chunk)
+	}
+	// the finished wheel is kept whole, its part file gone, and read without the network
+	kept := filepath.Join(crash, "judge_wheels", "transformers-9.9.9-py3-none-any.whl")
+	if b, err := os.ReadFile(kept); err != nil || !bytes.Equal(b, full) {
+		t.Fatalf("%v", err)
+	}
+	if _, err := os.Stat(kept + ".part"); err == nil {
+		t.Fatal("the part file stayed beside the whole one")
+	}
+	srv.Close()
+	if b, err := judgeGet(u); err != nil || !bytes.Equal(b, full) {
+		t.Fatalf("%v", err)
+	}
+}
