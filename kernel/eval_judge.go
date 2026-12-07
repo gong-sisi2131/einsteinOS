@@ -265,14 +265,21 @@ func measureJudgeSpec(mt, python string) (judgeSpec, error) {
 	}
 	sort.Slice(rel, func(i, j int) bool { return versionCmp(rel[i].parts, rel[j].parts) < 0 })
 	wheels := map[string]*zip.Reader{}
+	// which wheels this search has read, in the order it read them: the search for the first
+	// release shipping models/<mt>/ halves the release list, so the wheel it asks for next is a
+	// different one each time it is run, and a failure naming only that one does not say what the
+	// search needs. 12/07 the three runs of 11:54, 15:11 and 15:24 failed on transformers 5.26.0,
+	// 4.55.1 and 4.37.0, each the next step of the same halving, none of them put on the machine.
+	var read []string
 	wheel := func(r judgeRelease) (*zip.Reader, error) {
 		if z, ok := wheels[r.version]; ok {
 			return z, nil
 		}
 		data, err := judgeGet(r.url)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf(judgeSearchFailedFmt, err, len(rel), judgeReadShown(read), judgeWheelDir())
 		}
+		read = append(read, r.version)
 		z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return nil, fmt.Errorf("transformers %s wheel: %v", r.version, err)
@@ -335,6 +342,23 @@ func measureJudgeSpec(mt, python string) (judgeSpec, error) {
 		}
 	}
 	return spec, fmt.Errorf("transformers %s on ship models/%s/, and none of them accepts python %s (the first requires %q)", spec.FirstWithModel, mt, python, rel[lo].requiresPython)
+}
+
+const (
+	// %[1]v the failure, %[2]d the releases, %[3]s the wheels read so far, %[4]s where they may be put
+	judgeSearchFailedFmt = "%[1]v (the search for the first release shipping the model's directory halves %[2]d releases, a wheel at a time: %[3]s; each wheel it reads may be put in %[4]s, where it is read instead of the network, and a wheel put there is read by every later search)"
+	// %[1]s the versions
+	judgeReadNoneFmt = "it had read none yet"
+	// %[1]s the versions
+	judgeReadSomeFmt = "it had read %[1]s"
+)
+
+// judgeReadShown: the wheels a search read, in order.
+func judgeReadShown(read []string) string {
+	if len(read) == 0 {
+		return judgeReadNoneFmt
+	}
+	return fmt.Sprintf(judgeReadSomeFmt, strings.Join(read, ", "))
 }
 
 // judgeHome: where judge environments are kept (a variable for tests).

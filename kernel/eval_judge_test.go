@@ -383,3 +383,60 @@ func TestPipsDownloadsAreCachedOnTheDiskThatOutlivesTheMachine(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+// 12/07 the runs of 11:54, 15:11 and 15:24 each failed on a different transformers wheel —
+// 5.26.0, 4.55.1, 4.37.0 — the next step of the same halving, and the text named only the one
+// that failed: a failed fetch says which wheels the search had read and where they may be put.
+func TestAFailedJudgeSearchSaysWhichWheelsItHadRead(t *testing.T) {
+	type r = struct {
+		models   []string
+		reqPy    string
+		torchMin string
+	}
+	rels := map[string]r{}
+	for _, v := range []string{"4.37.0", "4.51.3", "4.55.1", "5.1.0", "5.2.0", "5.26.0"} {
+		m := []string{"qwen3_moe"}
+		if v >= "5.2.0" {
+			m = append(m, "qwen3_5_moe")
+		}
+		rels[v] = r{m, ">=3.9.0", "2.4"}
+	}
+	srv, _ := fakePyPI(t, rels)
+	old := judgePyPI
+	judgePyPI = srv.URL
+	defer func() { judgePyPI = old }()
+	home := t.TempDir()
+	oldHome := judgeHome
+	judgeHome = func() string { return home }
+	defer func() { judgeHome = oldHome }()
+	t.Setenv("EINSTEINOS_CRASH_DIR", "")
+	// the index is read, and the first wheel the search asks for cannot be fetched
+	idx, err := judgeGet(judgePyPI + "/pypi/transformers/json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(home, "wheels"), 0o755)
+	os.WriteFile(filepath.Join(home, "wheels", "transformers.json"), idx, 0o644)
+	srv.Close()
+	_, err = measureJudgeSpec("qwen3_5_moe", "3.10.12")
+	if err == nil {
+		t.Fatal("the fetch did not fail")
+	}
+	for _, w := range []string{
+		"the search for the first release shipping the model's directory halves 6 releases, a wheel at a time",
+		"it had read none yet",
+		"5.26.0.whl is read instead",
+		"each wheel it reads may be put in " + filepath.Join(home, "wheels"),
+		"a wheel put there is read by every later search",
+	} {
+		if !strings.Contains(err.Error(), w) {
+			t.Fatalf("missing %q in %v", w, err)
+		}
+	}
+	// the wheels it did read are named: the newest, put there by hand, is read and the next is not
+	os.WriteFile(filepath.Join(home, "wheels", "5.26.0.whl"), fakeWheel(t, []string{"qwen3_moe", "qwen3_5_moe"}, "2.4"), 0o644)
+	_, err = measureJudgeSpec("qwen3_5_moe", "3.10.12")
+	if err == nil || !strings.Contains(err.Error(), "it had read 5.26.0") {
+		t.Fatalf("%v", err)
+	}
+}
