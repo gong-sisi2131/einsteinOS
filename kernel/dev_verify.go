@@ -538,6 +538,7 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 	code, out, btrace, err := runWatched(benv+"bash "+build+" 2>&1", ws, buildTimeout)
 	log.Printf(verifyProcTimesFmt, unitID, build, time.Since(bstart).Round(time.Second), procTimesByExe(btrace.Processes), e2eProcTimes(btrace.Processes, e2eProcTimesMin))
 	res.Build = btrace
+	noteUnitBuild(unitID, btrace)
 	res.BuildExit, res.BuildOut = code, tailText(out, 3000)
 	if code != 0 {
 		// the compiler's errors wherever they are in the output, not only in its last 3000 bytes

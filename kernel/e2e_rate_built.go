@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Where build.sh put the port's counterpart of the reference's rate program: 12/03 14:20:51 the
@@ -105,4 +106,24 @@ func buildCmdlines(build ProcTrace) []string {
 		out = append(out, p.Cmdline)
 	}
 	return out
+}
+
+var (
+	unitBuildsMu sync.Mutex
+	unitBuilds   = map[string]ProcTrace{}
+)
+
+func noteUnitBuild(unitID string, build ProcTrace) {
+	if unitID == "" || len(buildCmdlines(build)) == 0 {
+		return
+	}
+	unitBuildsMu.Lock()
+	unitBuilds[unitID] = build
+	unitBuildsMu.Unlock()
+}
+
+func lastUnitBuild(unitID string) ProcTrace {
+	unitBuildsMu.Lock()
+	defer unitBuildsMu.Unlock()
+	return unitBuilds[unitID]
 }
