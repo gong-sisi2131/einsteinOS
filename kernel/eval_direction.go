@@ -261,14 +261,21 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 		d = &DirectionStat{Key: key, FirstAt: at, Budget: directionLength()}
 		b.Dirs[key] = d
 	}
-	if !first && !d.ClosedAt.IsZero() && d.LastGate == GateReferenceImplMissing {
+	if !first && !d.ClosedAt.IsZero() && gateOutsideUnit(d.LastGate) {
 		d.ClosedAt, d.Verifications = time.Time{}, max(d.Verifications-1, 0)
 	}
 	d.LastAt, d.LastGate = at, gate
-	if gate == GateReferenceImplMissing {
+	// a gate outside the unit — the judge's environment, the toolchain, Axle, nothing to be
+	// compared with — measured this machine, not the direction: it spends none of the budget, and
+	// what the run did reach still counts toward the direction's bests. 12/07 15:24:59 the run of
+	// src/driver/generate_cli.cpp took in 100% of the model, launched the kernels of 5 of 5 units
+	// and one for each of the 27 tensor groups, and generated 8 tokens, and
+	// integration_reference_impl_missing kept every one of those out of its bests but three.
+	if gateOutsideUnit(gate) {
 		d.BestTookPermille = max(d.BestTookPermille, m.TookPermille)
 		d.BestUnits = max(d.BestUnits, m.Units)
 		d.BestGroups = max(d.BestGroups, m.Groups)
+		d.BestTokens = max(d.BestTokens, m.Tokens)
 		return d, false
 	}
 	d.Verifications++
@@ -313,7 +320,7 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 
 // Closed: the direction used its budget with no meaningful progress.
 func (d *DirectionStat) Closed() bool {
-	return d != nil && !d.ClosedAt.IsZero() && d.LastGate != GateReferenceImplMissing
+	return d != nil && !d.ClosedAt.IsZero() && !gateOutsideUnit(d.LastGate)
 }
 
 func (d *DirectionStat) reopenForRank() bool {

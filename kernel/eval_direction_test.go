@@ -548,3 +548,31 @@ func TestARunWithNoRunnerIsTheDirectionOfTheSourceItsLoaderWasBuiltFrom(t *testi
 		t.Fatal("a run no process of which read the model")
 	}
 }
+
+// 12/07 15:24:59 the run of src/driver/generate_cli.cpp took in 100% of the model, launched the
+// kernels of 5 of 5 units and one for each of the 27 tensor groups, and generated 8 tokens, and
+// the judge's environment could not be built: a gate outside the unit spends none of the
+// direction's budget and keeps what the run did reach among its bests.
+func TestAGateOutsideTheUnitSpendsNoneOfTheDirectionsBudget(t *testing.T) {
+	for _, gate := range []string{GateReferenceImplMissing, GateToolchainMissing, GateNothingCompared, GateLeanUnchecked} {
+		b := &DirectionBook{Dirs: map[string]*DirectionStat{}}
+		key := "src/driver/generate_cli.cpp [port]"
+		m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Tokens: 8}
+		d, progressed := b.noteDirection(key, gate, time.Now(), m)
+		if progressed || d.Verifications != 0 || d.Closed() {
+			t.Fatalf("%s: %+v", gate, d)
+		}
+		if d.BestTookPermille != 1000 || d.BestUnits != 5 || d.BestGroups != 27 || d.BestTokens != 8 {
+			t.Fatalf("%s: what the run reached is not among the bests: %+v", gate, d)
+		}
+		// the unit's own gate after it spends one, and a closed direction reopens after such a gate
+		if d, _ := b.noteDirection(key, "integration_wrong_tokens", time.Now(), m); d.Verifications != 1 {
+			t.Fatalf("%s: %+v", gate, d)
+		}
+		b2 := &DirectionBook{Dirs: map[string]*DirectionStat{key: {Key: key, Verifications: 3, Budget: 3,
+			ClosedAt: time.Now(), LastGate: gate}}}
+		if d, _ := b2.noteDirection(key, gate, time.Now(), m); d.Closed() || d.Verifications != 2 {
+			t.Fatalf("%s: a direction closed on a gate outside the unit stays closed: %+v", gate, d)
+		}
+	}
+}
