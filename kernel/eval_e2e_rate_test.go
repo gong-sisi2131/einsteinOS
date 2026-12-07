@@ -131,3 +131,26 @@ func TestTheRunnersHiddenLineIsThePortsHiddenStates(t *testing.T) {
 		}
 	}
 }
+
+func TestEachLogitsAndHiddenLineIsReadAsItsGeneratedTokens(t *testing.T) {
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	br := EvalBenchRun{Bench: EvalBench{File: "e2e.sh"}, ModelBytes: 100,
+		Loaders: []E2ELoader{
+			{PID: 7, Exe: "/usr/local/bin/python3.10", Cmdline: "python3 ref.py", Port: true, Weights: 26, TookBytes: 100, Seconds: 30},
+			{PID: 9, Exe: "/ws/build/gen_run5", Port: true, Weights: 26, TookBytes: 100, PortKernels: []string{"gdn_rec_kernel"}, Seconds: 8},
+		},
+		TokensBy: map[int][]string{
+			7: {"logits: 1:1", "logits: 1:1", "logits: 1:1"},
+			9: {"prompt: 248044", "logits: 16:12.5 198:10", "hidden: embed:0.0115 norm.out:2.3", "logits: 16:11 17:10.5", "hidden: embed:0.02 norm.out:2.1", "logits: x", "generated: 16 16 13"},
+		}}
+	logits, hidden := e2eRunnerLines(br, perUnit)
+	if len(logits) != 3 || logits[1][1] != [2]float64{17, 10.5} || logits[2] != nil {
+		t.Fatalf("logits by generated token: %v", logits)
+	}
+	if len(hidden) != 2 || hidden[1][0] != (HiddenValue{"embed", 0.02}) {
+		t.Fatalf("hidden by generated token: %v", hidden)
+	}
+	if l := e2eRunnerLogits(br, perUnit); len(l) != 2 || l[0] != [2]float64{16, 12.5} {
+		t.Fatalf("the first line: %v", l)
+	}
+}

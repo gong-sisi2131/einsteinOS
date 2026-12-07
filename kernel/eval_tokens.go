@@ -58,8 +58,28 @@ func e2eHidden(output string) []HiddenValue {
 	if m == nil {
 		return nil
 	}
+	return hiddenOf(m[1])
+}
+
+func e2eHiddenAll(output string) [][]HiddenValue {
+	var out [][]HiddenValue
+	for _, m := range e2eHiddenLineRe.FindAllStringSubmatch(output, -1) {
+		out = append(out, hiddenOf(m[1]))
+	}
+	return out
+}
+
+func e2eLogitsAll(output string) [][][2]float64 {
+	var out [][][2]float64
+	for _, m := range e2eLogitsLineRe.FindAllStringSubmatch(output, -1) {
+		out = append(out, pairsOf(m[1]))
+	}
+	return out
+}
+
+func hiddenOf(line string) []HiddenValue {
 	var out []HiddenValue
-	for _, f := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' }) {
+	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' }) {
 		i := strings.LastIndex(f, ":")
 		if i <= 0 || !e2eHiddenKeyRe.MatchString(f[:i]) {
 			return nil
@@ -78,8 +98,12 @@ func e2ePairs(re *regexp.Regexp, output string) [][2]float64 {
 	if m == nil {
 		return nil
 	}
+	return pairsOf(m[1])
+}
+
+func pairsOf(line string) [][2]float64 {
 	var out [][2]float64
-	for _, f := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' }) {
+	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' || r == '\r' }) {
 		idv := strings.SplitN(f, ":", 2)
 		if len(idv) != 2 {
 			return nil
