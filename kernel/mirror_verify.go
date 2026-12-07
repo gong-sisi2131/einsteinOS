@@ -28,6 +28,7 @@ type mirrorVerifier struct {
 	report  string
 	seq     int
 	heard   map[string]int // conv -> the report it was given
+	heardAt map[string]time.Time
 	// kinds: the gates that failed at the verification report is of, and pending those of the
 	// verification running, noted by the check (noteMirrorVerifyGates)
 	kinds, pending []string
@@ -46,7 +47,7 @@ func registerMirrorVerify(unitID string, fn func() (bool, string)) {
 		delete(mirrorVerifiers, unitID)
 		return
 	}
-	mirrorVerifiers[unitID] = &mirrorVerifier{fn: fn, heard: map[string]int{}}
+	mirrorVerifiers[unitID] = &mirrorVerifier{fn: fn, heard: map[string]int{}, heardAt: map[string]time.Time{}}
 }
 
 func mirrorVerifierOf(unitID string) *mirrorVerifier {
@@ -133,12 +134,26 @@ func mirrorVerifyNews(unitID, conv string) string {
 		return ""
 	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	if v.seq == 0 || v.heard[conv] >= v.seq {
+		v.mu.Unlock()
 		return ""
 	}
 	v.heard[conv] = v.seq
-	return v.report
+	v.heardAt[conv] = time.Now()
+	report := v.report
+	v.mu.Unlock()
+	convRoundCond.Broadcast()
+	return report
+}
+
+func mirrorHeardAt(unitID, conv string) time.Time {
+	v := mirrorVerifierOf(unitID)
+	if v == nil {
+		return time.Time{}
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.heardAt[conv]
 }
 
 // noteMirrorVerifyGates: the gates that failed at the verification unitID's check has just run,

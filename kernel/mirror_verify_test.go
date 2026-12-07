@@ -291,3 +291,25 @@ func TestThePartsAreGivenTheEndToEndRun(t *testing.T) {
 		t.Fatalf("weight_loader: %q", wl)
 	}
 }
+
+func TestWhenEachConversationIsGivenTheLatestReportIsKept(t *testing.T) {
+	unit := "uheardat"
+	registerMirrorVerify(unit, func() (bool, string) { return false, "" })
+	t.Cleanup(func() { registerMirrorVerify(unit, nil) })
+	if !mirrorHeardAt(unit, "21f8be9f-1aaa-48d2").IsZero() {
+		t.Fatal("given before any report")
+	}
+	mirrorVerifyShare(unit, "integration_wrong_tokens: …")
+	before := time.Now()
+	if mirrorVerifyNews(unit, "21f8be9f-1aaa-48d2") == "" {
+		t.Fatal("the report was not given")
+	}
+	at := mirrorHeardAt(unit, "21f8be9f-1aaa-48d2")
+	if at.Before(before) || time.Since(at) > time.Second {
+		t.Fatalf("given at %v", at)
+	}
+	mirrorVerifyNews(unit, "21f8be9f-1aaa-48d2")
+	if mirrorHeardAt(unit, "21f8be9f-1aaa-48d2") != at {
+		t.Fatal("the same report given twice moved the time")
+	}
+}
