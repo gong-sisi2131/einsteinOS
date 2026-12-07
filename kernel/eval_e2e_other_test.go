@@ -222,13 +222,36 @@ func TestTheRateProgramsCounterpartNotRunIsSaid(t *testing.T) {
 	putTree(t, ws, map[string]string{".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n"})
 	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}
 	br := EvalBenchRun{Programs: map[string]string{ws + "/build/e2e_all_check": "x", ws + "/build/gr_parity": "y"}}
-	got := e2eRateCounterpartText(ws, progs, br)
+	got := e2eRateCounterpartText(ws, progs, br, ProcTrace{})
 	want := "\nsrc/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module generate_driver, which prints the rate it generates tokens at, ran as no executable of the run's processes; the workspace's executables they ran: e2e_all_check gr_parity"
 	if got != want {
 		t.Fatalf("%q", got)
 	}
 	br.Programs[ws+"/build/generate_cli"] = "z"
-	if got := e2eRateCounterpartText(ws, progs, br); got != "" {
+	if got := e2eRateCounterpartText(ws, progs, br, ProcTrace{}); got != "" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// 12/07 05:54:38 the run ran build/gen_run12 and the text said src/driver/generate_cli.cpp ran as
+// no executable of it, while the evaluation takes a runner compiled from generate_cli.cpp, by any
+// name, as its direction: an executable build.sh compiled from the counterpart is it having run.
+func TestAnExecutableBuiltFromTheCounterpartIsTheCounterpartHavingRun(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{".einsteinOS/port/ub25e8eba7f.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n"})
+	os.MkdirAll(filepath.Join(ws, "build"), 0o755)
+	os.WriteFile(filepath.Join(ws, "build", "gen_run12"), []byte("\x7fELF gen_run12"), 0o755)
+	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}
+	br := EvalBenchRun{Programs: map[string]string{ws + "/build/gen_run12": "x", ws + "/build/gr_parity": "y"}}
+	build := ProcTrace{Cmdlines: []string{"/usr/local/corex/bin/clang++ -DGEN_RUN12=1 src/driver/generate_cli.cpp -o build/gen_run12"}}
+	got := e2eRateCounterpartText(ws, progs, br, build)
+	want := "\nsrc/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module generate_driver, ran as gen_run12, which build.sh compiled from it"
+	if got != want {
+		t.Fatalf("%q", got)
+	}
+	// built from another source: not run
+	build = ProcTrace{Cmdlines: []string{"/usr/local/corex/bin/clang++ src/driver/gen_run12.cpp -o build/gen_run12"}}
+	if got := e2eRateCounterpartText(ws, progs, br, build); !strings.Contains(got, "ran as no executable of the run's processes") {
 		t.Fatalf("%q", got)
 	}
 }

@@ -93,7 +93,7 @@ func TestARateProgramWithNoCounterpartIsSaid(t *testing.T) {
 	ws := t.TempDir()
 	putTree(t, ws, map[string]string{".einsteinOS/port/uint.tsv": "src/kernels/gdn.cu\tgdn_step\tsrc/ix_gdn.cu\tgdn_step\n"})
 	got := e2eRateCounterpartText(ws, []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp", "src/program/main.cpp"}}},
-		EvalBenchRun{Programs: map[string]string{"/tmp/x/build/kv_q8_parity": "a", "/tmp/x/build/ref-device": "b"}})
+		EvalBenchRun{Programs: map[string]string{"/tmp/x/build/kv_q8_parity": "a", "/tmp/x/build/ref-device": "b"}}, ProcTrace{})
 	want := "\nthe program of the theory's module generate_driver (src/program/generate.cpp src/program/main.cpp), which prints the rate it generates tokens at, has no counterpart in the port: no port map maps its main; the workspace's executables the run's processes ran: kv_q8_parity ref-device"
 	if got != want {
 		t.Fatalf("%q", got)
@@ -102,7 +102,7 @@ func TestARateProgramWithNoCounterpartIsSaid(t *testing.T) {
 
 // 12/03 09:34:07 the run's text said nothing of the rate program: with none known, it says so
 func TestNoRateProgramKnownIsSaid(t *testing.T) {
-	if got := e2eRateCounterpartText(t.TempDir(), nil, EvalBenchRun{}); got != e2eRateNoneKnown {
+	if got := e2eRateCounterpartText(t.TempDir(), nil, EvalBenchRun{}, ProcTrace{}); got != e2eRateNoneKnown {
 		t.Fatalf("%q", got)
 	}
 }

@@ -187,7 +187,7 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		if dir, err := evalStateDir(devRepo); err == nil {
 			book = loadDirections(dir, unitID)
 		}
-		rateRan := e2eRateCounterpartText(ws, integrationRatePrograms(unitID), rec.E2E)
+		rateRan := e2eRateCounterpartText(ws, integrationRatePrograms(unitID), rec.E2E, lastUnitBuild(unitID))
 		perUnit := e2eUsedPortKernels(ws, unitID)
 		key := directionKey(ws, rec.E2E, perUnit)
 		var sameText string
@@ -419,6 +419,29 @@ const e2eRateNoneKnown = "\nno program of the theory is known to print the rate 
 const e2eRateCounterpartNoneFmt = "\nthe program of the theory's module %[1]s (%[2]s), which prints the rate it generates tokens at, has no counterpart in the port: no port map maps its main; the workspace's executables the run's processes ran: %[3]s"
 
 // %[1]s the counterpart, %[2]s the theory's module, %[3]s the programs that ran
+// %[1]s the counterpart, %[2]s the rate program, %[3]s the executable that ran, built from it
+const e2eRateCounterpartRanAsFmt = "\n%[1]s, in the port the counterpart of the program of the theory's module %[2]s, ran as %[3]s, which build.sh compiled from it"
+
+// e2eBuiltFrom: the first executable of the run's processes, by name, that build compiled from
+// the counterpart c (runnerSource), "" when none.
+func e2eBuiltFrom(ws string, br EvalBenchRun, build ProcTrace, c string) string {
+	var progs []string
+	for p := range br.Programs {
+		progs = append(progs, p)
+	}
+	sort.Strings(progs)
+	for _, p := range progs {
+		abs := p
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(ws, abs)
+		}
+		if runnerSource(ws, abs, build, []string{c}) == c {
+			return filepath.Base(p)
+		}
+	}
+	return ""
+}
+
 const e2eRateCounterpartNotRunFmt = "\n%[1]s, in the port the counterpart of the program of the theory's module %[2]s, which prints the rate it generates tokens at, ran as no executable of the run's processes; the workspace's executables they ran: %[3]s"
 
 // e2eRateCounterpartText: for each rate program of the reference whose source's main has a
@@ -427,7 +450,12 @@ const e2eRateCounterpartNotRunFmt = "\n%[1]s, in the port the counterpart of the
 // ran build/e2e_all_check and three Python scripts, and src/driver/generate_cli.cpp — the
 // counterpart of src/program/generate.cpp, whose program strata prints the reference's tok/s —
 // ran in none, which no gate text said.
-func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) string {
+// An executable build.sh compiled from the counterpart, whatever its name, is the counterpart
+// having run (runnerSource, as the run's direction takes it): 12/07 05:54:38 the text said
+// src/driver/generate_cli.cpp ran as no executable of the run's processes, which ran
+// build/gen_run12, while the evaluation takes a runner compiled from generate_cli.cpp, by any
+// name, as generate_cli.cpp's direction (eb8b6ab5) — the two texts said opposite things.
+func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun, build ProcTrace) string {
 	if len(progs) == 0 {
 		// no rate program known: said. 12/03 09:34:07 the run's text said nothing of the rate
 		// program, and no line of it named generate_cli
@@ -474,6 +502,10 @@ func e2eRateCounterpartText(ws string, progs []RateProgram, br EvalBenchRun) str
 			}
 			seen[c] = true
 			if ran[strings.TrimSuffix(filepath.Base(c), filepath.Ext(c))] {
+				continue
+			}
+			if exe := e2eBuiltFrom(ws, br, build, c); exe != "" {
+				fmt.Fprintf(&out, e2eRateCounterpartRanAsFmt, c, p.Target, exe)
 				continue
 			}
 			fmt.Fprintf(&out, e2eRateCounterpartNotRunFmt, c, p.Target, shown)
