@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -891,4 +892,18 @@ func kernelCopiedRowsChanged(prev *preVerifyResult, now UnitVerifyOutcome, mapNo
 		return strings.Join(s, "\n")
 	}
 	return fmt.Sprintf(kernelCopiedRowsChangedFmt, len(both), prev.at.Format("15:04:05"), mapPath, len(out), cut(out), len(in), cut(in))
+}
+
+const preVerifySettledFmt = "dev_preverify: %[1]s unit %[2]s: the mirror was taken %[3]v later, once no command ran on it and none had ended for %[4]v since the last verification's text was told; commands of %[5]s ran meanwhile"
+
+func preVerifySettle(repo, unitID string) time.Duration {
+	waited, convs := mirrorSettle(unitID)
+	if waited >= time.Second {
+		who := strings.Join(convs, " ")
+		if who == "" {
+			who = "none"
+		}
+		log.Printf(preVerifySettledFmt, repo, unitID, waited.Truncate(time.Second), mirrorSettleQuiet, who)
+	}
+	return waited
 }

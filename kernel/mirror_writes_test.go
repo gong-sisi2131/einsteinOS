@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1538,5 +1540,25 @@ func TestAVerificationRightAfterAResultWaitsForThePartsCommandsToSettle(t *testi
 	time.Sleep(20 * time.Millisecond)
 	if w, _ := mirrorSettle(unit); w < 1300*time.Millisecond || w > 2200*time.Millisecond {
 		t.Fatalf("a command running past the most waited: waited %v", w)
+	}
+}
+
+func TestAVerificationSaysHowLongItWaitedForTheMirrorToSettle(t *testing.T) {
+	oq, om, op := mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll
+	mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = 1100*time.Millisecond, 3*time.Second, 5*time.Millisecond
+	t.Cleanup(func() { mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = oq, om, op })
+	unit := "usettlelog"
+	noteMirrorConv(unit, t.TempDir(), "21f8be9f-1aaa-48d2", "driver")
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	noteMirrorTold(unit, time.Now())
+	go MirrorCommand("21f8be9f-1aaa-48d2", func() string { time.Sleep(200 * time.Millisecond); return "" })
+	time.Sleep(20 * time.Millisecond)
+	if w := preVerifySettle("Niko1221/Strata", unit); w < 1200*time.Millisecond {
+		t.Fatalf("waited %v", w)
+	}
+	if !strings.Contains(buf.String(), "dev_preverify: Niko1221/Strata unit usettlelog: the mirror was taken 1s later") || !strings.Contains(buf.String(), "commands of "+shortID("21f8be9f-1aaa-48d2")+" ran meanwhile") {
+		t.Fatalf("log: %s", buf.String())
 	}
 }

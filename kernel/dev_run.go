@@ -575,6 +575,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		unchanged := 0
 		endWhy := "" // why the last check let the conversation end, as the mirror's verification reports it
 		checkFrom := func(fromMirror bool) (bool, string) {
+			preVerifySettle(r.repo, unit.ID)
 			r.mu.Lock() // the conversation's goroutine; the unit's waits on it with the lock let go
 			defer r.mu.Unlock()
 			if changed, removed, err := treeDelta(mirror, base); err == nil && pre.sameRejected(deltaDigest(mirror, changed, removed)) {
@@ -605,6 +606,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			tree := verifiedTreeOf(mirror, base)
 			o := devVerifyOnly(cloneDir, mirror, r.branch, baseRef, unit.ID, r.gpuUsable(), base, r.shown(unit))
 			noteMirrorVerifyGates(unit.ID, o.Result.Gates)
+			noteMirrorTold(unit.ID, time.Now())
 			if errors.Is(o.Err, errBranchMoved) {
 				endWhy = mirrorEndBranchMovedFmt
 				return true, "" // nothing it writes now can be verified: the unit runs again, alone
