@@ -340,7 +340,7 @@ func MirrorCommand(conv string, run func() string) string {
 		}
 	}
 	if part := u.part[conv]; part != "" {
-		out += mirrorVerifyPartNews(u.unit, conv, u.partFiles(conv))
+		out += mirrorVerifyPartNews(u.unit, conv, u.partFiles(conv), u.compileFile)
 	} else {
 		out += mirrorVerifyNews(u.unit, conv)
 	}
@@ -2206,4 +2206,37 @@ func (u *mirrorUnit) buildLinesNaming(f string) string {
 		nos = append(nos[:mirrorBuildNamesMax], "…")
 	}
 	return fmt.Sprintf(mirrorBuildNamesFmt, build, strings.Join(nos, ", "), u.whose(build))
+}
+
+func (u *mirrorUnit) compileFile(p string) (file, owner string) {
+	p = filepath.ToSlash(p)
+	for f := range u.content {
+		if p == f || strings.HasSuffix(p, "/"+f) {
+			file = f
+			break
+		}
+	}
+	if file == "" && !strings.Contains(p, "/") {
+		var same []string
+		for f := range u.content {
+			if path.Base(f) == p {
+				same = append(same, f)
+			}
+		}
+		if len(same) == 1 {
+			file = same[0]
+		}
+	}
+	switch {
+	case file == "":
+		return "", ""
+	case u.named[file] != "":
+		return file, partName(u.named[file])
+	}
+	if c, ok := u.owner[file]; ok {
+		if p := partName(u.part[c]); p != "" {
+			return file, p
+		}
+	}
+	return file, mirrorVerifyCompileShared
 }

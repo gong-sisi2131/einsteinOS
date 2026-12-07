@@ -313,3 +313,62 @@ func TestWhenEachConversationIsGivenTheLatestReportIsKept(t *testing.T) {
 		t.Fatal("the same report given twice moved the time")
 	}
 }
+
+func TestAFailedCompileGoesWholeOnlyToThePartsWhoseFilesItNames(t *testing.T) {
+	unit := "ucompilefilter"
+	dir := t.TempDir()
+	for _, f := range []string{"src/driver/generate_cli.cpp", "include/baloon/kg_kernels.hpp", "src/rt/concurrent_main.cpp", "src/kernels/gpu/moe_bf16_layer.cu"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(dir, f), []byte("// "+f+"\n"), 0o644)
+	}
+	registerMirrorVerify(unit, func() (bool, string) { return false, "" })
+	t.Cleanup(func() { registerMirrorVerify(unit, nil) })
+	own, driver, moe := "b54c6bed-fd2e-4f1d", "f038d8c7-0000-0000", "12e11aa1-0000-0000"
+	noteMirrorConv(unit, dir, own, "")
+	noteMirrorConv(unit, dir, driver, "driver")
+	noteMirrorConv(unit, dir, moe, "moe")
+	noteMirrorPartFiles(unit, map[string][]string{"driver": {"src/driver/generate_cli.cpp"}, "moe": {"src/kernels/gpu/moe_bf16_layer.cu"}})
+	u := mirrorUnitNamed(unit)
+	news := func(conv string) string {
+		return mirrorVerifyPartNews(unit, conv, u.partFiles(conv), u.compileFile)
+	}
+	at0454 := "compile=fail smoke=skipped\n" + compileErrorsHead + " — every 'error:' line of build.sh's whole output]\n" +
+		"src/driver/generate_cli.cpp:1158:25: error: use of undeclared identifier 'bf16_round_f32'\n" +
+		"                GPU_TRY(bf16_round_f32(D->x, c_.hidden, D->s));\n" +
+		"(.text+0x24): undefined reference to `main'\n" +
+		"clang-16: error: linker command failed with exit code 1 (use -v to see invocation)\n" +
+		"[host] concurrent_main\n" +
+		"/usr/bin/ld: concurrent_main.cpp:(.text+0xd2): undefined reference to `baloon::rt::device_count()'\n" +
+		"\n[WHOSE FILES THE COMPILER NAMED — measured from its output and the unit's mirror]\n1 file(s):\n"
+	mirrorVerifyShare(unit, at0454)
+	if got := news(driver); !strings.Contains(got, "bf16_round_f32") {
+		t.Fatalf("the driver part, whose file the errors name: %s", got)
+	}
+	got := news(moe)
+	for _, want := range []string{
+		"compile=fail smoke=skipped",
+		"[THE FAILED COMPILE — its errors name 2 file(s), none of this part's; the unit's own conversation has them whole]\nsrc/driver/generate_cli.cpp (driver), src/rt/concurrent_main.cpp (shared)",
+		"1 error line(s) naming no file of the mirror",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the moe part, %q missing:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "bf16_round_f32") {
+		t.Fatalf("the moe part was given the driver part's error:\n%s", got)
+	}
+	at0537 := compileErrorsHead + " — …]\ninclude/baloon/kg_kernels.hpp:42:64: error: redefinition of default argument\n" +
+		"cudaError_t bf16_round_f32(float* x, long long n, cudaStream_t s = 0);\n" +
+		"include/baloon/kg_kernels.hpp:41:64: note: previous definition is here\n[header] include/baloon/kg_kernels.hpp\n" +
+		"In file included from /tmp/baloon_integration_whole/hdr_check.cu:1:\n"
+	mirrorVerifyShare(unit, at0537)
+	for _, c := range []string{driver, moe} {
+		if got := news(c); !strings.Contains(got, "include/baloon/kg_kernels.hpp (shared)") || strings.Contains(got, "redefinition") {
+			t.Fatalf("%s, an error in a shared file:\n%s", c, got)
+		}
+	}
+	mirrorVerifyShare(unit, compileErrorsHead+" — …]\n(.text+0x24): undefined reference to `main'\n")
+	if got := news(moe); !strings.Contains(got, "undefined reference to `main'") {
+		t.Fatalf("errors naming no file of the mirror are given whole:\n%s", got)
+	}
+}

@@ -182,7 +182,7 @@ var mirrorVerifyTailRe = regexp.MustCompile(`(?m)^(the \d+ file\(s\) this was ru
 // result, and of the files their commands changed the parts generate_driver, prefill_kernels,
 // session_graphs and spec_controller changed only .einsteinOS/port/*.tsv — generate_driver 22
 // times, src/driver/generate_cli.cpp never.
-func mirrorVerifyPartNews(unitID, conv string, files []string) string {
+func mirrorVerifyPartNews(unitID, conv string, files []string, resolve ...func(string) (string, string)) string {
 	v := mirrorVerifierOf(unitID)
 	if v == nil {
 		return ""
@@ -191,6 +191,11 @@ func mirrorVerifyPartNews(unitID, conv string, files []string) string {
 	kinds := v.kinds
 	v.mu.Unlock()
 	report := mirrorVerifyNews(unitID, conv)
+	if report != "" && len(resolve) > 0 && resolve[0] != nil {
+		if s, ok := compileElsewhere(report, files, resolve[0]); ok {
+			return s
+		}
+	}
 	if report == "" || len(kinds) == 0 {
 		return report
 	}
@@ -284,4 +289,72 @@ func mirrorVerifyShare(unitID, report string) {
 	for _, c := range own {
 		v.heard[c] = v.seq
 	}
+}
+
+const (
+	mirrorVerifyCompileElsewhereFmt = "[THE FAILED COMPILE — its errors name %[1]d file(s), none of this part's; the unit's own conversation has them whole]\n%[2]s\n"
+	mirrorVerifyCompileFileFmt      = "%[1]s (%[2]s)"
+	mirrorVerifyCompileUnnamedFmt   = "%[1]d error line(s) naming no file of the mirror\n"
+	mirrorVerifyCompileShared       = "shared"
+)
+
+var (
+	compileErrorFileRe  = regexp.MustCompile(`^(\S+?):\d+:\d+: (?:fatal )?error:`)
+	compileLinkerFileRe = regexp.MustCompile(`(?:^|\s)(\S+?\.(?:c|cc|cpp|cxx|cu)):\(\.`)
+	compileSectionEndRe = regexp.MustCompile(`\n\[[A-Z]{2,}[A-Z' ]* `)
+)
+
+func compileElsewhere(report string, files []string, resolve func(string) (string, string)) (string, bool) {
+	at := strings.Index(report, compileErrorsHead)
+	if at < 0 {
+		return "", false
+	}
+	block := report[at:]
+	if loc := compileSectionEndRe.FindStringIndex(block[1:]); loc != nil {
+		block = block[:loc[0]+1]
+	}
+	mine := map[string]bool{}
+	for _, f := range files {
+		mine[f] = true
+	}
+	owners := map[string]string{}
+	var order []string
+	unnamed := 0
+	for _, l := range strings.Split(block, "\n") {
+		var p string
+		if m := compileErrorFileRe.FindStringSubmatch(strings.TrimSpace(l)); m != nil {
+			p = m[1]
+		} else if m := compileLinkerFileRe.FindStringSubmatch(l); m != nil {
+			p = m[1]
+		} else if strings.Contains(l, "undefined reference") || strings.Contains(l, "multiple definition of") {
+			unnamed++
+			continue
+		} else {
+			continue
+		}
+		f, owner := resolve(p)
+		if f == "" {
+			unnamed++
+			continue
+		}
+		if mine[f] {
+			return "", false
+		}
+		if _, ok := owners[f]; !ok {
+			order = append(order, f)
+			owners[f] = owner
+		}
+	}
+	if len(order) == 0 {
+		return "", false
+	}
+	var each []string
+	for _, f := range order {
+		each = append(each, fmt.Sprintf(mirrorVerifyCompileFileFmt, f, owners[f]))
+	}
+	out := report[:at] + fmt.Sprintf(mirrorVerifyCompileElsewhereFmt, len(order), strings.Join(each, ", "))
+	if unnamed > 0 {
+		out += fmt.Sprintf(mirrorVerifyCompileUnnamedFmt, unnamed)
+	}
+	return out, true
 }
