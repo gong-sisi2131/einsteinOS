@@ -161,7 +161,7 @@ AutoModelForCausalLM = Qwen3_5MoeForCausalLM
 	if r.Top[0][0][0] != 2 || r.Top[0][1][0] != 3 || len(r.Top[0]) != 5 || r.Top[2][0][0] != 5 {
 		t.Fatalf("first five %v", r.Top)
 	}
-	if fmt.Sprint(evalJudgeHidden) != "[3.5355339059327378 1.4142135623730951]" {
+	if fmt.Sprint(evalJudgeHidden) != "[[3.5355339059327378 1.4142135623730951] [1 5] [0 9]]" {
 		t.Fatalf("hidden-state RMS at the prompt's last position: %v", evalJudgeHidden)
 	}
 }
@@ -242,7 +242,10 @@ func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
 	defer func() { evalTeacherForcedFn = old }()
 	hidden := []float64{0.0123, 0.82, 1.1, 2.4}
 	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
-		evalJudgeHidden = hidden
+		evalJudgeHidden = nil
+		if hidden != nil {
+			evalJudgeHidden = [][]float64{hidden, hidden}
+		}
 		return []int{16, 198}, arch, ""
 	}
 	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 198}, PortHidden: []HiddenValue{{"0", 0.0123}, {"1", 0.83}, {"2", 3.4}, {"3", 2.4}}}

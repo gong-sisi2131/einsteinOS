@@ -65,9 +65,13 @@ with torch.no_grad():
 logits = out.logits[0]
 import math
 hidden = []
-for h in (getattr(out, "hidden_states", None) or []):
-    v = h[0][len(p) - 1].float().tolist()
-    hidden.append(math.sqrt(sum(x * x for x in v) / len(v)))
+states = getattr(out, "hidden_states", None) or []
+for k in range(len(g) if states else 0):
+    at = []
+    for h in states:
+        v = h[0][len(p) - 1 + k].float().tolist()
+        at.append(math.sqrt(sum(x * x for x in v) / len(v)))
+    hidden.append(at)
 argmax, rank, prob, top = [], [], [], []
 for i, row in enumerate(logits[len(p) - 1:].float().tolist()):
     m = max(row)
@@ -106,9 +110,9 @@ func teacherForcedWith(python, modelDir, arch string, prompt, generated []int) (
 		return nil, "", tailText(strings.TrimSpace(out)+" ("+err.Error()+")", 1500)
 	}
 	var res struct {
-		Class  string    `json:"class"`
-		Argmax []int     `json:"argmax"`
-		Hidden []float64 `json:"hidden"`
+		Class  string      `json:"class"`
+		Argmax []int       `json:"argmax"`
+		Hidden [][]float64 `json:"hidden"`
 		judgeRanks
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -132,7 +136,7 @@ type judgeRanks struct {
 
 var evalJudgeRanks *judgeRanks
 
-var evalJudgeHidden []float64
+var evalJudgeHidden [][]float64
 
 // judgeEnvForFn: the judge environment for the model, measured and built (eval_judge.go); a
 // variable for tests.
@@ -396,7 +400,11 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 			text += fmt.Sprintf(gateWrongTokensPortFmt, want[0], rank, len(br.PortLogits), gap, top)
 		}
 		var h string
-		h, evalHiddenAgreed, evalHiddenMeasured = hiddenText(evalJudgeHidden, br.PortHidden)
+		var ref []float64
+		if len(evalJudgeHidden) > 0 {
+			ref = evalJudgeHidden[0]
+		}
+		h, evalHiddenAgreed, evalHiddenMeasured = hiddenText(ref, br.PortHidden)
 		text += h
 	}
 	return "integration_wrong_tokens", text
