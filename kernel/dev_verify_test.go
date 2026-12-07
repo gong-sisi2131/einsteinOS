@@ -414,3 +414,32 @@ func TestTheCompilersErrorIsGivenBeforeTheLinkersWithinTheCap(t *testing.T) {
 		t.Fatalf("%.200q", got)
 	}
 }
+
+// 12/07 the kernel was started with EINSTEINOS_CRASH_DIR=$C and $C unset: its launch log, its
+// crash notes and the judge's wheels went to this machine's own disk and nothing said so.
+func TestTheKernelSaysWhereWhatOutlivesTheMachineIsWritten(t *testing.T) {
+	t.Setenv("EINSTEINOS_CRASH_DIR", "")
+	d, why := crashDirWhy()
+	if d != "" || !strings.Contains(why, "EINSTEINOS_CRASH_DIR is not set") || !strings.Contains(why, "this machine's own disk, which its next rebuild takes away") {
+		t.Fatalf("%q %q", d, why)
+	}
+	gone := filepath.Join(t.TempDir(), "no-such")
+	t.Setenv("EINSTEINOS_CRASH_DIR", gone)
+	if d, why := crashDirWhy(); d != "" || !strings.Contains(why, "is "+fmt.Sprintf("%q", gone)+", which is no directory here") {
+		t.Fatalf("%q %q", d, why)
+	}
+	file := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(file, nil, 0o644)
+	t.Setenv("EINSTEINOS_CRASH_DIR", file)
+	if d, why := crashDirWhy(); d != "" || !strings.Contains(why, "not a directory") {
+		t.Fatalf("a file: %q %q", d, why)
+	}
+	crash := t.TempDir()
+	t.Setenv("EINSTEINOS_CRASH_DIR", crash)
+	if d, why := crashDirWhy(); d != crash || why != "" {
+		t.Fatalf("%q %q", d, why)
+	}
+	if crashDir() != crash {
+		t.Fatal(crashDir())
+	}
+}

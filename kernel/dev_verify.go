@@ -1341,14 +1341,48 @@ const compileErrorRepeatFmt = "(the %[1]d times build.sh's output holds the line
 // down — 12:24 its uptime was 8 minutes — right after a build and before its test.sh had been
 // measured, and the launch log, in /tmp, went with it.
 func crashDir() string {
+	d, _ := crashDirWhy()
+	return d
+}
+
+const (
+	// %[1]s what is written there instead
+	crashDirUnsetFmt = "the kernel writes what outlives this machine to %[1]s on it: EINSTEINOS_CRASH_DIR is not set"
+	// %[1]s the value, %[2]v why, %[3]s what is written there instead
+	crashDirNoDirFmt = "the kernel writes what outlives this machine to %[3]s on it: EINSTEINOS_CRASH_DIR is %[1]q, which is no directory here (%[2]v)"
+	// %[1]s the directory
+	crashDirOKFmt = "what outlives this machine — the launch log of a GPU test, the kernel's note before each test stage, the judge's wheels and pip's cache — is written to %[1]s"
+	// where it all goes with the machine when the variable gives no directory
+	crashDirLocal = "this machine's own disk, which its next rebuild takes away"
+)
+
+// crashDirWhy: crashDir and, when there is none, why — the kernel says it when it starts, so a
+// variable left unset is not read as a machine that needs nothing. 12/07 15:1x the kernel was
+// started with EINSTEINOS_CRASH_DIR=$C and $C unset: its launch log, its crash notes and the
+// judge's wheels went to this machine's own disk, where a2c4a1f8's rebuild at 07:15 had already
+// taken away what 58e31738 had put there, and nothing said so.
+func crashDirWhy() (dir, why string) {
 	d := os.Getenv("EINSTEINOS_CRASH_DIR")
 	if d == "" {
-		return ""
+		return "", fmt.Sprintf(crashDirUnsetFmt, crashDirLocal)
 	}
-	if st, err := os.Stat(d); err != nil || !st.IsDir() {
-		return ""
+	st, err := os.Stat(d)
+	if err != nil || !st.IsDir() {
+		if err == nil {
+			err = fmt.Errorf("not a directory")
+		}
+		return "", fmt.Sprintf(crashDirNoDirFmt, d, err, crashDirLocal)
 	}
-	return d
+	return d, ""
+}
+
+// LogCrashDir: what the kernel writes where, said once as it starts.
+func LogCrashDir() {
+	if d, why := crashDirWhy(); why != "" {
+		log.Printf("crash_dir: %s", why)
+	} else {
+		log.Printf("crash_dir: "+crashDirOKFmt, d)
+	}
 }
 
 // noteCrashStage writes, and syncs, a line saying a unit's test.sh starts, in crashDir.

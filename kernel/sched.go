@@ -274,6 +274,7 @@ func SchedInit() {
 
 	log.Printf("kernel: sched_init done, idle priority=%d bound=%d",
 		initTask.Priority, 2*initTask.Priority)
+	LogCrashDir() // where what outlives this machine is written, or that it is not (dev_verify.go)
 }
 
 func timerTicker() {
