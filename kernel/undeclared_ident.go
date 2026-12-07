@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -39,6 +40,8 @@ const (
 	undeclaredDefFmt = "    %[1]s:%[2]d: %[3]s\n"
 	// %[1]s the conditions
 	undeclaredUnderFmt = "      under %[1]s\n"
+	// %[1]d the line it is written at, %[2]d the line the compiler calls it undeclared at
+	undeclaredAfterFmt = "      line %[1]d of the same file comes after line %[2]d, where the compiler calls it undeclared\n"
 	// %[1]s the name
 	undeclaredNoneFmt = "    no source of the workspace writes %[1]s outside a comment\n"
 )
@@ -147,11 +150,17 @@ func defsOfName(ws, name string) []identDef {
 
 // undeclaredNear: for each name the compiler calls undeclared, where the workspace writes it and
 // what #if stands over it.
+//
+// A name written in the same file as the error, after the line the compiler calls it
+// undeclared at, is said to come after it: 12/07 10:34:41 include/baloon/q35_gdn.hpp:15 failed on
+// GDN_HV in `constexpr int GDN_AB = 2 * GDN_HV;`, and the text gave q35_gdn.hpp:30 as where
+// GDN_HV is written, without saying that line 30 comes after line 15.
 func undeclaredNear(ws, out string) string {
 	names := undeclaredNames(out)
 	if len(names) == 0 {
 		return ""
 	}
+	uses := undeclaredUses(out)
 	var b strings.Builder
 	for i, name := range names {
 		if i == undeclaredNamesMax {
@@ -168,6 +177,9 @@ func undeclaredNear(ws, out string) string {
 				break
 			}
 			b.WriteString(fmt.Sprintf(undeclaredDefFmt, d.file, d.n, truncStr(d.text, 160)))
+			if at, ok := uses[name]; ok && d.n > at.line && (at.file == d.file || strings.HasSuffix(at.file, "/"+d.file)) {
+				b.WriteString(fmt.Sprintf(undeclaredAfterFmt, d.n, at.line))
+			}
 			if len(d.under) > 0 {
 				b.WriteString(fmt.Sprintf(undeclaredUnderFmt, strings.Join(d.under, ", then ")))
 			}
@@ -284,4 +296,28 @@ func undeclaredOnceWritten(unitID, out string) string {
 		return ""
 	}
 	return fmt.Sprintf(undeclaredOnceFmt, b.String())
+}
+
+// undeclaredUseRe: an error line calling a name undeclared, with its file and line.
+var undeclaredUseRe = regexp.MustCompile(`(?m)^\s*(\S+?):(\d+):\d+: error: (?:use of undeclared identifier|unknown type name) '([A-Za-z_][A-Za-z0-9_]*)'`)
+
+type undeclaredUse struct {
+	file string
+	line int
+}
+
+// undeclaredUses: for each name, the file and line of the first error calling it undeclared.
+func undeclaredUses(out string) map[string]undeclaredUse {
+	uses := map[string]undeclaredUse{}
+	for _, m := range undeclaredUseRe.FindAllStringSubmatch(out, -1) {
+		if _, ok := uses[m[3]]; ok {
+			continue
+		}
+		n, err := strconv.Atoi(m[2])
+		if err != nil {
+			continue
+		}
+		uses[m[3]] = undeclaredUse{filepath.ToSlash(m[1]), n}
+	}
+	return uses
 }

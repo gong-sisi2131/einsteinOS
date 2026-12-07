@@ -126,3 +126,23 @@ func TestANameTakenOutOfTheMirrorSinceTheConversationsBeganIsSaid(t *testing.T) 
 		t.Fatal("a unit with no mirror")
 	}
 }
+
+// 12/07 10:34:41 q35_gdn.hpp:15 used GDN_HV, written at q35_gdn.hpp:30, and the text did not say
+// that 30 comes after 15.
+func TestANameWrittenAfterTheLineThatUsesItIsSaidToComeAfter(t *testing.T) {
+	ws := t.TempDir()
+	hdr := strings.Repeat("// pad\n", 14) + "constexpr int GDN_AB = 2 * GDN_HV;\n" + strings.Repeat("// pad\n", 14) + "constexpr int GDN_HV = 32;\n"
+	putTree(t, ws, map[string]string{"include/baloon/q35_gdn.hpp": hdr, "include/baloon/other.hpp": "constexpr int GDN_HV = 32;\n"})
+	got := undeclaredNear(ws, "include/baloon/q35_gdn.hpp:15:28: error: use of undeclared identifier 'GDN_HV'\nconstexpr int GDN_AB = 2 * GDN_HV;\n")
+	if !strings.Contains(got, "    include/baloon/q35_gdn.hpp:30: constexpr int GDN_HV = 32;\n      line 30 of the same file comes after line 15, where the compiler calls it undeclared\n") {
+		t.Fatalf("%s", got)
+	}
+	if strings.Count(got, "comes after") != 1 {
+		t.Fatalf("another file's line was said to come after:\n%s", got)
+	}
+	// the same name written before its use: nothing said
+	putTree(t, ws, map[string]string{"include/baloon/q35_gdn.hpp": "constexpr int GDN_HV = 32;\n" + hdr})
+	if got := undeclaredNear(ws, "include/baloon/q35_gdn.hpp:16:28: error: use of undeclared identifier 'GDN_HV'\n"); strings.Contains(got, "q35_gdn.hpp:1: constexpr int GDN_HV = 32;\n      line") {
+		t.Fatalf("%s", got)
+	}
+}
