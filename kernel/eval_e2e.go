@@ -244,7 +244,8 @@ func e2eGate(br EvalBenchRun) (kind, text string) {
 	case br.Tail == "missing":
 		return "integration_e2e_missing", fmt.Sprintf(gateE2EMissingFmt, br.Bench.File, evalModel())
 	case br.Exit != 0:
-		return "integration_e2e_failed", fmt.Sprintf(gateE2EFailedFmt, br.Bench.File, br.Exit, evalModel(), br.Tail)
+		// where the model's implementation uses a tensor the output names (eval_e2e_tensor.go)
+		return "integration_e2e_failed", fmt.Sprintf(gateE2EFailedFmt, br.Bench.File, br.Exit, evalModel(), br.Tail) + e2eTensorSourceText(br.Tail, evalModel())
 	}
 	return "", ""
 }
