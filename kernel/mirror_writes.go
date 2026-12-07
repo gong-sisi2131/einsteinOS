@@ -340,7 +340,7 @@ func MirrorCommand(conv string, run func() string) string {
 		}
 	}
 	if part := u.part[conv]; part != "" {
-		out += mirrorVerifyPartNews(u.unit, conv, u.partFiles(conv), u.compileFile)
+		out += mirrorVerifyPartNews(u.unit, conv, append(u.partFiles(conv), u.sharedChangedBy(conv)...), u.compileFile)
 	} else {
 		out += mirrorVerifyNews(u.unit, conv)
 	}
@@ -718,6 +718,29 @@ func (u *mirrorUnit) partFiles(conv string) []string {
 		if c == conv && u.named[f] == "" {
 			out = append(out, f)
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// sharedChangedBy: the shared files — those the mirror held when the conversations began — a
+// command of conv changed in this attempt and was not undone. A failed compile or a gate naming
+// one of them is the part's as much as one naming a file the planner gave it — a removal too, as
+// 11/24 the GDN files three parts removed one after another were: 12/07 09:31:07 the
+// compile failed on 20 lines of src/driver/q35_gdn.cu, shared, which the gdn part's
+// conversations 5b1ff658 and 629e63a0 had rewritten (250 lines taken out, 108 put in), and gdn
+// was given only that the errors named a shared file; at 09:47:40 it failed again on
+// `constexpr int GDN_AB = 2 * GDN_HV;`, a line gdn had put into include/baloon/q35_gdn.hpp,
+// shared too, with no source writing GDN_HV. Called with u.mu held.
+func (u *mirrorUnit) sharedChangedBy(conv string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, w := range u.writes {
+		if w.Conv != conv || !u.base[w.File] || seen[w.File] {
+			continue
+		}
+		seen[w.File] = true
+		out = append(out, w.File)
 	}
 	sort.Strings(out)
 	return out

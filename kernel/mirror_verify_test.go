@@ -372,3 +372,52 @@ func TestAFailedCompileGoesWholeOnlyToThePartsWhoseFilesItNames(t *testing.T) {
 		t.Fatalf("errors naming no file of the mirror are given whole:\n%s", got)
 	}
 }
+
+// 12/07 09:31:07 the compile failed on src/driver/q35_gdn.cu, shared, which the gdn part's
+// conversations had rewritten, and gdn was given only that the errors named a shared file: a
+// part whose commands changed a shared file the errors name is given them whole, a part that
+// did not change it only the line of whose files they name.
+func TestAFailedCompileInASharedFileGoesWholeToThePartsThatChangedIt(t *testing.T) {
+	unit := "ucompileshared"
+	dir := t.TempDir()
+	for _, f := range []string{"src/driver/q35_gdn.cu", "include/baloon/q35_gdn.hpp", "src/kernels/gpu/moe_bf16_layer.cu"} {
+		os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(dir, f), []byte("// "+f+"\n"), 0o644)
+	}
+	registerMirrorVerify(unit, func() (bool, string) { return false, "" })
+	t.Cleanup(func() { registerMirrorVerify(unit, nil) })
+	own, gdn, moe := "b54c6bed-fd2e-4f1d", "5b1ff658-0000-0000", "12e11aa1-0000-0000"
+	noteMirrorConv(unit, dir, own, "")
+	noteMirrorConv(unit, dir, gdn, "gdn")
+	noteMirrorConv(unit, dir, moe, "moe")
+	noteMirrorPartFiles(unit, map[string][]string{"moe": {"src/kernels/gpu/moe_bf16_layer.cu"}})
+	u := mirrorUnitNamed(unit)
+	u.mu.Lock()
+	if !u.base["src/driver/q35_gdn.cu"] {
+		u.mu.Unlock()
+		t.Fatal("q35_gdn.cu was in the mirror when the conversations began")
+	}
+	u.writes = append(u.writes, mirrorWrite{File: "src/driver/q35_gdn.cu", Conv: gdn}, mirrorWrite{File: "include/baloon/q35_gdn.hpp", Conv: moe, Removed: true})
+	u.mu.Unlock()
+	news := func(conv string) string {
+		u.mu.Lock()
+		files := append(u.partFiles(conv), u.sharedChangedBy(conv)...)
+		u.mu.Unlock()
+		return mirrorVerifyPartNews(unit, conv, files, u.compileFile)
+	}
+	at0931 := "compile=fail smoke=skipped\n" + compileErrorsHead + " — every 'error:' line of build.sh's whole output]\n" +
+		"src/driver/q35_gdn.cu:1:29: error: unknown type name 'GdnState'\n" +
+		"cudaError_t gdn_state_alloc(GdnState& st) {\n"
+	mirrorVerifyShare(unit, at0931)
+	if got := news(gdn); !strings.Contains(got, "unknown type name 'GdnState'") {
+		t.Fatalf("the gdn part, which rewrote the shared file the errors name:\n%s", got)
+	}
+	if got := news(moe); strings.Contains(got, "GdnState") || !strings.Contains(got, "src/driver/q35_gdn.cu (shared)") {
+		t.Fatalf("the moe part, which did not change it:\n%s", got)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if got := u.sharedChangedBy(moe); len(got) != 1 || got[0] != "include/baloon/q35_gdn.hpp" {
+		t.Fatalf("a shared file a part removed is one it changed: %v", got)
+	}
+}
