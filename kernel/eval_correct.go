@@ -32,12 +32,12 @@ const (
 	gateReferenceImplMissingFmt  = GateReferenceImplMissing + ": %[1]s, the implementation %[2]s/config.json names, could not be run on it here, so what the port generated could not be checked: %[3]s"
 	gateWrongTokensFmt           = "integration_wrong_tokens: given the same prompt and the tokens before it, %[1]s (the implementation the model's config.json names) ranks first another token than the port generated at %[2]d of %[3]d position(s); the first, generated token %[4]d: the port %[5]d, %[1]s %[6]d"
 	gateWrongTokensAtFmt         = "\n  generated token %[1]d: the port %[2]d, the implementation %[3]d"
-	gateWrongTokensPortFmt       = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
-	gateWrongTokensPortAbsentFmt = "\n  generated token 0 in the port's \"logits:\" line: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
-	gateWrongTokensNoPortFmt     = "\n  generated token 0: the runner printed no \"logits: <id>:<logit> …\" line, where its own logits rank the implementation's %[1]d not measured"
-	gateWrongTokensHiddenFmt     = "\n  hidden-state RMS at the prompt's last position: first apart by more than %[1]g%% at %[2]s, the implementation %.4[3]g, the port %[4]s; each, the implementation/the port: %[5]s"
-	gateWrongTokensHiddenSameFmt = "\n  hidden-state RMS at the prompt's last position: within %[1]g%% at each; each, the implementation/the port: %[2]s"
-	gateWrongTokensNoHiddenFmt   = "\n  hidden-state RMS at the prompt's last position: the runner printed no \"hidden: <name>:<rms> …\" line; the implementation's: %[1]s"
+	gateWrongTokensPortFmt       = "\n  generated token %[6]d in the port's \"logits:\" line for it: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
+	gateWrongTokensPortAbsentFmt = "\n  generated token %[4]d in the port's \"logits:\" line for it: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
+	gateWrongTokensNoPortFmt     = "\n  generated token %[2]d: the runner printed %[3]d \"logits: <id>:<logit> …\" line(s), the k-th read as generated token k's, none for it, where its own logits rank the implementation's %[1]d not measured"
+	gateWrongTokensHiddenFmt     = "\n  hidden-state RMS at the position generated token %[6]d is ranked from: first apart by more than %[1]g%% at %[2]s, the implementation %.4[3]g, the port %[4]s; each, the implementation/the port: %[5]s"
+	gateWrongTokensHiddenSameFmt = "\n  hidden-state RMS at the position generated token %[3]d is ranked from: within %[1]g%% at each; each, the implementation/the port: %[2]s"
+	gateWrongTokensNoHiddenFmt   = "\n  hidden-state RMS at the position generated token %[2]d is ranked from: the runner printed %[3]d \"hidden: <name>:<rms> …\" line(s), the k-th read as generated token k's, none for it; the implementation's: %[1]s"
 	gateWrongTokensRankFmt       = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
 	evalCorrectScriptName        = "einsteinos_teacher_forced.py"
 	evalCorrectUnavailableMarker = "unavailable:"
@@ -279,7 +279,7 @@ func hiddenNames(n int) []string {
 	return names
 }
 
-func hiddenText(ref []float64, port []HiddenValue) (text string, agreed int, measured bool) {
+func hiddenText(ref []float64, port []HiddenValue, k, lines int) (text string, agreed int, measured bool) {
 	if len(ref) == 0 {
 		return "", 0, false
 	}
@@ -289,7 +289,7 @@ func hiddenText(ref []float64, port []HiddenValue) (text string, agreed int, mea
 		for i, r := range ref {
 			each = append(each, fmt.Sprintf("%s:%.4g", names[i], r))
 		}
-		return fmt.Sprintf(gateWrongTokensNoHiddenFmt, strings.Join(each, " ")), 0, false
+		return fmt.Sprintf(gateWrongTokensNoHiddenFmt, strings.Join(each, " "), k, lines), 0, false
 	}
 	got := map[string]float64{}
 	for _, p := range port {
@@ -313,13 +313,13 @@ func hiddenText(ref []float64, port []HiddenValue) (text string, agreed int, mea
 		}
 	}
 	if apart < 0 {
-		return fmt.Sprintf(gateWrongTokensHiddenSameFmt, hiddenApartShare*100, strings.Join(each, " ")), len(ref), true
+		return fmt.Sprintf(gateWrongTokensHiddenSameFmt, hiddenApartShare*100, strings.Join(each, " "), k), len(ref), true
 	}
 	ps := "none"
 	if p, ok := got[names[apart]]; ok {
 		ps = fmt.Sprintf("%.4g", p)
 	}
-	return fmt.Sprintf(gateWrongTokensHiddenFmt, hiddenApartShare*100, names[apart], ref[apart], ps, strings.Join(each, " ")), apart, true
+	return fmt.Sprintf(gateWrongTokensHiddenFmt, hiddenApartShare*100, names[apart], ref[apart], ps, strings.Join(each, " "), k), apart, true
 }
 
 func portRank(logits [][2]float64, want int) (rank int, gap float64, top int) {
@@ -388,24 +388,37 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 			text += fmt.Sprintf(gateWrongTokensRankFmt, br.GeneratedIDs[i], r.Rank[i], r.Prob[i], strings.Join(five, ", "))
 		}
 	}
-	if first == 0 {
-		rank, gap, top := portRank(br.PortLogits, want[0])
-		evalPortRank, evalPortGap = rank, gap
-		switch {
-		case rank == 0:
-			text += fmt.Sprintf(gateWrongTokensNoPortFmt, want[0])
-		case gap < 0:
-			text += fmt.Sprintf(gateWrongTokensPortAbsentFmt, want[0], len(br.PortLogits), top)
-		default:
-			text += fmt.Sprintf(gateWrongTokensPortFmt, want[0], rank, len(br.PortLogits), gap, top)
-		}
-		var h string
-		var ref []float64
-		if len(evalJudgeHidden) > 0 {
-			ref = evalJudgeHidden[0]
-		}
-		h, evalHiddenAgreed, evalHiddenMeasured = hiddenText(ref, br.PortHidden)
-		text += h
+	logitsBy, hiddenBy := br.PortLogitsBy, br.PortHiddenBy
+	if len(logitsBy) == 0 && len(br.PortLogits) > 0 {
+		logitsBy = [][][2]float64{br.PortLogits}
 	}
+	if len(hiddenBy) == 0 && len(br.PortHidden) > 0 {
+		hiddenBy = [][]HiddenValue{br.PortHidden}
+	}
+	var logits [][2]float64
+	if first < len(logitsBy) {
+		logits = logitsBy[first]
+	}
+	rank, gap, top := portRank(logits, want[first])
+	evalPortRank, evalPortGap = rank, gap
+	switch {
+	case rank == 0:
+		text += fmt.Sprintf(gateWrongTokensNoPortFmt, want[first], first, len(logitsBy))
+	case gap < 0:
+		text += fmt.Sprintf(gateWrongTokensPortAbsentFmt, want[first], len(logits), top, first)
+	default:
+		text += fmt.Sprintf(gateWrongTokensPortFmt, want[first], rank, len(logits), gap, top, first)
+	}
+	var ref []float64
+	if first < len(evalJudgeHidden) {
+		ref = evalJudgeHidden[first]
+	}
+	var hidden []HiddenValue
+	if first < len(hiddenBy) {
+		hidden = hiddenBy[first]
+	}
+	var h string
+	h, evalHiddenAgreed, evalHiddenMeasured = hiddenText(ref, hidden, first, len(hiddenBy))
+	text += h
 	return "integration_wrong_tokens", text
 }

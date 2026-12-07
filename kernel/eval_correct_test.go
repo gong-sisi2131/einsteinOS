@@ -216,7 +216,7 @@ func TestThePortsOwnLogitsAreReadAtTheFirstGeneratedToken(t *testing.T) {
 	}
 	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198, 16, 198}, PortLogits: [][2]float64{{198, 12.5}, {220, 3}, {16, 11.25}}}
 	_, txt := evalCorrectGate(br, model)
-	if !strings.Contains(txt, "generated token 0 in the port's \"logits:\" line: the implementation's 16 ranked 2 of 3, 1.25 below the port's first, 198") || evalPortRank != 2 || evalPortGap != 1.25 {
+	if !strings.Contains(txt, "generated token 0 in the port's \"logits:\" line for it: the implementation's 16 ranked 2 of 3, 1.25 below the port's first, 198") || evalPortRank != 2 || evalPortGap != 1.25 {
 		t.Fatalf("rank %d gap %v:\n%s", evalPortRank, evalPortGap, txt)
 	}
 	br.PortLogits = [][2]float64{{198, 12.5}, {220, 3}}
@@ -224,12 +224,12 @@ func TestThePortsOwnLogitsAreReadAtTheFirstGeneratedToken(t *testing.T) {
 		t.Fatalf("absent, rank %d gap %v:\n%s", evalPortRank, evalPortGap, txt)
 	}
 	br.PortLogits = nil
-	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the runner printed no \"logits: <id>:<logit> …\" line, where its own logits rank the implementation's 16 not measured") || evalPortRank != 0 {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "generated token 0: the runner printed 0 \"logits: <id>:<logit> …\" line(s), the k-th read as generated token k's, none for it, where its own logits rank the implementation's 16 not measured") || evalPortRank != 0 {
 		t.Fatalf("no line:\n%s", txt)
 	}
 	br.GeneratedIDs = []int{16, 16, 198}
 	br.PortLogits = [][2]float64{{16, 12.5}}
-	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "\"logits:\"") || evalPortRank != 0 {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "generated token 1: the runner printed 1 \"logits:") || evalPortRank != 0 {
 		t.Fatalf("generated token 0 agreeing:\n%s", txt)
 	}
 }
@@ -266,7 +266,7 @@ func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
 		t.Fatalf("by name, agreed %d:\n%s", evalHiddenAgreed, txt)
 	}
 	br.PortHidden = nil
-	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "the runner printed no \"hidden: <name>:<rms> …\" line; the implementation's: embed:0.0123 layer0.out:0.82 layer1.out:1.1 norm.out:2.4") || evalHiddenMeasured {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "hidden-state RMS at the position generated token 0 is ranked from: the runner printed 0 \"hidden: <name>:<rms> …\" line(s), the k-th read as generated token k's, none for it; the implementation's: embed:0.0123 layer0.out:0.82 layer1.out:1.1 norm.out:2.4") || evalHiddenMeasured {
 		t.Fatalf("no line:\n%s", txt)
 	}
 	hidden = nil
@@ -275,7 +275,7 @@ func TestTheFirstHiddenStateApartFromTheImplementationsIsGiven(t *testing.T) {
 	}
 	hidden = []float64{0.0123}
 	br.GeneratedIDs = []int{16, 16}
-	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "hidden-state") {
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "hidden-state RMS at the position generated token 1 is ranked from") {
 		t.Fatalf("generated token 0 agreeing:\n%s", txt)
 	}
 }
@@ -284,5 +284,32 @@ func TestTheImplementationsHiddenStatesAreNamed(t *testing.T) {
 	n := hiddenNames(41)
 	if n[0] != "embed" || n[1] != "layer0.out" || n[39] != "layer38.out" || n[40] != "norm.out" {
 		t.Fatalf("names: %v", n)
+	}
+}
+
+func TestTheFirstGeneratedTokenThatDiffersIsWhereThePortsLinesAreRead(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "Qwen3.6-35B-A3B")
+	os.MkdirAll(model, 0o755)
+	os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
+	old := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = old }()
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		evalJudgeHidden = [][]float64{{0.0115, 0.03248, 2.341}, {0.02, 0.05, 2.2}, {0.03, 0.06, 2.1}}
+		return []int{16, 17, 13}, arch, ""
+	}
+	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{16, 16, 13},
+		PortLogitsBy: [][][2]float64{{{16, 12.5}, {198, 10}}, {{16, 11}, {13, 10.9}, {17, 10.5}}},
+		PortHiddenBy: [][]HiddenValue{{{"embed", 0.0115}, {"layer0.out", 0.03248}, {"norm.out", 2.341}}, {{"embed", 0.02}, {"layer0.out", 0.07}, {"norm.out", 2.2}}}}
+	_, txt := evalCorrectGate(br, model)
+	for _, want := range []string{
+		"generated token 1 in the port's \"logits:\" line for it: the implementation's 17 ranked 3 of 3, 0.5 below the port's first, 16",
+		"hidden-state RMS at the position generated token 1 is ranked from: first apart by more than 2% at layer0.out, the implementation 0.05, the port 0.07",
+	} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("%q missing:\n%s", want, txt)
+		}
+	}
+	if evalPortRank != 3 || evalHiddenAgreed != 1 || !evalHiddenMeasured {
+		t.Fatalf("rank %d agreed %d", evalPortRank, evalHiddenAgreed)
 	}
 }
