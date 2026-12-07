@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,5 +277,55 @@ int main(void){ puts("prompt: 248044"); printf("logits: %d:%.3f %d:%.3f\n", 198,
 	}
 	if strings.Join(got, "|") != "prompt: 248044|logits: 198:12.500 16:11.250|hidden: 0:0.0123 1:0.8125|generated: 198 16" {
 		t.Fatalf("lines: %q", got)
+	}
+}
+
+// TestTheProbeRecordsWhenEachTokenLineWasWritten: each "out" line comes with the time the
+// process wrote it, so the time between two token lines is measured; 12/07 05:54:38 no time of
+// any token line was recorded and the rate took in the 66.97 GiB the runner loaded first.
+func TestTheProbeRecordsWhenEachTokenLineWasWritten(t *testing.T) {
+	withProbeDir(t)
+	dir := t.TempDir()
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler")
+	}
+	lib, err := launchProbeLib()
+	if err != nil {
+		t.Fatalf("launchProbeLib: %v", err)
+	}
+	c := filepath.Join(dir, "c.c")
+	os.WriteFile(c, []byte(`#include <stdio.h>
+#include <unistd.h>
+int main(void){ printf("logits: 1:2.5\n"); fflush(stdout); usleep(200000); printf("logits: 3:1.5\n"); return 0; }`), 0o644)
+	prog := filepath.Join(dir, "tok")
+	if out, err := exec.Command("cc", "-O2", "-o", prog, c).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", err, out)
+	}
+	logPath := filepath.Join(dir, "launch.log")
+	if out, err := exec.Command("bash", "-c", launchProbeEnv(lib, logPath)+shq(prog)).CombinedOutput(); err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	pl := readProbeLog(logPath)
+	for pid, lines := range pl.Out {
+		at := pl.OutAt[pid]
+		if len(lines) != 2 || len(at) != 2 {
+			t.Fatalf("lines %q at %v", lines, at)
+		}
+		if d := at[1] - at[0]; d < 150_000_000 || d > 5_000_000_000 {
+			t.Fatalf("the two lines were written %d ns apart, the program slept 200 ms between them", d)
+		}
+		return
+	}
+	t.Fatalf("no token line recorded: %+v", pl)
+}
+
+// TestAnOutLineTakesTheTimeOfTheAtLineBeforeIt: an "at" line gives its time to the next "out"
+// line of its pid; an "out" line no "at" line came before has 0.
+func TestAnOutLineTakesTheTimeOfTheAtLineBeforeIt(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "l")
+	os.WriteFile(p, []byte("at\t42\t1000\nat\t7\t5\nout\t42\tlogits: 1:2\nout\t42\tlogits: 2:3\nout\t7\tgenerated: 9\n"), 0o644)
+	pl := readProbeLog(p)
+	if fmt.Sprint(pl.OutAt[42]) != "[1000 0]" || fmt.Sprint(pl.OutAt[7]) != "[5]" || len(pl.Out[42]) != 2 {
+		t.Fatalf("%+v", pl)
 	}
 }

@@ -100,8 +100,11 @@ type probeLog struct {
 	Loaded   map[int]string // pid → executable the probe was loaded into
 	Launches []probeLaunch
 	Devices  []string // device nodes processes held open right after a launch returned
-	// Out: the "prompt:" and "generated:" lines each process wrote to its stdout or stderr
-	Out map[int][]string
+	// Out: the "prompt:" and "generated:" lines each process wrote to its stdout or stderr;
+	// OutAt: when it wrote each (CLOCK_MONOTONIC nanoseconds, the probe's "at" line before it),
+	// index for index with Out, 0 for a line no "at" line came before
+	Out   map[int][]string
+	OutAt map[int][]int64
 	// Code: the code files (.py, .pyc, shared objects) each process opened to read
 	Code map[int][]string
 	// Read, Wrote, Listed: with EINSTEINOS_PROBE_FILES=1, the files the processes opened to
@@ -111,7 +114,7 @@ type probeLog struct {
 
 // readProbeLog parses the probe's log file; a missing file is an empty log.
 func readProbeLog(path string) probeLog {
-	pl := probeLog{Loaded: map[int]string{}, Out: map[int][]string{}, Code: map[int][]string{}, Read: map[string]bool{}, Wrote: map[string]bool{}, Listed: map[string]bool{}}
+	pl := probeLog{Loaded: map[int]string{}, Out: map[int][]string{}, OutAt: map[int][]int64{}, Code: map[int][]string{}, Read: map[string]bool{}, Wrote: map[string]bool{}, Listed: map[string]bool{}}
 	f, err := os.Open(path)
 	if err != nil {
 		return pl
@@ -119,7 +122,16 @@ func readProbeLog(path string) probeLog {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	at := map[int]int64{} // pid → the time of the "at" line just before its next "out" line
 	for sc.Scan() {
+		if o := strings.SplitN(sc.Text(), "\t", 3); len(o) == 3 && o[0] == "at" {
+			pid, err1 := strconv.Atoi(o[1])
+			ns, err2 := strconv.ParseInt(o[2], 10, 64)
+			if err1 == nil && err2 == nil {
+				at[pid] = ns
+			}
+			continue
+		}
 		if o := strings.SplitN(sc.Text(), "\t", 3); len(o) == 3 && (o[0] == "rd" || o[0] == "wr" || o[0] == "dir") {
 			p := filepath.Clean(o[2])
 			switch o[0] {
@@ -136,6 +148,8 @@ func readProbeLog(path string) probeLog {
 			if pid, err := strconv.Atoi(o[1]); err == nil {
 				if o[0] == "out" {
 					pl.Out[pid] = append(pl.Out[pid], o[2])
+					pl.OutAt[pid] = append(pl.OutAt[pid], at[pid])
+					delete(at, pid)
 				} else {
 					pl.Code[pid] = append(pl.Code[pid], o[2])
 				}

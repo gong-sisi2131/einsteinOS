@@ -6,6 +6,8 @@
 //   load    <pid> <exe>
 //   launch  <pid> <api> <addr> <object base> <object path> <symbol or ->
 //   device  <pid> <path>   (a /dev node the process holds open right after a launch returned)
+//   at      <pid> <ns>     (CLOCK_MONOTONIC when the process wrote the out line that follows it,
+//                           written with it in one write, so the two lines are always adjacent)
 //   out     <pid> <line>   (a "prompt:" or "generated:" line the process wrote to its stdout or stderr)
 //   code    <pid> <path>   (a code file the process opened to read: .py, .pyc, a shared object)
 //   rd      <pid> <path>   (with EINSTEINOS_PROBE_FILES=1: a file the process opened to read)
@@ -28,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef int probe_err_t;
@@ -208,8 +211,15 @@ static int probe_token_line(const char *s, size_t n) {
 static void probe_out_line(const char *s, size_t n) {
   if (n && s[n - 1] == '\r') n--;
   if (!probe_token_line(s, n)) return;
-  char head[64];
-  int h = snprintf(head, sizeof head, "out\t%d\t", (int)getpid());
+  // when the line was written: 12/07 05:54:38 the kernel's rate of build/gen_run12 was its 8
+  // generated tokens over the 13.7 s the process was seen running, the 66.97 GiB of the model
+  // it read among them, and no time of any token line was recorded to take the loading out
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  char head[128];
+  int pid = (int)getpid();
+  int h = snprintf(head, sizeof head, "at\t%d\t%lld\nout\t%d\t", pid,
+                   (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec, pid);
   char *line = malloc((size_t)h + n + 2);
   if (!line) return;
   memcpy(line, head, (size_t)h);
