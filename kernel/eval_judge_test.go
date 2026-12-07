@@ -335,3 +335,35 @@ func TestTheJudgeRunsWithoutTheMachinesPythonPath(t *testing.T) {
 		t.Fatalf("PYTHONPATH reached:\n%s", strings.Join(leaked, "\n"))
 	}
 }
+
+// 12/07 a2c4a1f8, deployed after 58e31738 went down, had no judge wheel and could not fetch
+// transformers': the wheel directory is on the disk that outlives the machine, and a file
+// fetched once is kept there.
+func TestTheJudgesWheelsAreKeptOnTheDiskThatOutlivesTheMachine(t *testing.T) {
+	crash := t.TempDir()
+	t.Setenv("EINSTEINOS_CRASH_DIR", crash)
+	if d := judgeWheelDir(); d != filepath.Join(crash, "judge_wheels") {
+		t.Fatalf("%q", d)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("PK-fetched")) }))
+	u := srv.URL + "/packages/transformers-9.9.8-py3-none-any.whl"
+	if b, err := judgeGet(u); err != nil || string(b) != "PK-fetched" {
+		t.Fatalf("%q %v", b, err)
+	}
+	srv.Close()
+	if b, err := judgeGet(u); err != nil || string(b) != "PK-fetched" {
+		t.Fatalf("the fetched file was not kept: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(crash, "judge_wheels", "transformers-9.9.8-py3-none-any.whl")); err != nil {
+		t.Fatal(err)
+	}
+	// an index's answer changes with each release: not kept
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) }))
+	defer srv.Close()
+	if _, err := judgeGet(srv.URL + "/pypi/transformers/json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(crash, "judge_wheels", "transformers.json")); err == nil {
+		t.Fatal("an index's answer was kept")
+	}
+}

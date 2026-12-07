@@ -66,7 +66,18 @@ func modelType(modelDir string) string {
 // index) may be put by hand when this machine cannot fetch it — read instead of the network,
 // and given to pip as --find-links. 11/22 16:58:29 transformers-4.57.6's wheel ended in EOF
 // through the proxy, and the judge had no other way to it.
-func judgeWheelDir() string { return filepath.Join(judgeHome(), "wheels") }
+//
+// On a disk that outlives the machine when there is one (EINSTEINOS_CRASH_DIR, crashDir), so what
+// was put there or fetched once is there for the machine rebuilt or another one: 12/07 a2c4a1f8,
+// deployed after 58e31738 went down at 07:15, had no judge environment and no wheel, its
+// download of transformers-4.55.1's ended in a timeout and an EOF, and the judge built on
+// 58e31738 was gone with that machine's /root.
+func judgeWheelDir() string {
+	if d := crashDir(); d != "" {
+		return filepath.Join(d, "judge_wheels")
+	}
+	return filepath.Join(judgeHome(), "wheels")
+}
 
 // judgeLocalName: the name a fetched URL is kept under in judgeWheelDir.
 func judgeLocalName(u string) string {
@@ -90,6 +101,12 @@ func judgeGet(u string) ([]byte, error) {
 	b, err := judgeFetch(u)
 	if err != nil {
 		return nil, fmt.Errorf(judgeGetFailedFmt, err, local)
+	}
+	// a wheel — a release's file, the same at every fetch, unlike an index's answer — is kept on
+	// the disk that outlives the machine, so it is not fetched again
+	if crashDir() != "" && strings.HasSuffix(local, ".whl") && os.MkdirAll(filepath.Dir(local), 0o755) == nil {
+		os.WriteFile(local+".part", b, 0o644)
+		os.Rename(local+".part", local)
 	}
 	return b, nil
 }
