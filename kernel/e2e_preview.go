@@ -104,6 +104,12 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	if !strings.Contains(measured, "measured by the kernel") && !strings.Contains(measured, "the evaluation would fail") {
 		measured += "no rate measured"
 	}
+	// whether what it generated is the model's: the evaluation's last gates, run on the tokens
+	// measured here. 12/07 05:54:38 build/gen_run12 generated 8 tokens at a rate the kernel
+	// measured, and no text said whether one of them was what the model's implementation generates
+	if strings.Contains(measured, "measured by the kernel") {
+		measured += e2ePreviewTokens(br)
+	}
 	// whether the port's counterpart of the reference's rate program ran at all, as the evaluation
 	// says it (eval_integration.go): 12/03 05:55:01 the run's text, cut at 1500 bytes, ended in the
 	// third of its processes, and said nothing of src/driver/generate_cli.cpp
@@ -115,4 +121,27 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	gates := strings.Join(res.Gates, ", ")
 	log.Printf(e2ePreviewLogFmt, unitID, gates, measured)
 	return fmt.Sprintf(e2ePreviewTextFmt, gates, measured)
+}
+
+const (
+	// %[1]d the tokens, %[2]s the model's implementation
+	e2ePreviewTokensAgreeFmt = "\nthe %[1]d generated token(s) are those the model's implementation generates (%[2]s)"
+	// %[1]s the gate, %[2]s its text
+	e2ePreviewTokensGateFmt = "\nthe generated tokens, as the evaluation will judge them — %[1]s: %[2]s"
+)
+
+// e2ePreviewTokens: the evaluation's judgment of the tokens the run generated — that it printed
+// them and that they are what the model's implementation generates.
+func e2ePreviewTokens(br EvalBenchRun) string {
+	if k, t := e2eTokensGate(br); k != "" {
+		return fmt.Sprintf(e2ePreviewTokensGateFmt, k, t)
+	}
+	if k, t := evalCorrectGate(br, evalModel()); k != "" {
+		return fmt.Sprintf(e2ePreviewTokensGateFmt, k, t)
+	}
+	arch := modelArchitecture(evalModel())
+	if arch == "" {
+		arch = "AutoModelForCausalLM"
+	}
+	return fmt.Sprintf(e2ePreviewTokensAgreeFmt, len(br.GeneratedIDs), arch)
 }

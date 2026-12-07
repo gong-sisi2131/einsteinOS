@@ -15,6 +15,9 @@ func TestTheEndToEndRunIsMeasuredWhileOnlyThePortsBookkeepingFails(t *testing.T)
 	RegisterIntegrationEval("uint", func(string, []EvalBench) (string, string) { return "", "" })
 	defer UnregisterIntegrationEval("uint")
 	runs := 0
+	oldJudge := evalTeacherForcedFn
+	evalTeacherForcedFn = func(_, arch string, _, g []int) ([]int, string, string) { return g, arch, "" }
+	defer func() { evalTeacherForcedFn = oldJudge }()
 	old := e2ePreviewRun
 	e2ePreviewRun = func(ws, unitID string) EvalBenchRun {
 		runs++
@@ -158,5 +161,38 @@ func TestWhereTheBuildPutTheRateProgramsCounterpartIsSaid(t *testing.T) {
 	}
 	if got := rateBuiltText(ws, progs, ProcTrace{}); got != "\nsrc/driver/generate_cli.cpp, the rate program's counterpart, was compiled by no process of build.sh" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// 12/07 05:54:38 build/gen_run12 generated 8 tokens at a measured rate while kernel_unported
+// failed, and no text said whether they were the model's: the evaluation's token gates are run
+// on them and said.
+func TestTheEndToEndRunMeasuredWhileAGateFailsSaysWhetherItsTokensAreTheModels(t *testing.T) {
+	RegisterIntegrationEval("uint", func(string, []EvalBench) (string, string) { return "", "" })
+	defer UnregisterIntegrationEval("uint")
+	oldJudge := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = oldJudge }()
+	old := e2ePreviewRun
+	defer func() { e2ePreviewRun = old }()
+	e2ePreviewRun = func(ws, unitID string) EvalBenchRun {
+		return EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: 4, Unit: "tok/s"}}, PromptIDs: []int{248044}, GeneratedIDs: []int{13, 220, 16},
+			ModelBytes: 72 << 30, Loaders: []E2ELoader{{PID: 1, TookBytes: 72 << 30}}}
+	}
+	res := VerifyResult{Compile: "pass", Smoke: "pass", Gates: []string{"kernel_unported"}}
+	for _, c := range []struct {
+		want []int
+		says string
+	}{
+		{[]int{17, 220, 16}, "the generated tokens, as the evaluation will judge them — integration_wrong_tokens: "},
+		{[]int{13, 220, 16}, "the 3 generated token(s) are those the model's implementation generates"},
+	} {
+		want := c.want
+		evalTeacherForcedFn = func(_, arch string, _, g []int) ([]int, string, string) { return want, arch, "" }
+		e2ePreviewMu.Lock()
+		delete(e2ePreviewLast, "uint")
+		e2ePreviewMu.Unlock()
+		if got := e2ePreview(t.TempDir(), "uint", res); !strings.Contains(got, c.says) {
+			t.Fatalf("missing %q in %q", c.says, got)
+		}
 	}
 }
