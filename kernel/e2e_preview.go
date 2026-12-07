@@ -82,6 +82,9 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	for _, m := range br.Metrics {
 		if m.Label == e2eMeasuredLabel {
 			measured += fmt.Sprintf(e2ePreviewRateFmt, m.Value, m.Unit, len(br.PromptIDs), len(br.GeneratedIDs))
+			if br.RateHow != "" {
+				measured += ", " + br.RateHow
+			}
 		}
 	}
 	if !strings.Contains(measured, "measured by the kernel") {

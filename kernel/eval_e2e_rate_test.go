@@ -154,3 +154,47 @@ func TestEachLogitsAndHiddenLineIsReadAsItsGeneratedTokens(t *testing.T) {
 		t.Fatalf("the first line: %v", l)
 	}
 }
+
+// 12/07 05:54:38 the kernel's rate of build/gen_run12 was 0.584 tok/s: 8 tokens over the 13.7 s
+// its process ran, the loading of 66.97 GiB among them. With the times of the runner's token
+// lines the rate is the tokens after its first per-token line over the time to its last.
+func TestTheRateIsMeasuredBetweenTheRunnersTokenLines(t *testing.T) {
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	br := EvalBenchRun{Bench: EvalBench{File: "e2e.sh"}, GeneratedIDs: make([]int, 8),
+		Loaders:  []E2ELoader{{PID: 2, Exe: "/ws/build/gen_run12", Port: true, Weights: 26, PortKernels: []string{"gdn_rec_kernel"}, Seconds: 13.7}},
+		TokensBy: map[int][]string{2: {"prompt: 248044", "logits: 17:3.1", "logits: 16:2", "logits: 16:2", "logits: 16:2", "logits: 16:2", "logits: 16:2", "logits: 16:2", "logits: 16:2", "generated: 1 2 3 4 5 6 7 8"}},
+		TokensAt: map[int][]int64{2: {1e9, 12e9, 12.5e9, 13e9, 13.5e9, 14e9, 14.5e9, 15e9, 15.5e9, 15.6e9}}}
+	m, why := e2eMeasureRate(br, perUnit)
+	if why != "" || m.Value != 2 {
+		t.Fatalf("7 tokens after the first logits line over 3.5 s: %+v %q", m, why)
+	}
+	how := e2eRateHow(br, perUnit)
+	for _, w := range []string{`"logits:" line (8 lines, 7 token(s) generated after the first)`, "over the 3.5 s", "seen running 13.7 s"} {
+		if !strings.Contains(how, w) {
+			t.Fatalf("missing %q in %q", w, how)
+		}
+	}
+	// "generated:" lines one per token: their ids after the first line
+	br.TokensBy[2] = []string{"generated: 5", "generated: 6 7", "generated: 8"}
+	br.TokensAt[2] = []int64{10e9, 11e9, 12e9}
+	if m, _ := e2eMeasureRate(br, perUnit); m.Value != 1.5 {
+		t.Fatalf("3 ids after the first generated line over 2 s: %+v", m)
+	}
+}
+
+// Without two token lines of one kind with times the rate stays the tokens over the process's
+// time, and says that its loading is among it.
+func TestARateWithoutTimedTokenLinesSaysTheLoadingIsInIt(t *testing.T) {
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	br := EvalBenchRun{Bench: EvalBench{File: "e2e.sh"}, GeneratedIDs: make([]int, 8),
+		Loaders:  []E2ELoader{{PID: 2, Exe: "/ws/build/gen_run12", Port: true, Weights: 26, PortKernels: []string{"gdn_rec_kernel"}, Seconds: 13.7}},
+		TokensBy: map[int][]string{2: {"logits: 17:3.1", "generated: 1 2 3 4 5 6 7 8"}},
+		TokensAt: map[int][]int64{2: {12e9, 15e9}}}
+	m, _ := e2eMeasureRate(br, perUnit)
+	if m.Value < 0.58 || m.Value > 0.59 {
+		t.Fatalf("8 tokens over 13.7 s: %+v", m)
+	}
+	if how := e2eRateHow(br, perUnit); !strings.Contains(how, "its loading of the model among them") || !strings.Contains(how, "2 token line(s) with a time") {
+		t.Fatalf("%q", how)
+	}
+}

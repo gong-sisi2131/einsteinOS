@@ -115,11 +115,95 @@ func e2eMeasureRate(br EvalBenchRun, perUnit map[string][]string) (Metric, strin
 	case len(br.GeneratedIDs) == 0:
 		return Metric{}, e2eRateNoTokensWhy
 	}
+	if n, span, _ := e2eTokenSpan(br, r.PID); n > 0 && span > 0 {
+		return Metric{Label: e2eMeasuredLabel, Value: float64(n) / span, Unit: "tok/s", Better: "higher"}, ""
+	}
 	secs := r.Seconds
 	if secs <= 0 {
 		secs = procWatchTick.Seconds() // seen once: it ran for less than one tick
 	}
 	return Metric{Label: e2eMeasuredLabel, Value: float64(len(br.GeneratedIDs)) / secs, Unit: "tok/s", Better: "higher"}, ""
+}
+
+// The rate is measured between the runner's token lines, not over the life of its process.
+// 12/07 05:54:38 the kernel's rate of build/gen_run12 was 0.584 tok/s: its 8 generated tokens
+// over the 13.7 s the process was seen running, the 66.97 GiB of the model it read in that time
+// among them — a measure of the loading more than of the generating.
+
+// e2eTokenKinds: the token lines a runner prints a line of per generated token, in the order
+// they are taken: "logits:" and "hidden:" lines are read the k-th as generated token k's
+// (eval_e2e.go), a "generated:" line as the ids it holds
+var e2eTokenKinds = []string{"logits", "hidden", "generated"}
+
+// e2eTokenSpan: of the kind of token line the runner pid wrote most often with a time (at least
+// two), the tokens generated after its first such line and the seconds from that line to its
+// last, and the kind; 0 when no kind has two lines with times.
+func e2eTokenSpan(br EvalBenchRun, pid int) (tokens int, seconds float64, kind string) {
+	lines, at := br.TokensBy[pid], br.TokensAt[pid]
+	best := 0
+	for _, k := range e2eTokenKinds {
+		var ts []int64
+		var ns []int
+		for i, l := range lines {
+			if i >= len(at) || at[i] <= 0 {
+				continue
+			}
+			head := strings.TrimSpace(strings.SplitN(l, ":", 2)[0])
+			if head != k || !strings.Contains(l, ":") {
+				continue
+			}
+			n := 1
+			if k == "generated" {
+				_, gen := e2eTokens(l)
+				n = len(gen)
+			}
+			ts = append(ts, at[i])
+			ns = append(ns, n)
+		}
+		if len(ts) < 2 || len(ts) <= best {
+			continue
+		}
+		after := 0
+		for _, n := range ns[1:] {
+			after += n
+		}
+		if span := float64(ts[len(ts)-1]-ts[0]) / 1e9; after > 0 && span > 0 {
+			best, tokens, seconds, kind = len(ts), after, span, k
+		}
+	}
+	return tokens, seconds, kind
+}
+
+const (
+	// %[1]d tokens, %[2]s seconds, %[3]s the kind of line, %[4]d lines, %[5]s the process's time
+	e2eRateSpanFmt = "over the %[2]s between the runner's first and last \"%[3]s:\" line (%[4]d lines, %[1]d token(s) generated after the first); its process was seen running %[5]s"
+	// %[1]d tokens, %[2]s seconds, %[3]s how many timed token lines it wrote
+	e2eRateLifeFmt = "over the %[2]s its process was seen running, its loading of the model among them — it wrote %[3]s, fewer than 2 of one kind, so no time between its tokens was measured"
+)
+
+// e2eRateHow: over what time the kernel's rate was measured.
+func e2eRateHow(br EvalBenchRun, perUnit map[string][]string) string {
+	r, ok := e2eRunner(br, perUnit)
+	if !ok {
+		return ""
+	}
+	life := fmt.Sprintf("%.3g s", r.Seconds)
+	if n, span, kind := e2eTokenSpan(br, r.PID); n > 0 {
+		lines := 0
+		for i, l := range br.TokensBy[r.PID] {
+			if i < len(br.TokensAt[r.PID]) && br.TokensAt[r.PID][i] > 0 && strings.TrimSpace(strings.SplitN(l, ":", 2)[0]) == kind {
+				lines++
+			}
+		}
+		return fmt.Sprintf(e2eRateSpanFmt, n, fmt.Sprintf("%.3g s", span), kind, lines, life)
+	}
+	timed := 0
+	for _, t := range br.TokensAt[r.PID] {
+		if t > 0 {
+			timed++
+		}
+	}
+	return fmt.Sprintf(e2eRateLifeFmt, len(br.GeneratedIDs), life, fmt.Sprintf("%d token line(s) with a time", timed))
 }
 
 // e2eRateGate: the run has the kernel's measured rate.

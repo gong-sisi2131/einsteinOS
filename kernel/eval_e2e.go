@@ -81,6 +81,7 @@ func evalRunE2E(ws, unitID string) EvalBenchRun {
 			br.ProbeErr = "no process of the run loaded it"
 		}
 		br.TokensBy = e2eOutFn(logPath)
+		br.TokensAt = e2eOutAtFn(logPath)
 	}
 	log.Printf(e2eProcTimesFmt, script, time.Since(started).Round(time.Second), e2eProcTimes(tr.Processes, e2eProcTimesMin))
 	br.ModelBytes = modelBytes(evalModel())
@@ -103,6 +104,8 @@ func evalRunE2E(ws, unitID string) EvalBenchRun {
 	br.Printed, br.Metrics = br.Metrics, nil
 	if m, why := e2eMeasureRate(br, perUnit); why == "" {
 		br.Metrics = []Metric{m}
+		br.RateHow = e2eRateHow(br, perUnit)
+		log.Printf("eval: %s: %g tok/s, %s", script, m.Value, br.RateHow)
 	} else {
 		br.RateWhy = why
 	}
@@ -131,6 +134,8 @@ var (
 	}
 	// e2eOutFn reads, per process, the token lines a probe log records (a variable for tests)
 	e2eOutFn = func(logPath string) map[int][]string { return readProbeLog(logPath).Out }
+	// e2eOutAtFn reads, per process, when it wrote each of those lines (a variable for tests)
+	e2eOutAtFn = func(logPath string) map[int][]int64 { return readProbeLog(logPath).OutAt }
 	// e2eCodeFn reads, per process, the code files a probe log records (a variable for tests)
 	e2eCodeFn = func(logPath string) map[int][]string { return readProbeLog(logPath).Code }
 )

@@ -40,11 +40,14 @@ type EvalBenchRun struct {
 	// TokensBy: per process, the "prompt:" and "generated:" lines it printed (the launch
 	// probe's out lines); PromptIDs and GeneratedIDs are those of the process that ran the
 	// port on the model (eval_e2e_rate.go, e2eRunnerTokens)
-	TokensBy     map[int][]string `json:"tokens_by,omitempty"`
-	PortLogits   [][2]float64     `json:"port_logits,omitempty"`
-	PortHidden   []HiddenValue    `json:"port_hidden,omitempty"`
-	PortLogitsBy [][][2]float64   `json:"port_logits_by,omitempty"`
-	PortHiddenBy [][]HiddenValue  `json:"port_hidden_by,omitempty"`
+	TokensBy map[int][]string `json:"tokens_by,omitempty"`
+	// TokensAt: when each of those lines was written (the probe's "at" lines, CLOCK_MONOTONIC
+	// nanoseconds), index for index with TokensBy, 0 for a line written without one
+	TokensAt     map[int][]int64 `json:"tokens_at,omitempty"`
+	PortLogits   [][2]float64    `json:"port_logits,omitempty"`
+	PortHidden   []HiddenValue   `json:"port_hidden,omitempty"`
+	PortLogitsBy [][][2]float64  `json:"port_logits_by,omitempty"`
+	PortHiddenBy [][]HiddenValue `json:"port_hidden_by,omitempty"`
 	// RunnerAllUnits: the planner answered which units the model uses, so the runner launches
 	// a kernel of every one of them itself (e2eRunner); RunnerGroups: per tensor group its op
 	// lines name, the kernels named for it — the runner launches at least one of each group's
@@ -57,6 +60,8 @@ type EvalBenchRun struct {
 	// why the kernel measured no rate (eval_e2e_rate.go)
 	Printed []Metric `json:"printed,omitempty"`
 	RateWhy string   `json:"rate_why,omitempty"`
+	// RateHow: over what time the kernel's rate was measured (eval_e2e_rate.go)
+	RateHow string `json:"rate_how,omitempty"`
 	// MachineChanged: files and directories of this machine's Python package directories the
 	// run changed (machine_changes.go)
 	MachineChanged []string `json:"machine_changed,omitempty"`
