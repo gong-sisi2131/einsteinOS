@@ -91,7 +91,11 @@ type mirrorUnit struct {
 	linesBy map[string]map[string]string
 	// ended: the parts whose conversations ended for good (noteMirrorPartEnded) — the files the
 	// planner gave them are no longer theirs alone
-	ended map[string]bool
+	ended    map[string]bool
+	running  map[string]int
+	lastEnd  time.Time
+	lastConv string
+	toldAt   time.Time
 }
 
 // mirrorKeepMax: a file larger than this is not kept and cannot be written back.
@@ -155,6 +159,64 @@ func noteMirrorConv(unitID, dir, conv, part string) {
 	mirrorConvs[conv] = unitID
 }
 
+func mirrorUnitNamed(unitID string) *mirrorUnit {
+	mirrorUnitsMu.Lock()
+	defer mirrorUnitsMu.Unlock()
+	return mirrorUnits[unitID]
+}
+
+func noteMirrorTold(unitID string, at time.Time) {
+	if u := mirrorUnitNamed(unitID); u != nil {
+		u.mu.Lock()
+		u.toldAt = at
+		u.mu.Unlock()
+	}
+}
+
+var (
+	mirrorSettleQuiet = 90 * time.Second
+	mirrorSettleMax   = 5 * time.Minute
+	mirrorSettlePoll  = 2 * time.Second
+)
+
+func mirrorSettle(unitID string) (waited time.Duration, convs []string) {
+	u := mirrorUnitNamed(unitID)
+	if u == nil {
+		return 0, nil
+	}
+	start := time.Now()
+	seen := map[string]bool{}
+	for {
+		u.mu.Lock()
+		told, last, lastConv := u.toldAt, u.lastEnd, u.lastConv
+		busy := len(u.running) > 0
+		for c := range u.running {
+			seen[c] = true
+		}
+		u.mu.Unlock()
+		now := time.Now()
+		if told.IsZero() || now.Sub(told) >= mirrorSettleMax {
+			break
+		}
+		if last.After(told) && lastConv != "" {
+			seen[lastConv] = true
+		}
+		from := told
+		if last.After(from) {
+			from = last
+		}
+		if !busy && now.Sub(from) >= mirrorSettleQuiet {
+			break
+		}
+		time.Sleep(mirrorSettlePoll)
+	}
+	for c := range seen {
+		convs = append(convs, shortID(c))
+	}
+	sort.Strings(convs)
+	return time.Since(start), convs
+}
+
 func mirrorUnitOf(conv string) *mirrorUnit {
 	mirrorUnitsMu.Lock()
 	defer mirrorUnitsMu.Unlock()
@@ -193,11 +255,21 @@ func MirrorCommand(conv string, run func() string) string {
 		u.mu.Unlock()
 		defer func() { <-u.turn }()
 	}
+	u.mu.Lock()
+	if u.running == nil {
+		u.running = map[string]int{}
+	}
+	u.running[conv]++
+	u.mu.Unlock()
 	before := statMirror(u.dir)
 	out := run()
 	after := statMirror(u.dir)
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.running[conv]--; u.running[conv] <= 0 {
+		delete(u.running, conv)
+	}
+	u.lastEnd, u.lastConv = time.Now(), conv
 	// what the command must not have done is undone first, and told
 	back := u.undo(conv, before, after)
 	undone := map[string]bool{}

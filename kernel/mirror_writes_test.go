@@ -1501,3 +1501,42 @@ func TestTheBuildLinesNamingAFileTheCompilerNamesAreGiven(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+func TestAVerificationRightAfterAResultWaitsForThePartsCommandsToSettle(t *testing.T) {
+	oq, om, op := mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll
+	mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = 150*time.Millisecond, 1500*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { mirrorSettleQuiet, mirrorSettleMax, mirrorSettlePoll = oq, om, op })
+	unit := "usettle" + strings.ReplaceAll(t.Name(), "/", "")
+	dir := t.TempDir()
+	noteMirrorConv(unit, dir, "b54c6bed-fd2e-4f1d", "")
+	noteMirrorConv(unit, dir, "21f8be9f-1aaa-48d2", "driver")
+	if w, _ := mirrorSettle(unit); w > 50*time.Millisecond {
+		t.Fatalf("no result told yet, waited %v", w)
+	}
+	noteMirrorTold(unit, time.Now())
+	if w, c := mirrorSettle(unit); w < 140*time.Millisecond || w > 600*time.Millisecond || len(c) != 0 {
+		t.Fatalf("no command after the result: waited %v for %v", w, c)
+	}
+	noteMirrorTold(unit, time.Now())
+	done := make(chan struct{})
+	go func() {
+		MirrorCommand("21f8be9f-1aaa-48d2", func() string { time.Sleep(400 * time.Millisecond); return "" })
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	w, c := mirrorSettle(unit)
+	<-done
+	if w < 500*time.Millisecond || w > 1200*time.Millisecond || strings.Join(c, ",") != shortID("21f8be9f-1aaa-48d2") {
+		t.Fatalf("the driver part's command: waited %v for %v", w, c)
+	}
+	noteMirrorTold(unit, time.Now().Add(-2*time.Second))
+	if w, _ := mirrorSettle(unit); w > 50*time.Millisecond {
+		t.Fatalf("a result told long before: waited %v", w)
+	}
+	noteMirrorTold(unit, time.Now())
+	go MirrorCommand("21f8be9f-1aaa-48d2", func() string { time.Sleep(3 * time.Second); return "" })
+	time.Sleep(20 * time.Millisecond)
+	if w, _ := mirrorSettle(unit); w < 1300*time.Millisecond || w > 2200*time.Millisecond {
+		t.Fatalf("a command running past the most waited: waited %v", w)
+	}
+}
