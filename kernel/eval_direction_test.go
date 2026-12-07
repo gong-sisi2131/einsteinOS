@@ -420,11 +420,14 @@ func TestThePortsOwnLogitsComingCloserIsMeaningfulProgress(t *testing.T) {
 	if s := b.summary(71908466688); !strings.Contains(s, "the port's logits ranking the implementation's token 3, 0.4 below its first") {
 		t.Fatalf("summary: %s", s)
 	}
-	if d, p := note(1, 2, 0.1); !p || d.BestPortRank != 3 {
-		t.Fatalf("generated token 0 agreeing: %v %+v", p, d)
+	if d, p := note(1, 40, 3); !p || d.BestPortRank != 40 || d.BestPortGap != 3 {
+		t.Fatalf("generated token 0 agreeing, generated token 1's logits measured anew: %v %+v", p, d)
 	}
-	if d, p := note(1, 1, 0.05); p || d.BestPortRank != 3 {
-		t.Fatalf("logits after generated token 0 agreed: %v %+v", p, d)
+	if d, p := note(1, 8, 1); !p || d.BestPortRank != 8 {
+		t.Fatalf("generated token 1's from 40 to 8: %v %+v", p, d)
+	}
+	if d, p := note(0, 1, 0.01); p || d.BestPortRank != 8 {
+		t.Fatalf("generated token 0 differing again: %v %+v", p, d)
 	}
 	if directionPortText(directionPortAbsent, 0) != "not among them" || directionPortText(0, 0) != "not measured" {
 		t.Fatal("texts")
@@ -487,8 +490,11 @@ func TestMoreHiddenStatesAgreeingFromTheFirstIsMeaningfulProgress(t *testing.T) 
 	if s := b.summary(71908466688); !strings.Contains(s, "7 of the implementation's hidden states agreeing from the first") {
 		t.Fatalf("summary: %s", s)
 	}
-	if d, p := note(1, 41, true); !p || d.BestHidden != 7 {
-		t.Fatalf("generated token 0 agreeing: %v %+v", p, d)
+	if d, p := note(1, 2, true); !p || d.BestHidden != 2 {
+		t.Fatalf("generated token 0 agreeing, generated token 1's hidden states measured anew: %v %+v", p, d)
+	}
+	if d, p := note(1, 9, true); !p || d.BestHidden != 9 {
+		t.Fatalf("generated token 1's from 2 to 9: %v %+v", p, d)
 	}
 	if directionHiddenText(0, false) != "not measured" || directionHiddenText(0, true) != "0" {
 		t.Fatal("texts")

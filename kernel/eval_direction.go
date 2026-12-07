@@ -269,17 +269,20 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	}
 	d.Verifications++
 	rankBetter := m.Rank > 0 && m.Tokens == d.BestTokens && d.BestRank > 0 && m.Rank < d.BestRank
-	portAt0 := m.PortRank > 0 && m.Tokens == 0 && d.BestTokens == 0
-	portBetter := portAt0 && d.BestPortRank > 0 && (m.PortRank < d.BestPortRank ||
+	samePos := m.Tokens == d.BestTokens
+	portBetter := samePos && m.PortRank > 0 && d.BestPortRank > 0 && (m.PortRank < d.BestPortRank ||
 		m.PortRank == d.BestPortRank && m.PortGap > 0 && d.BestPortGap > 0 && m.PortGap <= d.BestPortGap*directionPortGapShare)
-	hiddenAt0 := m.HiddenMeasured && m.Tokens == 0 && d.BestTokens == 0
-	hiddenBetter := hiddenAt0 && d.HiddenSeen && m.Hidden > d.BestHidden
+	hiddenBetter := samePos && m.HiddenMeasured && d.HiddenSeen && m.Hidden > d.BestHidden
 	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter || portBetter || hiddenBetter)
-	if hiddenAt0 && (!d.HiddenSeen || m.Hidden > d.BestHidden) {
+	if m.Tokens > d.BestTokens {
+		d.BestPortRank, d.BestPortGap, d.BestHidden, d.HiddenSeen = 0, 0, 0, false
+	}
+	atBest := m.Tokens >= d.BestTokens
+	if atBest && m.HiddenMeasured && (!d.HiddenSeen || m.Hidden > d.BestHidden) {
 		d.BestHidden, d.HiddenSeen = m.Hidden, true
 	}
 	switch {
-	case !portAt0:
+	case !atBest || m.PortRank == 0:
 	case d.BestPortRank == 0 || m.PortRank < d.BestPortRank:
 		d.BestPortRank, d.BestPortGap = m.PortRank, m.PortGap
 	case m.PortRank == d.BestPortRank && m.PortGap > 0 && (d.BestPortGap <= 0 || m.PortGap < d.BestPortGap):
