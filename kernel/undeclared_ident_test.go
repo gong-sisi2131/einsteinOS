@@ -61,7 +61,7 @@ func TestANameDeclaredAsNoFunctionIsFoundWhereItIsWritten(t *testing.T) {
 		"src/driver/q35_gdn.cu:5:59: error: use of undeclared identifier 'GdnBf16'\n"
 	got := undeclaredNear(ws, out)
 	for _, w := range []string{
-		"  GDN_HV:\n    include/baloon/q35_model.hpp:2: constexpr int GDN_HV = 32;\n  GdnState:",
+		"  GDN_HV:\n    include/baloon/q35_model.hpp:2: constexpr int GDN_HV = 32;\n      it is declared there, not used\n  GdnState:",
 		"  GdnState:\n    include/baloon/q35_model.hpp:4: struct GdnState {",
 		"include/baloon/q35_model.hpp:3: #define GDN_S 128",
 		"include/baloon/q35_model.hpp:8: enum Kind { GDN_QKV = 8192, OTHER };",
@@ -144,5 +144,38 @@ func TestANameWrittenAfterTheLineThatUsesItIsSaidToComeAfter(t *testing.T) {
 	putTree(t, ws, map[string]string{"include/baloon/q35_gdn.hpp": "constexpr int GDN_HV = 32;\n" + hdr})
 	if got := undeclaredNear(ws, "include/baloon/q35_gdn.hpp:16:28: error: use of undeclared identifier 'GDN_HV'\n"); strings.Contains(got, "q35_gdn.hpp:1: constexpr int GDN_HV = 32;\n      line") {
 		t.Fatalf("%s", got)
+	}
+}
+
+// 12/08 08:51:57 q35_bf16_to_f32 was given at 4 places, each a call; 09:16:30
+// check_norm_kernel_form at its one call — whether any place declares the name was not said
+func TestThePlacesThatDeclareAnUndeclaredNameComeFirstAndNoneIsSaid(t *testing.T) {
+	ws := t.TempDir()
+	os.MkdirAll(filepath.Join(ws, "include", "baloon"), 0o755)
+	var calls strings.Builder
+	for i := 0; i < 5; i++ {
+		calls.WriteString("    sum += q35_bf16_to_f32(w_bf16[k]);\n")
+	}
+	os.WriteFile(filepath.Join(ws, "include", "baloon", "q35_model.hpp"), []byte(calls.String()+
+		"    if (!is_zero_centred_norm(name)) continue;\n"+
+		"    return check_norm_kernel_form(m, err);\n"), 0o644)
+	os.WriteFile(filepath.Join(ws, "include", "baloon", "zz_bf16.hpp"), []byte(
+		"static inline float q35_bf16_to_f32(uint16_t b) { return compose::bf16_to_f32(b); }\n"+
+			"#define is_zero_centred_norm(n) ((n)[0] == 'z')\n"), 0o644)
+	out := "src/baloon/../../include/baloon/q35_model.hpp:1:43: error: use of undeclared identifier 'q35_bf16_to_f32'; did you mean 'compose::bf16_to_f32'?\n" +
+		"src/baloon/../../include/baloon/q35_model.hpp:6:14: error: use of undeclared identifier 'is_zero_centred_norm'\n" +
+		"src/baloon/../../include/baloon/q35_model.hpp:7:12: error: use of undeclared identifier 'check_norm_kernel_form'\n"
+	got := undeclaredNear(ws, out)
+	for _, want := range []string{
+		"  q35_bf16_to_f32:\n    include/baloon/zz_bf16.hpp:1: static inline float q35_bf16_to_f32(uint16_t b) { return compose::bf16_to_f32(b); }\n      it is declared there, not used\n",
+		"  is_zero_centred_norm:\n    include/baloon/zz_bf16.hpp:2: #define is_zero_centred_norm(n) ((n)[0] == 'z')\n      it is declared there, not used\n",
+		"  check_norm_kernel_form:\n    none of the 1 place(s) the workspace writes it declares it: each uses it\n    include/baloon/q35_model.hpp:7: return check_norm_kernel_form(m, err);\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, "it is declared there") != 2 {
+		t.Fatalf("a call said to declare it:\n%s", got)
 	}
 }

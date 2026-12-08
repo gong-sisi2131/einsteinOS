@@ -44,6 +44,11 @@ const (
 	undeclaredAfterFmt = "      line %[1]d of the same file comes after line %[2]d, where the compiler calls it undeclared\n"
 	// %[1]s the name
 	undeclaredNoneFmt = "    no source of the workspace writes %[1]s outside a comment\n"
+	// a place that declares the name: a type is written before it, or it is declared as no
+	// function is (typedDecl)
+	undeclaredDeclaresFmt = "      it is declared there, not used\n"
+	// %[1]d the places
+	undeclaredNoDeclFmt = "    none of the %[1]d place(s) the workspace writes it declares it: each uses it\n"
 )
 
 // undeclaredNames: the names the output's errors call undeclared, each once.
@@ -65,6 +70,30 @@ type identDef struct {
 	n     int
 	text  string
 	under []string
+	// declares: a type is written before the name on its line, or the line declares it as no
+	// function is declared
+	declares bool
+}
+
+// declaresOnLine: whether the line writes a type before name — a definition or a prototype of a
+// function — and not a call to it.
+func declaresOnLine(code, name string) bool {
+	if typedDecl(code, name) {
+		return true
+	}
+	for _, loc := range nameWrittenRe(name).FindAllStringIndex(code, -1) {
+		m := strings.TrimSpace(code[loc[0]:loc[1]])
+		switch {
+		case strings.HasSuffix(m, "("):
+			if hostDefinitionHead(code[:loc[0]]) {
+				return true
+			}
+		case strings.HasPrefix(m, "#"), strings.HasPrefix(m, "struct"), strings.HasPrefix(m, "class"), strings.HasPrefix(m, "union"),
+			strings.HasPrefix(m, "enum"), strings.HasPrefix(m, "using"), strings.HasPrefix(m, "typedef"), strings.HasPrefix(m, "{"), strings.HasPrefix(m, ","):
+			return true
+		}
+	}
+	return false
 }
 
 // defsOfName: the lines of the workspace's sources that write name followed by "(", outside //
@@ -130,13 +159,16 @@ func defsOfName(ws, name string) []identDef {
 			if !(re.MatchString(code) || typedDecl(code, name)) || strings.Contains(code, "#include") {
 				continue
 			}
-			d := identDef{file: rel, n: n, text: strings.TrimSpace(l)}
+			d := identDef{file: rel, n: n, text: strings.TrimSpace(l), declares: declaresOnLine(code, name)}
 			d.under = append(d.under, open...)
 			out = append(out, d)
 		}
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].declares != out[j].declares {
+			return out[i].declares // the places declaring it first
+		}
 		if len(out[i].under) != len(out[j].under) {
 			return len(out[i].under) < len(out[j].under) // the ones no #if stands over first
 		}
@@ -172,6 +204,9 @@ func undeclaredNear(ws, out string) string {
 			b.WriteString(fmt.Sprintf(undeclaredNoneFmt, name))
 			continue
 		}
+		if !defs[0].declares {
+			b.WriteString(fmt.Sprintf(undeclaredNoDeclFmt, len(defs)))
+		}
 		for j, d := range defs {
 			if j == undeclaredDefsMax {
 				break
@@ -182,6 +217,9 @@ func undeclaredNear(ws, out string) string {
 			}
 			if len(d.under) > 0 {
 				b.WriteString(fmt.Sprintf(undeclaredUnderFmt, strings.Join(d.under, ", then ")))
+			}
+			if d.declares {
+				b.WriteString(undeclaredDeclaresFmt)
 			}
 		}
 	}
