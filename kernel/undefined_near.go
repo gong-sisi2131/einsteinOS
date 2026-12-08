@@ -105,7 +105,7 @@ const (
 	// %[1]s the function, %[2]s the file defining it
 	multipleDefNoIncLineFmt = "  %[1]s — written in %[2]s, which no source of the workspace #includes\n"
 	// %[1]s the function
-	multipleDefNoneLineFmt = "  %[1]s — no source of the workspace has a __global__ definition of it\n"
+	multipleDefNoneLineFmt = "  %[1]s — no source of the workspace has a definition of it\n"
 )
 
 // linkFuncName: a demangled symbol's function name — no parameters, no namespace, no CUDA
@@ -171,6 +171,9 @@ func multipleDefNear(ws, out string) string {
 			break
 		}
 		defs := kernelDefiningFiles(ws, n)
+		if len(defs) == 0 {
+			defs = definingFiles(ws, n, false)
+		}
 		if len(defs) == 0 {
 			b.WriteString(fmt.Sprintf(multipleDefNoneLineFmt, n))
 			continue

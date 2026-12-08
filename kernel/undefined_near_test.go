@@ -60,7 +60,7 @@ func TestWhereAKernelTheLinkFoundTwiceIsWrittenIsGiven(t *testing.T) {
 	got := multipleDefNear(ws, out)
 	for _, want := range []string{
 		"  swiglu_kernel — written in src/ix_shared_expert.cu, which tests/k39_integration/moe_parity.cu and tests/test_shared_expert.cu #include\n",
-		"  nowhere_kernel — no source of the workspace has a __global__ definition of it\n",
+		"  nowhere_kernel — no source of the workspace has a definition of it\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("lacks %q:\n%s", want, got)
@@ -94,5 +94,50 @@ func TestWithNoObjectInTheWorkspaceTheSourcesAreGiven(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestAHostFunctionTheLinkFoundDefinedTwiceIsFoundWhereItIsWritten(t *testing.T) {
+	ws := t.TempDir()
+	write := func(rel, body string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(ws, rel)), 0o755)
+		os.WriteFile(filepath.Join(ws, rel), []byte(body), 0o644)
+	}
+	write("src/kernels/gpu/qsa_decode_attn.cu", `#include "qsa_decode_attn.hpp"
+namespace baloon { namespace attn_kernels {
+__global__ void qsa_kernel(float* o) { o[0] = 0; }
+cudaError_t qsa_decode_attn_step(const QsaArgs& a, void* s) {
+  qsa_kernel<<<1, 1>>>(a.o);
+  return cudaGetLastError();
+}
+size_t
+qsa_decode_attn_scratch_floats(int heads, int len) { return (size_t)heads * len; }
+}}
+`)
+	write("src/kernels/gpu/qsa_decode_attn.hpp", "cudaError_t qsa_decode_attn_step(const QsaArgs& a, void* s);\n")
+	write("src/driver/q35_attn.cu", `#include "../kernels/gpu/qsa_decode_attn.cu"
+void dense_attend(const QsaArgs& a, void* s) {
+  cudaError_t e = attn_kernels::qsa_decode_attn_step(a, s);
+  if (attn_kernels::qsa_decode_attn_step(a, s) != cudaSuccess) { return; }
+  attn_kernels::qsa_decode_attn_step(a, s);
+  // qsa_decode_attn_step(a, s) { is called here
+  return qsa_decode_attn_scratch_floats(1, 2) ? void() : void();
+}
+`)
+	out := "qsa_decode_attn.cu:(.text+0x3c0): multiple definition of `baloon::attn_kernels::qsa_decode_attn_step(baloon::attn_kernels::QsaArgs const&, void*)'; /tmp/einsteinos_verify_uintegration01529aaa82b9/build/.obj/q35_attn.o:q35_attn.cu:(.text+0x3c0): first defined here\n" +
+		"qsa_decode_attn.cu:(.text+0x3e0): multiple definition of `baloon::attn_kernels::qsa_decode_attn_scratch_floats(int, int)'; /tmp/einsteinos_verify_uintegration01529aaa82b9/build/.obj/q35_attn.o:q35_attn.cu:(.text+0x3e0): first defined here\n" +
+		"qsa_decode_attn.cu:(.text+0x410): multiple definition of `baloon::attn_kernels::native_flash_attn_step(baloon::attn_kernels::FlashArgs const&, void*)'; first defined here\n"
+	got := multipleDefNear(ws, out)
+	for _, want := range []string{
+		"  qsa_decode_attn_step — written in src/kernels/gpu/qsa_decode_attn.cu, which src/driver/q35_attn.cu #include\n",
+		"  qsa_decode_attn_scratch_floats — written in src/kernels/gpu/qsa_decode_attn.cu, which src/driver/q35_attn.cu #include\n",
+		"  native_flash_attn_step — no source of the workspace has a definition of it\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q missing:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "written in src/driver/q35_attn.cu") || strings.Contains(got, "qsa_decode_attn.hpp") {
+		t.Fatalf("a call or a declaration taken for a definition:\n%s", got)
 	}
 }

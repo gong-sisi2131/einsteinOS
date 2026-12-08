@@ -193,6 +193,46 @@ var kernelSourceExts = map[string]bool{".cu": true, ".cuh": true, ".cpp": true, 
 // definition of the kernel named name — its name followed by '(' and, before the next ';', a '{',
 // with __global__ since the last ';' or '}' before it.
 func kernelDefiningFiles(ws, name string) []string {
+	return definingFiles(ws, name, true)
+}
+
+var hostQualifierRe = regexp.MustCompile(`[A-Za-z_][\w]*::\s*$`)
+
+// hostDefinitionHead: whether what comes before a function's name since the last ';', '}' or
+// '{' is a return type — "cudaError_t ", "static inline void ", "std::vector<int>& ns::" — and
+// not a call's context: an assignment, a return, an argument list, a condition, a comment.
+func hostDefinitionHead(before string) bool {
+	if i := strings.LastIndex(before, "{"); i >= 0 {
+		before = before[i+1:]
+	}
+	for {
+		t := strings.TrimRight(before, " \t\r\n")
+		loc := hostQualifierRe.FindStringIndex(t)
+		if loc == nil {
+			before = t
+			break
+		}
+		before = t[:loc[0]]
+	}
+	head := strings.TrimSpace(before)
+	if i := strings.LastIndex(head, "\n"); i >= 0 && strings.HasPrefix(strings.TrimSpace(head[i+1:]), "#") {
+		return false
+	}
+	if head == "" || strings.ContainsAny(head, "=(),!?\"'") || strings.Contains(head, "//") || strings.Contains(head, "/*") {
+		return false
+	}
+	for _, w := range strings.Fields(head) {
+		if w == "return" || w == "case" || w == "else" || w == "new" || w == "delete" || w == "throw" || w == "co_return" {
+			return false
+		}
+	}
+	last := head[len(head)-1]
+	return last == '_' || last == '*' || last == '&' || last == '>' || last >= 'a' && last <= 'z' || last >= 'A' && last <= 'Z' || last >= '0' && last <= '9'
+}
+
+// definingFiles: the workspace's source files with a definition of the function name — a
+// __global__ one when global, else one with a return type before the name and its body after.
+func definingFiles(ws, name string, global bool) []string {
 	re, err := regexp.Compile(`\b` + regexp.QuoteMeta(name) + `\s*\(`)
 	if err != nil {
 		return nil
@@ -226,7 +266,11 @@ func kernelDefiningFiles(ws, name string) []string {
 			}
 			after := s[m[1]:]
 			brace, semi := strings.Index(after, "{"), strings.Index(after, ";")
-			if strings.Contains(before, "__global__") && brace >= 0 && (semi < 0 || brace < semi) {
+			defines := strings.Contains(before, "__global__")
+			if !global {
+				defines = hostDefinitionHead(before)
+			}
+			if defines && brace >= 0 && (semi < 0 || brace < semi) {
 				rel, _ := filepath.Rel(ws, p)
 				out = append(out, filepath.ToSlash(rel))
 				break
