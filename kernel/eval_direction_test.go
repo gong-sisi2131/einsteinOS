@@ -696,6 +696,35 @@ func TestADirectionClosedBeforeItsRunnerCouldGiveTheModulesInsideTheFirstLayerAp
 	}
 }
 
+func TestARunOfAClosedDirectionWhoseOwnHiddenLineChangedIsEvaluated(t *testing.T) {
+	closed := time.Date(2026, 12, 8, 5, 45, 26, 0, time.UTC)
+	d := &DirectionStat{Key: "build/generate_e2e [port]", Verifications: 6, Budget: 6, ClosedAt: closed, LastGate: "integration_wrong_tokens"}
+	at0545 := []HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.01669}, {"layer1.out", 0.02122}}
+	if why := d.portHiddenChanged(at0545); why != directionPortHiddenUnrecorded {
+		t.Fatalf("closed at 05:45 with nothing recorded: %q", why)
+	}
+	d.PortHidden = at0545
+	for _, c := range []struct {
+		port []HiddenValue
+		want string
+	}{
+		{[]HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.01667}, {"layer1.out", 0.02123}}, ""},
+		{nil, ""},
+		{[]HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.01669}, {"layer0.post_attention_layernorm.in", 0.01649}}, `its runner's "hidden:" line gives layer0.post_attention_layernorm.in, its last evaluated run's did not`},
+		{[]HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.03248}}, `its runner's "hidden:" line gives layer0.out 0.03248, its last evaluated run's 0.01669`},
+	} {
+		if why := d.portHiddenChanged(c.port); why != c.want {
+			t.Fatalf("%v: %q, want %q", c.port, why, c.want)
+		}
+	}
+	if (*DirectionStat)(nil).portHiddenChanged(at0545) != "" {
+		t.Fatal("no direction")
+	}
+	if got := portHiddenFirst(EvalBenchRun{PortHidden: at0545[:1], PortHiddenBy: [][]HiddenValue{at0545, at0545[:2]}}); len(got) != 3 {
+		t.Fatalf("token 0's line: %v", got)
+	}
+}
+
 func TestAClosedDirectionEvaluatedAgainIsOpenWhenItProgressed(t *testing.T) {
 	key := "build/generate_e2e [port]"
 	closed := time.Date(2026, 12, 8, 5, 45, 26, 0, time.UTC)

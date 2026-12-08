@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,6 +59,9 @@ type DirectionStat struct {
 	// the first layer apart; ModulesReopened: whether the direction was reopened for them
 	ModulesOffered  int  `json:"modules_offered,omitempty"`
 	ModulesReopened bool `json:"modules_reopened,omitempty"`
+	// PortHidden: what its runner's own "hidden:" line gave at generated token 0 in the last run
+	// of it that was evaluated
+	PortHidden []HiddenValue `json:"port_hidden,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -392,6 +396,48 @@ const directionReopenedFmt = "eval_direction: %[1]s: the direction %[2]s, closed
 const gateDirectionClosedFmt = "integration_direction_closed: the processes of %[1]s are the direction %[2]s, closed at %[3]s after %[4]d verification(s) with no meaningful progress — at most %[5]d%% of the model taken in by its runner, kernels of at most %[6]d unit(s) launched by it, %[7]d token(s) agreeing; a run in it is not evaluated again"
 
 // directionClosedGate: a run in a closed direction, said with what the direction measured.
+// portHiddenChanged: what in a run's own "hidden:" line at generated token 0 differs from the
+// direction's last evaluated run — a name that run's line did not give, or a value more than
+// hiddenApartShare from that run's — or that that run's line was not recorded; "" when nothing
+// does, or the run's line gives nothing.
+func (d *DirectionStat) portHiddenChanged(port []HiddenValue) string {
+	if d == nil || len(port) == 0 {
+		return ""
+	}
+	if len(d.PortHidden) == 0 {
+		return directionPortHiddenUnrecorded
+	}
+	was := map[string]float64{}
+	for _, h := range d.PortHidden {
+		was[h.Key] = h.V
+	}
+	for _, h := range port {
+		v, ok := was[h.Key]
+		if !ok {
+			return fmt.Sprintf(directionPortHiddenNewFmt, h.Key)
+		}
+		if math.Abs(h.V-v) > hiddenApartShare*math.Abs(v) && math.Abs(h.V-v) > 1e-6 {
+			return fmt.Sprintf(directionPortHiddenMovedFmt, h.Key, v, h.V)
+		}
+	}
+	return ""
+}
+
+// portHiddenFirst: the runner's own "hidden:" line at generated token 0.
+func portHiddenFirst(br EvalBenchRun) []HiddenValue {
+	if len(br.PortHiddenBy) > 0 {
+		return br.PortHiddenBy[0]
+	}
+	return br.PortHidden
+}
+
+const (
+	directionPortHiddenUnrecorded = "the last evaluated run of it left no \"hidden:\" line recorded"
+	directionPortHiddenNewFmt     = "its runner's \"hidden:\" line gives %[1]s, its last evaluated run's did not"
+	directionPortHiddenMovedFmt   = "its runner's \"hidden:\" line gives %[1]s %.4[3]g, its last evaluated run's %.4[2]g"
+	directionClosedEvaluatedFmt   = "eval: %[1]s %[2]s: the direction %[3]s, closed at %[4]s, is evaluated: %[5]s"
+)
+
 func directionClosedGate(file string, d *DirectionStat) (string, string) {
 	return "integration_direction_closed", fmt.Sprintf(gateDirectionClosedFmt, file, d.Key, d.ClosedAt.UTC().Format("01/02 15:04"),
 		d.Verifications, d.BestTookPermille/10, d.BestUnits, d.BestTokens)

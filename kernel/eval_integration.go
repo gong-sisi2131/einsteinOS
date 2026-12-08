@@ -209,7 +209,14 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 			log.Printf("eval: %s %s: %s", repo, shortSHA(sha), strings.TrimSpace(text))
 			key, sameText = same, sameText+text
 		}
+		changed := ""
 		if book != nil && book.Dirs[key].Closed() {
+			changed = book.Dirs[key].portHiddenChanged(portHiddenFirst(rec.E2E))
+			if changed != "" {
+				log.Printf(directionClosedEvaluatedFmt, repo, shortSHA(sha), key, book.Dirs[key].ClosedAt.UTC().Format("01/02 15:04"), changed)
+			}
+		}
+		if book != nil && book.Dirs[key].Closed() && changed == "" {
 			// a closed direction is rejected as measured, its gates not run again
 			k, t := directionClosedGate(rec.E2E.Bench.File, book.Dirs[key])
 			t += sameText + rateRan + book.summary(rec.E2E.ModelBytes)
@@ -232,6 +239,9 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 				m.PortRank, m.PortGap = directionPortAbsent, 0
 			}
 			d, progressed := book.noteDirection(key, k, time.Now(), m)
+			if h := portHiddenFirst(rec.E2E); len(h) > 0 {
+				d.PortHidden = h
+			}
 			log.Printf(evalDirectionFmt, repo, shortSHA(sha), key, d.Verifications, d.Budget, m.TookPermille/10, m.Units, m.UnitsOf, m.Tokens, progressed, m.Groups, m.GroupsOf, m.Rank, directionPortText(m.PortRank, m.PortGap), directionHiddenText(m.Hidden, m.HiddenMeasured))
 			if err := storeDirections(devRepo, book); err != nil {
 				log.Printf("eval: %s %s: the directions were not stored: %v", repo, shortSHA(sha), err)
