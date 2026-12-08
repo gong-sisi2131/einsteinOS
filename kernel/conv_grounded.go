@@ -72,6 +72,7 @@ func noteConvRoundEnded(convID string, at time.Time) {
 	convRoundMu.Lock()
 	convRoundEnd[convID] = at
 	convRoundMu.Unlock()
+	noteMirrorRoundEnded(convID, at)
 	convRoundCond.Broadcast()
 }
 

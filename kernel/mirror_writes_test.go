@@ -1575,3 +1575,39 @@ func TestAVerificationSaysWhyItTookTheMirrorWhenItDid(t *testing.T) {
 		t.Fatalf("log: %s", buf.String())
 	}
 }
+
+// 12/08 08:51:26 each part given the 08:48 text had ended a round 2m39s after it; the build then
+// took 20s and at 09:16:58 the mirror was taken 1s later, model and moe without a round ended
+func TestAVerificationWaitsAsLongAsThePartsTookToAnswerTheTextBefore(t *testing.T) {
+	unit := "usettleanswered"
+	dir := t.TempDir()
+	registerMirrorVerify(unit, func() (bool, string) { return false, "" })
+	t.Cleanup(func() { registerMirrorVerify(unit, nil) })
+	model, moe := "ac1db2ad-0000-0000", "edc3e71e-0000-0000"
+	noteMirrorConv(unit, dir, model, "model")
+	noteMirrorConv(unit, dir, moe, "moe")
+	noteMirrorTold(unit, time.Now(), 200*time.Millisecond)
+	mirrorVerifyShare(unit, "compile=fail: …")
+	mirrorVerifyNews(unit, model)
+	mirrorVerifyNews(unit, moe)
+	heard := time.Now()
+	noteConvRoundEnded(model, heard.Add(400*time.Millisecond))
+	noteConvRoundEnded(moe, heard.Add(900*time.Millisecond))
+	noteConvRoundEnded(moe, heard.Add(5*time.Second)) // a later round does not count
+	if took, answered := mirrorSettleBounds(unit); took != 200*time.Millisecond || answered != 0 {
+		t.Fatalf("before the next verification: %v %v", took, answered)
+	}
+	noteMirrorTold(unit, time.Now(), 200*time.Millisecond)
+	if _, answered := mirrorSettleBounds(unit); answered < 850*time.Millisecond || answered > 950*time.Millisecond {
+		t.Fatalf("the parts took up to 900ms to answer: %v", answered)
+	}
+	mirrorVerifyShare(unit, "compile=fail: …")
+	w, un := mirrorSettle(unit)
+	if w < 800*time.Millisecond || w > 2*time.Second || len(un) != 2 {
+		t.Fatalf("waited %v, not the 200ms the verification took; unanswered %v", w, un)
+	}
+	noteMirrorTold(unit, time.Now(), 200*time.Millisecond)
+	if _, answered := mirrorSettleBounds(unit); answered != 0 {
+		t.Fatalf("no part answered the last text: %v", answered)
+	}
+}

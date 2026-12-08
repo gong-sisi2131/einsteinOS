@@ -94,6 +94,10 @@ type mirrorUnit struct {
 	ended  map[string]bool
 	toldAt time.Time
 	took   time.Duration
+	// answeredBy: per conversation, how long after it was given the text told at toldAt its first
+	// round ending since took; answered: the longest of those at the verification before
+	answeredBy map[string]time.Duration
+	answered   time.Duration
 }
 
 // mirrorKeepMax: a file larger than this is not kept and cannot be written back.
@@ -166,9 +170,47 @@ func mirrorUnitNamed(unitID string) *mirrorUnit {
 func noteMirrorTold(unitID string, at time.Time, took time.Duration) {
 	if u := mirrorUnitNamed(unitID); u != nil {
 		u.mu.Lock()
-		u.toldAt, u.took = at, took
+		var answered time.Duration
+		for _, d := range u.answeredBy {
+			answered = max(answered, d)
+		}
+		u.toldAt, u.took, u.answered, u.answeredBy = at, took, answered, nil
 		u.mu.Unlock()
 	}
+}
+
+// noteMirrorRoundEnded: a round of conv ended at at; when conv works on a unit's mirror and was
+// given the text told at the unit's last verification, the first such round sets how long after
+// it was given that text it ended.
+func noteMirrorRoundEnded(conv string, at time.Time) {
+	u := mirrorUnitOf(conv)
+	if u == nil {
+		return
+	}
+	heard := mirrorHeardAt(u.unit, conv)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.toldAt.IsZero() || heard.IsZero() || heard.Before(u.toldAt) || !at.After(heard) {
+		return
+	}
+	if _, ok := u.answeredBy[conv]; ok {
+		return
+	}
+	if u.answeredBy == nil {
+		u.answeredBy = map[string]time.Duration{}
+	}
+	u.answeredBy[conv] = at.Sub(heard)
+}
+
+// mirrorSettleBounds: how long the unit's last verification took, and the longest a part took at
+// the verification before it to end a round on the text it was given.
+func mirrorSettleBounds(unitID string) (took, answered time.Duration) {
+	if u := mirrorUnitNamed(unitID); u != nil {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return u.took, u.answered
+	}
+	return 0, 0
 }
 
 func wakeMirrorSettle() {
@@ -214,7 +256,7 @@ func mirrorSettle(unitID string) (waited time.Duration, unanswered []string) {
 		return 0, nil
 	}
 	u.mu.Lock()
-	told, took := u.toldAt, u.took
+	told, took := u.toldAt, max(u.took, u.answered)
 	u.mu.Unlock()
 	start := time.Now()
 	deadline := told.Add(took)
