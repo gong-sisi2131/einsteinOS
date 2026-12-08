@@ -30,6 +30,10 @@ const (
 	undefinedNearFmt = "[WHAT THE BUILD DEFINED UNDER THE NAMES THE LINK DID NOT FIND — measured with nm -C on the object files build.sh wrote]\n%[1]s"
 	// %[1]s the reference not found, %[2]s a definition of that name, %[3]s the object
 	undefinedNearLineFmt = "  undefined %[1]s — %[2]s is defined in %[3]s\n"
+	// %[1]s the reference not found, %[2]s a definition of that name, %[3]s the object, %[4]s the
+	// programs the commands linking the object holding the reference write, %[5]s that object
+	undefinedNotTakenLineFmt = "  undefined %[1]s — %[2]s is defined in %[3]s, which the command linking %[4]s, taking in %[5]s, did not take in\n"
+	undefinedTakenLineFmt    = "  undefined %[1]s — %[2]s is defined in %[3]s, which the command linking %[4]s, taking in %[5]s, took in too\n"
 	// %[1]s the reference not found
 	undefinedNoneLineFmt = "  undefined %[1]s — no object file of the workspace defines a function of that name\n"
 )
@@ -45,9 +49,61 @@ func funcBaseName(sym string) string {
 // undefinedRefNear: for each function the link output says it found no definition of, the
 // definitions of a function of the same name the workspace's object files hold, with the object;
 // "" when nm is not here, no reference is undefined, or no object file was written.
-func undefinedRefNear(ws, out string) string {
+var inFunctionObjRe = regexp.MustCompile(`(\S+\.o): in function `)
+
+// linkInputs: of the build's command lines, those writing a program (-o, no -c) that take in an
+// object named as obj is, each as its output and whether it takes in an object or an archive
+// member named as def is.
+func linkInputs(cmdlines []string, obj, def string) (outs []string, taken []bool) {
+	ob, db := filepath.Base(obj), filepath.Base(def)
+	for _, cl := range cmdlines {
+		f := strings.Fields(cl)
+		if slices.Contains(f, "-c") || !slices.Contains(f, "-o") {
+			continue
+		}
+		var out string
+		has, takes := false, false
+		for i, a := range f {
+			switch {
+			case a == "-o" && i+1 < len(f):
+				out = f[i+1]
+			case filepath.Base(a) == ob && (i == 0 || f[i-1] != "-o"):
+				has = true
+			case filepath.Base(a) == db && (i == 0 || f[i-1] != "-o"):
+				takes = true
+			case strings.HasSuffix(a, ".a") && archiveHolds(a, db):
+				takes = true
+			}
+		}
+		if has && out != "" && !slices.Contains(outs, out) {
+			outs, taken = append(outs, out), append(taken, takes)
+		}
+	}
+	return outs, taken
+}
+
+// archiveHolds: whether the static archive's members (ar t) include one named member.
+var archiveHolds = func(archive, member string) bool {
+	b, err := exec.Command("ar", "t", archive).Output()
+	if err != nil {
+		return false
+	}
+	return slices.Contains(strings.Fields(string(b)), member)
+}
+
+func undefinedRefNear(ws, out string, cmdlines ...string) string {
 	want := map[string][]string{} // base name -> the references not found
 	var names []string
+	from := map[string]string{} // reference -> the object the link output names it in
+	lastObj := ""
+	for _, line := range strings.Split(out, "\n") {
+		if m := inFunctionObjRe.FindStringSubmatch(line); m != nil {
+			lastObj = m[1]
+		}
+		if m := undefinedRefRe.FindStringSubmatch(line); m != nil && lastObj != "" && from[m[1]] == "" {
+			from[m[1]] = lastObj
+		}
+	}
 	for _, m := range undefinedRefRe.FindAllStringSubmatch(out, -1) {
 		b := funcBaseName(m[1])
 		if b == "" {
@@ -87,7 +143,25 @@ func undefinedRefNear(ws, out string) string {
 				}
 				sym, rest, _ := strings.Cut(d, "\x00")
 				obj, _, _ := strings.Cut(rest, "\x00")
-				lb.WriteString(fmt.Sprintf(undefinedNearLineFmt, ref, sym, obj))
+				line := fmt.Sprintf(undefinedNearLineFmt, ref, sym, obj)
+				if o := from[ref]; o != "" {
+					if outs, taken := linkInputs(cmdlines, o, obj); len(outs) > 0 {
+						var not, in []string
+						for i, p := range outs {
+							if taken[i] {
+								in = append(in, p)
+							} else {
+								not = append(not, p)
+							}
+						}
+						if len(not) > 0 {
+							line = fmt.Sprintf(undefinedNotTakenLineFmt, ref, sym, obj, strings.Join(not, " and "), o)
+						} else {
+							line = fmt.Sprintf(undefinedTakenLineFmt, ref, sym, obj, strings.Join(in, " and "), o)
+						}
+					}
+				}
+				lb.WriteString(line)
 				n++
 			}
 		}
