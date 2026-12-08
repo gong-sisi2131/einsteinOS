@@ -50,6 +50,10 @@ type DirectionStat struct {
 	BestPortGap  float64          `json:"best_port_gap,omitempty"`
 	BestHidden   int              `json:"best_hidden,omitempty"`
 	HiddenSeen   bool             `json:"hidden_seen,omitempty"`
+	// BestModules: the most modules, inside the first layer apart at BestHidden, the port gave
+	// within hiddenApartShare of the implementation's before the first it gave apart
+	BestModules int  `json:"best_modules,omitempty"`
+	ModulesSeen bool `json:"modules_seen,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -64,6 +68,8 @@ type DirectionMeasure struct {
 	PortGap                              float64
 	Hidden                               int
 	HiddenMeasured                       bool
+	Modules                              int
+	ModulesMeasured                      bool
 }
 
 // directionLength: the verifications a direction is given at first and at each meaningful
@@ -303,13 +309,19 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	portBetter := samePos && m.PortRank > 0 && d.BestPortRank > 0 && (m.PortRank < d.BestPortRank ||
 		m.PortRank == d.BestPortRank && m.PortGap > 0 && d.BestPortGap > 0 && m.PortGap <= d.BestPortGap*directionPortGapShare)
 	hiddenBetter := samePos && m.HiddenMeasured && d.HiddenSeen && m.Hidden > d.BestHidden
-	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter || portBetter || hiddenBetter)
+	sameLayer := samePos && m.HiddenMeasured && d.HiddenSeen && m.Hidden == d.BestHidden
+	modulesBetter := sameLayer && m.ModulesMeasured && d.ModulesSeen && m.Modules > d.BestModules
+	progressed := !first && (m.TookPermille > d.BestTookPermille || m.Units > d.BestUnits || m.Tokens > d.BestTokens || m.Groups > d.BestGroups || rankBetter || portBetter || hiddenBetter || modulesBetter)
 	if m.Tokens > d.BestTokens {
 		d.BestPortRank, d.BestPortGap, d.BestHidden, d.HiddenSeen = 0, 0, 0, false
 	}
 	atBest := m.Tokens >= d.BestTokens
 	if atBest && m.HiddenMeasured && (!d.HiddenSeen || m.Hidden > d.BestHidden) {
 		d.BestHidden, d.HiddenSeen = m.Hidden, true
+		d.BestModules, d.ModulesSeen = 0, false
+	}
+	if atBest && m.HiddenMeasured && m.Hidden == d.BestHidden && m.ModulesMeasured && (!d.ModulesSeen || m.Modules > d.BestModules) {
+		d.BestModules, d.ModulesSeen = m.Modules, true
 	}
 	switch {
 	case !atBest || m.PortRank == 0:
@@ -361,12 +373,13 @@ func directionClosedGate(file string, d *DirectionStat) (string, string) {
 }
 
 const (
-	directionsHeadFmt  = "\nthe directions this unit's end-to-end runs have taken (measured; each: verifications used of its budget, the most of the model's %[1]s its runner took in, units whose kernels that runner launched itself, tokens agreeing with the model's own implementation):"
-	directionLineFmt   = "\n  %[1]s — %[2]d/%[3]d, %[4]d%%, %[5]d unit(s), %[6]d token(s)%[7]s"
-	directionShutFmt   = ", closed at %[1]s"
-	directionHiddenFmt = ", %[1]d of the implementation's hidden states agreeing from the first"
-	directionPortFmt   = ", the port's logits ranking the implementation's token %[1]s"
-	directionRankFmt   = ", the model's implementation ranking the port's token %[1]d at the first position they differ"
+	directionsHeadFmt   = "\nthe directions this unit's end-to-end runs have taken (measured; each: verifications used of its budget, the most of the model's %[1]s its runner took in, units whose kernels that runner launched itself, tokens agreeing with the model's own implementation):"
+	directionLineFmt    = "\n  %[1]s — %[2]d/%[3]d, %[4]d%%, %[5]d unit(s), %[6]d token(s)%[7]s"
+	directionShutFmt    = ", closed at %[1]s"
+	directionHiddenFmt  = ", %[1]d of the implementation's hidden states agreeing from the first"
+	directionModulesFmt = ", %[1]d module(s) inside the first layer apart agreeing before the first apart there"
+	directionPortFmt    = ", the port's logits ranking the implementation's token %[1]s"
+	directionRankFmt    = ", the model's implementation ranking the port's token %[1]d at the first position they differ"
 )
 
 // summary: the book's directions as measured, oldest first — facts only, inserted into the gate
@@ -391,6 +404,9 @@ func (b *DirectionBook) summary(modelBytes int64) string {
 		}
 		if d.HiddenSeen {
 			shut += fmt.Sprintf(directionHiddenFmt, d.BestHidden)
+		}
+		if d.ModulesSeen {
+			shut += fmt.Sprintf(directionModulesFmt, d.BestModules)
 		}
 		if d.Closed() {
 			shut += fmt.Sprintf(directionShutFmt, d.ClosedAt.UTC().Format("01/02 15:04"))
@@ -606,7 +622,8 @@ func runnerSource(ws, exe string, build ProcTrace, counterparts []string) string
 func directionSame(a, b DirectionMeasure) bool {
 	return a.TookPermille == b.TookPermille && a.Units == b.Units && a.UnitsOf == b.UnitsOf &&
 		a.Groups == b.Groups && a.GroupsOf == b.GroupsOf && a.Tokens == b.Tokens &&
-		a.Rank == b.Rank && a.HiddenMeasured == b.HiddenMeasured && a.Hidden == b.Hidden
+		a.Rank == b.Rank && a.HiddenMeasured == b.HiddenMeasured && a.Hidden == b.Hidden &&
+		a.ModulesMeasured == b.ModulesMeasured && a.Modules == b.Modules
 }
 
 // %[1]d of the model per mille, %[2]d/%[3]d units, %[4]d/%[5]d groups, %[6]d tokens, %[7]d rank, %[8]d hidden

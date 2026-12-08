@@ -618,3 +618,37 @@ func TestADirectionMeasuringWhatASpentOneDidIsThatDirectionRenamed(t *testing.T)
 		t.Fatalf("two runs that measured nothing were taken for one direction: %+v", d)
 	}
 }
+
+func TestMoreModulesAgreeingInsideTheFirstLayerApartIsMeaningfulProgress(t *testing.T) {
+	b := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{}}
+	key := "build/generate_e2e [port]"
+	at := time.Date(2026, 12, 7, 22, 8, 0, 0, time.UTC)
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 12515, Hidden: 1, HiddenMeasured: true}
+	note := func(hidden, modules int, measured bool) (*DirectionStat, bool) {
+		m.Hidden, m.Modules, m.ModulesMeasured = hidden, modules, measured
+		at = at.Add(20 * time.Minute)
+		return b.noteDirection(key, "integration_wrong_tokens", at, m)
+	}
+	note(1, 0, false)
+	if d, p := note(1, 2, true); p || d.BestModules != 2 || !d.ModulesSeen {
+		t.Fatalf("first measured, 2 agreeing: %v %+v", p, d)
+	}
+	if d, p := note(1, 2, true); p {
+		t.Fatalf("2 again: %v %+v", p, d)
+	}
+	if d, p := note(1, 4, true); !p || d.BestModules != 4 {
+		t.Fatalf("2 to 4 inside layer0: %v %+v", p, d)
+	}
+	if d, p := note(1, 3, true); p || d.BestModules != 4 {
+		t.Fatalf("4 to 3: %v %+v", p, d)
+	}
+	if s := b.summary(71908466688); !strings.Contains(s, "4 module(s) inside the first layer apart agreeing before the first apart there") {
+		t.Fatalf("summary: %s", s)
+	}
+	if d, p := note(2, 1, true); !p || d.BestHidden != 2 || d.BestModules != 1 {
+		t.Fatalf("layer0.out agreeing, layer1's modules measured anew: %v %+v", p, d)
+	}
+	if directionSame(DirectionMeasure{Hidden: 1, HiddenMeasured: true, Modules: 2, ModulesMeasured: true}, DirectionMeasure{Hidden: 1, HiddenMeasured: true, Modules: 3, ModulesMeasured: true}) {
+		t.Fatal("2 and 3 modules agreeing measured alike")
+	}
+}

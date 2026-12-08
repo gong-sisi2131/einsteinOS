@@ -347,6 +347,13 @@ var evalHiddenAgreed int
 
 var evalHiddenMeasured bool
 
+// evalModulesAgreed: inside the first layer apart, the modules the port gave within
+// hiddenApartShare of the implementation's before the first it gave apart; evalModulesMeasured:
+// whether its "hidden:" line gave any of them
+var evalModulesAgreed int
+
+var evalModulesMeasured bool
+
 const hiddenApartShare = 0.02
 
 func hiddenNames(n int) []string {
@@ -476,6 +483,7 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalFirstWrongRank = 0
 	evalPortRank, evalPortGap = 0, 0
 	evalHiddenAgreed, evalHiddenMeasured = 0, false
+	evalModulesAgreed, evalModulesMeasured = 0, false
 	arch := modelArchitecture(modelDir)
 	if arch == "" {
 		arch = "AutoModelForCausalLM"
@@ -555,7 +563,8 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	text += h
 	if names := hiddenNames(len(ref)); evalHiddenMeasured && evalHiddenAgreed < len(names) && first < len(evalJudgeModules) {
 		if layer, ok := strings.CutSuffix(names[evalHiddenAgreed], ".out"); ok && strings.HasPrefix(layer, "layer") {
-			m, _, _ := modulesText(layer, evalJudgeModules[first], hidden, first)
+			var m string
+			m, evalModulesAgreed, evalModulesMeasured = modulesText(layer, evalJudgeModules[first], hidden, first)
 			text += m
 		}
 	}

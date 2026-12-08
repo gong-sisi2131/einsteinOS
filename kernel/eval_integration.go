@@ -220,12 +220,14 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		evalTokensAgreed, evalFirstWrongRank = 0, 0
 		evalPortRank, evalPortGap = 0, 0
 		evalHiddenAgreed, evalHiddenMeasured = 0, false
+		evalModulesAgreed, evalModulesMeasured = 0, false
 		k, t := e2eGates(repo, sha, ws, unitID, rec.E2E, prev)
 		if book != nil {
 			m := measureDirection(rec.E2E, e2eUsedPortKernels(ws, unitID), evalTokensAgreed)
 			m.Rank = evalFirstWrongRank
 			m.PortRank, m.PortGap = evalPortRank, evalPortGap
 			m.Hidden, m.HiddenMeasured = evalHiddenAgreed, evalHiddenMeasured
+			m.Modules, m.ModulesMeasured = evalModulesAgreed, evalModulesMeasured
 			if evalPortRank > 0 && evalPortGap < 0 {
 				m.PortRank, m.PortGap = directionPortAbsent, 0
 			}
