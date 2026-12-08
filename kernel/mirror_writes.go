@@ -2020,7 +2020,7 @@ const (
 // shared_expert_parity failed on bf16_gemv_split and native_gdn_beta_gate, which
 // src/kernels/gpu/gemv_bf16.cu and gdn_native_pre.cu defined, and the conversations grepped
 // build.sh for shared_expert_parity's line four times.
-func linkNotTakenIn(mirror, out string, build ProcTrace) string {
+func linkNotTakenIn(mirror, out string, build ProcTrace, unitID ...string) string {
 	if mirror == "" || out == "" {
 		return ""
 	}
@@ -2089,6 +2089,9 @@ func linkNotTakenIn(mirror, out string, build ProcTrace) string {
 				continue
 			}
 			b.WriteString(fmt.Sprintf(linkNotTakenLineFmt, n, f, target, want[n]))
+			if len(unitID) > 0 {
+				b.WriteString(buildLinesNamingOf(unitID[0], target))
+			}
 			count++
 			break
 		}
@@ -2290,6 +2293,22 @@ func (u *mirrorUnit) buildLinesNaming(f string) string {
 		nos = append(nos[:mirrorBuildNamesMax], "…")
 	}
 	return fmt.Sprintf(mirrorBuildNamesFmt, build, strings.Join(nos, ", "), u.whose(build))
+}
+
+// buildLinesNamingOf: the lines of unitID's build.sh naming f (buildLinesNaming), with whose
+// build.sh is. 12/08 07:54 to 09:25 the link of build/generate_cli failed five times on
+// baloon::pfexp::expert_gu_bf16_launch, src/prefill/expert_bf16.cu's object not in it; the attn
+// part put #include "qsa_decode_attn.cu" into q35_attn.cu and the moe part took
+// #include "prefill/expert_bf16.cu" out of q35_moe.cu, and build.sh, where generate_cli's link is
+// written, no command of theirs changed.
+func buildLinesNamingOf(unitID, f string) string {
+	u := mirrorUnitNamed(unitID)
+	if u == nil {
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.buildLinesNaming(f)
 }
 
 func (u *mirrorUnit) compileFile(p string) (file, owner string) {

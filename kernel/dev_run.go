@@ -703,7 +703,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 					log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(inc), "\n", "; "))
 					report += inc
 				}
-				if notIn := linkNotTakenIn(mirror, o.Result.BuildOut, o.Result.Build); notIn != "" {
+				if notIn := linkNotTakenIn(mirror, o.Result.BuildOut, o.Result.Build, unit.ID); notIn != "" {
 					log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(notIn), "\n", "; "))
 					report += notIn
 				}

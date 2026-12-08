@@ -1611,3 +1611,34 @@ func TestAVerificationWaitsAsLongAsThePartsTookToAnswerTheTextBefore(t *testing.
 		t.Fatalf("no part answered the last text: %v", answered)
 	}
 }
+
+// 12/08 07:54 to 09:25 the link of build/generate_cli failed five times on
+// baloon::pfexp::expert_gu_bf16_launch, src/prefill/expert_bf16.cu's object not in it, and the
+// parts changed q35_attn.cu and q35_moe.cu, not build.sh, where that link is written
+func TestWhereBuildShWritesTheLinkThatTookNoObjectOfTheDefiningSourceIsSaid(t *testing.T) {
+	unit := "ulinkline"
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"src/prefill/expert_bf16.cu": "namespace baloon {\nnamespace pfexp {\ncudaError_t expert_gu_bf16_launch(const uint16_t* w, int n, cudaStream_t s) {\n  return cudaSuccess;\n}\n}  // namespace pfexp\n}  // namespace baloon\n",
+		".einsteinOS/verify/ulinkline/build.sh": "set -e\ncuobj src/prefill/expert_bf16.cu \"$OBJ/pic_expert_bf16.o\"\n" +
+			"link \"$OUT/generate_cli\" $OBJ/generate_cli.o $OBJ/q35_moe.o\n# generate_cli is the runner\n",
+	})
+	noteMirrorConv(unit, dir, "8d03ed76-0000-0000", "moe: src/driver/q35_moe.cu")
+	out := "[link] /tmp/v/build/generate_cli\n" +
+		"/usr/bin/ld: /tmp/v/build/.obj/q35_moe.o: in function `baloon::q35::moe_prompt(int)':\n" +
+		"q35_moe.cu:(.text+0x4ce): undefined reference to `baloon::pfexp::expert_gu_bf16_launch(unsigned short const*, int, CUstream_st*)'\n" +
+		"clang-16: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+	build := ProcTrace{Cmdlines: []string{
+		"/usr/local/corex/bin/clang++ -x cuda -c src/prefill/expert_bf16.cu -o /tmp/v/build/.obj/pic_expert_bf16.o",
+		"/usr/local/corex/bin/clang++ /tmp/v/build/.obj/generate_cli.o /tmp/v/build/.obj/q35_moe.o -o /tmp/v/build/generate_cli -lcudart",
+	}}
+	got := linkNotTakenIn(dir, out, build, unit)
+	want := "  expert_gu_bf16_launch: defined in src/prefill/expert_bf16.cu — the link of /tmp/v/build/generate_cli, which failed in q35_moe.o, names no object of it\n" +
+		"    .einsteinOS/verify/ulinkline/build.sh names it at line(s) 3, 4 — "
+	if !strings.Contains(got, want) {
+		t.Fatalf("lacks %q:\n%s", want, got)
+	}
+	if got := linkNotTakenIn(dir, out, build); strings.Contains(got, "names it at line(s)") {
+		t.Fatalf("no unit, a build.sh read:\n%s", got)
+	}
+}
