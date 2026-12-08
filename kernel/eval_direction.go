@@ -54,6 +54,10 @@ type DirectionStat struct {
 	// within hiddenApartShare of the implementation's before the first it gave apart
 	BestModules int  `json:"best_modules,omitempty"`
 	ModulesSeen bool `json:"modules_seen,omitempty"`
+	// ModulesOffered: the verifications whose gate text gave the implementation's modules inside
+	// the first layer apart; ModulesReopened: whether the direction was reopened for them
+	ModulesOffered  int  `json:"modules_offered,omitempty"`
+	ModulesReopened bool `json:"modules_reopened,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -70,6 +74,7 @@ type DirectionMeasure struct {
 	HiddenMeasured                       bool
 	Modules                              int
 	ModulesMeasured                      bool
+	ModulesOffered                       bool
 }
 
 // directionLength: the verifications a direction is given at first and at each meaningful
@@ -134,6 +139,8 @@ func loadDirections(dir, unitID string) *DirectionBook {
 		closedAt := d.ClosedAt
 		if d.reopenForRank() {
 			log.Printf(directionReopenedFmt, unitID, key, closedAt.UTC().Format("01/02 15:04"), directionLength())
+		} else if d.reopenForModules() {
+			log.Printf(directionModulesReopenedFmt, unitID, key, closedAt.UTC().Format("01/02 15:04"), d.ModulesOffered, directionLength())
 		}
 	}
 	return b
@@ -301,6 +308,9 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 		return d, false
 	}
 	d.Verifications++
+	if m.ModulesOffered {
+		d.ModulesOffered++
+	}
 	if directionMeasuredEnough(m) {
 		d.Last, d.LastMeasured = m, true
 	}
@@ -361,6 +371,20 @@ func (d *DirectionStat) reopenForRank() bool {
 	d.ClosedAt, d.Budget, d.RankReopened = time.Time{}, d.Verifications+directionLength(), true
 	return true
 }
+
+// reopenForModules: a direction closed on integration_wrong_tokens, its hidden states measured,
+// with the port giving none of the modules inside the first layer apart and its runs given those
+// modules' names in at most one verification — none after which its conversation could answer
+// them — is given once the verifications a direction is given at first.
+func (d *DirectionStat) reopenForModules() bool {
+	if !d.Closed() || d.LastGate != "integration_wrong_tokens" || !d.HiddenSeen || d.ModulesSeen || d.ModulesOffered > 1 || d.ModulesReopened {
+		return false
+	}
+	d.ClosedAt, d.Budget, d.ModulesReopened = time.Time{}, d.Verifications+directionLength(), true
+	return true
+}
+
+const directionModulesReopenedFmt = "eval_direction: %[1]s: the direction %[2]s, closed at %[3]s on integration_wrong_tokens with its runner giving none of the modules inside the first layer apart, their names given to it in %[4]d verification(s), is given %[5]d verification(s) more"
 
 const directionReopenedFmt = "eval_direction: %[1]s: the direction %[2]s, closed at %[3]s on integration_wrong_tokens before the rank the model's implementation gives the port's token at the first position they differ was measured, is given %[4]d verification(s) more"
 

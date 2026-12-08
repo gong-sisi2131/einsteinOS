@@ -652,3 +652,46 @@ func TestMoreModulesAgreeingInsideTheFirstLayerApartIsMeaningfulProgress(t *test
 		t.Fatal("2 and 3 modules agreeing measured alike")
 	}
 }
+
+func TestADirectionClosedBeforeItsRunnerCouldGiveTheModulesInsideTheFirstLayerApartIsReopenedOnce(t *testing.T) {
+	dir := t.TempDir()
+	closed := time.Date(2026, 12, 8, 3, 28, 11, 0, time.UTC)
+	key := "build/generate_e2e [port]"
+	e2e := func() *DirectionStat {
+		return &DirectionStat{Key: key, Verifications: 3, Budget: 3, BestTookPermille: 1000, BestUnits: 5, BestGroups: 27, BestRank: 12515,
+			BestPortRank: 3, BestPortGap: 1.756, BestHidden: 1, HiddenSeen: true, ClosedAt: closed, LastGate: "integration_wrong_tokens"}
+	}
+	load := func(d *DirectionStat) *DirectionStat {
+		writeDirections(dir, &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{key: d}})
+		return loadDirections(dir, "uintegration01529aaa82b9").Dirs[key]
+	}
+	if d := load(e2e()); d.Closed() || d.Budget != 6 || !d.ModulesReopened {
+		t.Fatalf("closed at 03:28 as the modules were first given: %+v", d)
+	}
+	if d := load(func() *DirectionStat { d := e2e(); d.ModulesOffered = 1; return d }()); d.Closed() {
+		t.Fatalf("given them in its last verification alone: %+v", d)
+	}
+	for name, f := range map[string]func(*DirectionStat){
+		"given them twice":     func(d *DirectionStat) { d.ModulesOffered = 2 },
+		"gave some of them":    func(d *DirectionStat) { d.ModulesSeen = true },
+		"reopened for them":    func(d *DirectionStat) { d.ModulesReopened = true },
+		"no hidden states":     func(d *DirectionStat) { d.HiddenSeen = false },
+		"closed on other gate": func(d *DirectionStat) { d.LastGate = "integration_e2e_not_port" },
+	} {
+		d := e2e()
+		f(d)
+		if d := load(d); !d.Closed() {
+			t.Fatalf("%s: reopened %+v", name, d)
+		}
+	}
+	b := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{}}
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 12515, Hidden: 1, HiddenMeasured: true, ModulesOffered: true}
+	at := closed
+	for i := 0; i < 3; i++ {
+		at = at.Add(20 * time.Minute)
+		b.noteDirection(key, "integration_wrong_tokens", at, m)
+	}
+	if d := b.Dirs[key]; !d.Closed() || d.ModulesOffered != 3 || d.reopenForModules() {
+		t.Fatalf("given the modules in each of its 3, none answered: %+v", d)
+	}
+}

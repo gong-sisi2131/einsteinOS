@@ -353,8 +353,8 @@ func TestInsideTheFirstLayerApartTheFirstModuleApartIsGiven(t *testing.T) {
 	want := "inside layer0 at the position generated token 0 is ranked from, each module's RMS, the implementation/the port (the port's read from its \"hidden:\" line under the same name): " +
 		"layer0.input_layernorm.in:0.0115/0.0115 layer0.linear_attn:0.021/0.0211 layer0.post_attention_layernorm.in:0.026/0.026 layer0.mlp.shared_expert:0.012/0.0001 layer0.mlp:0.018/none; " +
 		"first apart by more than 2% at layer0.mlp.shared_expert, the implementation 0.012, the port 0.0001"
-	if !strings.Contains(txt, want) || strings.Contains(txt, "layer1.linear_attn") {
-		t.Fatalf("%q missing:\n%s", want, txt)
+	if !strings.Contains(txt, want) || strings.Contains(txt, "layer1.linear_attn") || !evalModulesOffered {
+		t.Fatalf("%q missing (offered %v):\n%s", want, evalModulesOffered, txt)
 	}
 	br.PortHidden = br.PortHidden[:2]
 	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "layer0.mlp:0.018/none; the port's \"hidden:\" line gives none of them") {
@@ -369,7 +369,7 @@ func TestInsideTheFirstLayerApartTheFirstModuleApartIsGiven(t *testing.T) {
 		t.Fatalf("layer1 apart:\n%s", txt)
 	}
 	br.PortHidden = []HiddenValue{{"embed", 0.02}}
-	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "inside ") {
+	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "inside ") || evalModulesOffered {
 		t.Fatalf("embed apart has no modules:\n%s", txt)
 	}
 }
