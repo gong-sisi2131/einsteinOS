@@ -576,3 +576,45 @@ func TestAGateOutsideTheUnitSpendsNoneOfTheDirectionsBudget(t *testing.T) {
 		}
 	}
 }
+
+// 12/07 src/driver/generate_cli.cpp spent its 3 verifications by 20:08 on 100% of the model, 5 of
+// 5 units, 27 of 27 groups, 0 tokens, the implementation ranking the port's token 12515 and 1
+// hidden state agreeing; at 20:42 a conversation wrote src/driver/generate_e2e.cpp and
+// build/generate_e2e measured the same at 22:08, as verification 1 of 3 of a new direction.
+func TestADirectionMeasuringWhatASpentOneDidIsThatDirectionRenamed(t *testing.T) {
+	b := &DirectionBook{Dirs: map[string]*DirectionStat{}}
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27,
+		Tokens: 0, Rank: 12515, PortRank: 3, PortGap: 1.914, Hidden: 1, HiddenMeasured: true}
+	old, new := "src/driver/generate_cli.cpp [port]", "build/generate_e2e [port]"
+	for i := 1; i <= 3; i++ {
+		if d, _ := b.noteDirection(old, "integration_wrong_tokens", time.Now(), m); d.Verifications != i {
+			t.Fatalf("%d: %+v", i, d)
+		}
+	}
+	d, _ := b.noteDirection(new, "integration_wrong_tokens", time.Now(), m)
+	if d.Key != old || d.Verifications != 4 || b.Dirs[new] != nil {
+		t.Fatalf("the new name got its own budget: %+v", d)
+	}
+	// a run that measures otherwise is its own direction
+	better := m
+	better.Hidden = 24
+	d, _ = b.noteDirection("build/gen_run13 [port]", "integration_wrong_tokens", time.Now(), better)
+	if d.Key != "build/gen_run13 [port]" || d.Verifications != 1 {
+		t.Fatalf("%+v", d)
+	}
+	// a direction with budget left is not taken over by a new name
+	b2 := &DirectionBook{Dirs: map[string]*DirectionStat{}}
+	b2.noteDirection(old, "integration_wrong_tokens", time.Now(), m)
+	if d, _ := b2.noteDirection(new, "integration_wrong_tokens", time.Now(), m); d.Key != new {
+		t.Fatalf("%+v", d)
+	}
+	// a run measuring nothing — no model read, no group — tells no direction from another
+	b3 := &DirectionBook{Dirs: map[string]*DirectionStat{}}
+	empty := DirectionMeasure{}
+	for i := 0; i < 3; i++ {
+		b3.noteDirection(old, "integration_e2e_failed", time.Now(), empty)
+	}
+	if d, _ := b3.noteDirection(new, "integration_e2e_failed", time.Now(), empty); d.Key != new {
+		t.Fatalf("two runs that measured nothing were taken for one direction: %+v", d)
+	}
+}

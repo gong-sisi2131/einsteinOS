@@ -36,16 +36,20 @@ type DirectionStat struct {
 	// the direction's best of the measures only real work raises: the most of the model's
 	// bytes its runner took in (per mille), the units whose kernels that runner launched
 	// itself, the generated tokens agreeing with the model's own implementation
-	BestTookPermille int     `json:"best_took_permille"`
-	BestUnits        int     `json:"best_units"`
-	BestTokens       int     `json:"best_tokens"`
-	BestGroups       int     `json:"best_groups,omitempty"`
-	BestRank         int     `json:"best_rank,omitempty"`
-	RankReopened     bool    `json:"rank_reopened,omitempty"`
-	BestPortRank     int     `json:"best_port_rank,omitempty"`
-	BestPortGap      float64 `json:"best_port_gap,omitempty"`
-	BestHidden       int     `json:"best_hidden,omitempty"`
-	HiddenSeen       bool    `json:"hidden_seen,omitempty"`
+	BestTookPermille int  `json:"best_took_permille"`
+	BestUnits        int  `json:"best_units"`
+	BestTokens       int  `json:"best_tokens"`
+	BestGroups       int  `json:"best_groups,omitempty"`
+	BestRank         int  `json:"best_rank,omitempty"`
+	RankReopened     bool `json:"rank_reopened,omitempty"`
+	// Last: what this direction's last run measured, and whether one has been measured — a
+	// direction a later name measures just alike is that direction renamed (sameMeasured)
+	Last         DirectionMeasure `json:"last,omitempty"`
+	LastMeasured bool             `json:"last_measured,omitempty"`
+	BestPortRank int              `json:"best_port_rank,omitempty"`
+	BestPortGap  float64          `json:"best_port_gap,omitempty"`
+	BestHidden   int              `json:"best_hidden,omitempty"`
+	HiddenSeen   bool             `json:"hidden_seen,omitempty"`
 	// ClosedAt: when the direction used its budget with no meaningful progress; a run in a
 	// closed direction is not evaluated again
 	ClosedAt time.Time `json:"closed_at,omitempty"`
@@ -258,6 +262,18 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	d := b.Dirs[key]
 	first := d == nil
 	if first {
+		// a direction whose first run measures exactly what a spent direction's runs measured is
+		// that direction under another name: it goes on with what is left of that budget, not a
+		// new one. 12/07 src/driver/generate_cli.cpp spent its 3 verifications by 20:08 on 100% of
+		// the model, 5 of 5 units, 27 of 27 groups, 0 tokens and the implementation ranking the
+		// port's token 12515 with 1 hidden state agreeing; at 20:42 a conversation wrote
+		// src/driver/generate_e2e.cpp, and build/generate_e2e measured the same at 22:08 as
+		// verification 1 of 3 of a new direction.
+		if spent := b.sameMeasured(key, gate, m); spent != nil {
+			log.Printf("eval: %s measures what %s did, %s: it goes on as that direction", key, spent.Key, directionMeasureText(m))
+			spent.LastAt = at
+			return b.noteDirection(spent.Key, gate, at, m)
+		}
 		d = &DirectionStat{Key: key, FirstAt: at, Budget: directionLength()}
 		b.Dirs[key] = d
 	}
@@ -279,6 +295,9 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 		return d, false
 	}
 	d.Verifications++
+	if directionMeasuredEnough(m) {
+		d.Last, d.LastMeasured = m, true
+	}
 	rankBetter := m.Rank > 0 && m.Tokens == d.BestTokens && d.BestRank > 0 && m.Rank < d.BestRank
 	samePos := m.Tokens == d.BestTokens
 	portBetter := samePos && m.PortRank > 0 && d.BestPortRank > 0 && (m.PortRank < d.BestPortRank ||
@@ -578,4 +597,49 @@ func runnerSource(ws, exe string, build ProcTrace, counterparts []string) string
 		}
 	}
 	return ""
+}
+
+// directionSame: the measures two runs of one direction give alike — what the runner took in of
+// the model, the units whose kernels it launched, the tensor groups it launched one for, the
+// tokens that agree, and, where the judge measured them, where the implementation ranks the
+// port's first differing token and how many hidden states agree from the first.
+func directionSame(a, b DirectionMeasure) bool {
+	return a.TookPermille == b.TookPermille && a.Units == b.Units && a.UnitsOf == b.UnitsOf &&
+		a.Groups == b.Groups && a.GroupsOf == b.GroupsOf && a.Tokens == b.Tokens &&
+		a.Rank == b.Rank && a.HiddenMeasured == b.HiddenMeasured && a.Hidden == b.Hidden
+}
+
+// %[1]d of the model per mille, %[2]d/%[3]d units, %[4]d/%[5]d groups, %[6]d tokens, %[7]d rank, %[8]d hidden
+const directionMeasureFmt = "%[1]d‰ of the model, %[2]d of %[3]d units, %[4]d of %[5]d groups, %[6]d token(s) agreeing, the implementation ranking the port's first differing token %[7]d, %[8]d hidden state(s) agreeing"
+
+func directionMeasureText(m DirectionMeasure) string {
+	return fmt.Sprintf(directionMeasureFmt, m.TookPermille, m.Units, m.UnitsOf, m.Groups, m.GroupsOf, m.Tokens, m.Rank, m.Hidden)
+}
+
+// directionMeasuredEnough: a run measured enough of the model for sameMeasured to tell one
+// direction from another by it — a run that read none of the model and generated nothing measures
+// the same as every other such run.
+func directionMeasuredEnough(m DirectionMeasure) bool {
+	return m.TookPermille > 0 && m.UnitsOf > 0 && m.GroupsOf > 0
+}
+
+// sameMeasured: the direction, other than key, whose runs measured just what m does and which has
+// no budget left — the one key would be a new name for; nil when there is none.
+func (b *DirectionBook) sameMeasured(key, gate string, m DirectionMeasure) *DirectionStat {
+	if gateOutsideUnit(gate) || !directionMeasuredEnough(m) {
+		return nil
+	}
+	var keys []string
+	for k := range b.Dirs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		d := b.Dirs[k]
+		if k == key || d.Verifications < d.Budget || !d.LastMeasured || !directionSame(d.Last, m) {
+			continue
+		}
+		return d
+	}
+	return nil
 }
