@@ -28,19 +28,22 @@ import (
 const (
 	// GateReferenceImplMissing: the implementation the model names cannot be run on this
 	// machine — a fact about the machine, which no conversation can change (gateIsMachine)
-	GateReferenceImplMissing     = "integration_reference_impl_missing"
-	gateReferenceImplMissingFmt  = GateReferenceImplMissing + ": %[1]s, the implementation %[2]s/config.json names, could not be run on it here, so what the port generated could not be checked: %[3]s"
-	gateWrongTokensFmt           = "integration_wrong_tokens: given the same prompt and the tokens before it, %[1]s (the implementation the model's config.json names) ranks first another token than the port generated at %[2]d of %[3]d position(s); the first, generated token %[4]d: the port %[5]d, %[1]s %[6]d"
-	gateWrongTokensAtFmt         = "\n  generated token %[1]d: the port %[2]d, the implementation %[3]d"
-	gateWrongTokensPortFmt       = "\n  generated token %[6]d in the port's \"logits:\" line for it: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
-	gateWrongTokensPortAbsentFmt = "\n  generated token %[4]d in the port's \"logits:\" line for it: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
-	gateWrongTokensNoPortFmt     = "\n  generated token %[2]d: the runner printed %[3]d \"logits: <id>:<logit> …\" line(s), the k-th read as generated token k's, none for it, where its own logits rank the implementation's %[1]d not measured"
-	gateWrongTokensHiddenFmt     = "\n  hidden-state RMS at the position generated token %[6]d is ranked from: first apart by more than %[1]g%% at %[2]s, the implementation %.4[3]g, the port %[4]s; each, the implementation/the port: %[5]s"
-	gateWrongTokensHiddenSameFmt = "\n  hidden-state RMS at the position generated token %[3]d is ranked from: within %[1]g%% at each; each, the implementation/the port: %[2]s"
-	gateWrongTokensNoHiddenFmt   = "\n  hidden-state RMS at the position generated token %[2]d is ranked from: the runner printed %[3]d \"hidden: <name>:<rms> …\" line(s), the k-th read as generated token k's, none for it; the implementation's: %[1]s"
-	gateWrongTokensRankFmt       = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
-	evalCorrectScriptName        = "einsteinos_teacher_forced.py"
-	evalCorrectUnavailableMarker = "unavailable:"
+	GateReferenceImplMissing      = "integration_reference_impl_missing"
+	gateReferenceImplMissingFmt   = GateReferenceImplMissing + ": %[1]s, the implementation %[2]s/config.json names, could not be run on it here, so what the port generated could not be checked: %[3]s"
+	gateWrongTokensFmt            = "integration_wrong_tokens: given the same prompt and the tokens before it, %[1]s (the implementation the model's config.json names) ranks first another token than the port generated at %[2]d of %[3]d position(s); the first, generated token %[4]d: the port %[5]d, %[1]s %[6]d"
+	gateWrongTokensAtFmt          = "\n  generated token %[1]d: the port %[2]d, the implementation %[3]d"
+	gateWrongTokensPortFmt        = "\n  generated token %[6]d in the port's \"logits:\" line for it: the implementation's %[1]d ranked %[2]d of %[3]d, %.4[4]g below the port's first, %[5]d"
+	gateWrongTokensPortAbsentFmt  = "\n  generated token %[4]d in the port's \"logits:\" line for it: the implementation's %[1]d not among its %[2]d, the port's first %[3]d"
+	gateWrongTokensNoPortFmt      = "\n  generated token %[2]d: the runner printed %[3]d \"logits: <id>:<logit> …\" line(s), the k-th read as generated token k's, none for it, where its own logits rank the implementation's %[1]d not measured"
+	gateWrongTokensHiddenFmt      = "\n  hidden-state RMS at the position generated token %[6]d is ranked from: first apart by more than %[1]g%% at %[2]s, the implementation %.4[3]g, the port %[4]s; each, the implementation/the port: %[5]s"
+	gateWrongTokensHiddenSameFmt  = "\n  hidden-state RMS at the position generated token %[3]d is ranked from: within %[1]g%% at each; each, the implementation/the port: %[2]s"
+	gateWrongTokensNoHiddenFmt    = "\n  hidden-state RMS at the position generated token %[2]d is ranked from: the runner printed %[3]d \"hidden: <name>:<rms> …\" line(s), the k-th read as generated token k's, none for it; the implementation's: %[1]s"
+	gateWrongTokensModulesFmt     = "\n  inside %[1]s at the position generated token %[2]d is ranked from, each module's RMS, the implementation/the port (the port's read from its \"hidden:\" line under the same name): %[3]s; first apart by more than %[4]g%% at %[5]s, the implementation %.4[6]g, the port %.4[7]g"
+	gateWrongTokensModulesSameFmt = "\n  inside %[1]s at the position generated token %[2]d is ranked from, each module's RMS, the implementation/the port (the port's read from its \"hidden:\" line under the same name): %[3]s; within %[4]g%% at each of the %[5]d the port gives"
+	gateWrongTokensModulesNoneFmt = "\n  inside %[1]s at the position generated token %[2]d is ranked from, each module's RMS, the implementation/the port (the port's read from its \"hidden:\" line under the same name): %[3]s; the port's \"hidden:\" line gives none of them"
+	gateWrongTokensRankFmt        = "; the implementation ranks the port's %[1]d %[2]d with probability %.4[3]g, its first five: %[4]s"
+	evalCorrectScriptName         = "einsteinos_teacher_forced.py"
+	evalCorrectUnavailableMarker  = "unavailable:"
 )
 
 // evalCorrectScript: one forward pass of the class config.json names over prompt +
@@ -404,6 +407,53 @@ func hiddenText(ref []float64, port []HiddenValue, k, lines int) (text string, a
 	return fmt.Sprintf(gateWrongTokensHiddenFmt, hiddenApartShare*100, names[apart], ref[apart], ps, strings.Join(each, " "), k), apart, true
 }
 
+// modulesText: inside layer (the first whose output is apart), each module's RMS the judge gave at
+// the position generated token k is ranked from beside the port's value under the same name, and
+// the first the port gives more than hiddenApartShare apart; agreed counts those the port gives
+// within it before that one, measured whether the port gives any.
+func modulesText(layer string, ref []NamedRMS, port []HiddenValue, k int) (text string, agreed int, measured bool) {
+	got := map[string]float64{}
+	for _, p := range port {
+		got[p.Key] = p.V
+	}
+	apart, given := -1, 0
+	var each []string
+	var in []NamedRMS
+	for _, r := range ref {
+		if strings.HasPrefix(r.Name, layer+".") {
+			in = append(in, r)
+		}
+	}
+	if len(in) == 0 {
+		return "", 0, false
+	}
+	for i, r := range in {
+		p, ok := got[r.Name]
+		ps := "none"
+		if ok {
+			ps = fmt.Sprintf("%.4g", p)
+			given++
+		}
+		each = append(each, fmt.Sprintf("%s:%.4g/%s", r.Name, r.V, ps))
+		if !ok || apart >= 0 {
+			continue
+		}
+		if math.Abs(p-r.V) > hiddenApartShare*math.Abs(r.V) && math.Abs(p-r.V) > 1e-6 {
+			apart = i
+		} else {
+			agreed++
+		}
+	}
+	all := strings.Join(each, " ")
+	switch {
+	case given == 0:
+		return fmt.Sprintf(gateWrongTokensModulesNoneFmt, layer, k, all), 0, false
+	case apart < 0:
+		return fmt.Sprintf(gateWrongTokensModulesSameFmt, layer, k, all, hiddenApartShare*100, given), agreed, true
+	}
+	return fmt.Sprintf(gateWrongTokensModulesFmt, layer, k, all, hiddenApartShare*100, in[apart].Name, in[apart].V, got[in[apart].Name]), agreed, true
+}
+
 func portRank(logits [][2]float64, want int) (rank int, gap float64, top int) {
 	if len(logits) == 0 {
 		return 0, 0, 0
@@ -503,5 +553,11 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	var h string
 	h, evalHiddenAgreed, evalHiddenMeasured = hiddenText(ref, hidden, first, len(hiddenBy))
 	text += h
+	if names := hiddenNames(len(ref)); evalHiddenMeasured && evalHiddenAgreed < len(names) && first < len(evalJudgeModules) {
+		if layer, ok := strings.CutSuffix(names[evalHiddenAgreed], ".out"); ok && strings.HasPrefix(layer, "layer") {
+			m, _, _ := modulesText(layer, evalJudgeModules[first], hidden, first)
+			text += m
+		}
+	}
 	return "integration_wrong_tokens", text
 }

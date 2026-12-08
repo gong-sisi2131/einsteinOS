@@ -332,3 +332,44 @@ func TestTheJudgeGivesEachModuleOfEachLayerByItsName(t *testing.T) {
 		t.Fatalf("modules: %v", evalJudgeModules)
 	}
 }
+
+func TestInsideTheFirstLayerApartTheFirstModuleApartIsGiven(t *testing.T) {
+	model := filepath.Join(t.TempDir(), "Qwen3.6-35B-A3B")
+	os.MkdirAll(model, 0o755)
+	os.WriteFile(filepath.Join(model, "config.json"), []byte(`{"architectures":["Qwen3_5MoeForCausalLM"]}`), 0o644)
+	old := evalTeacherForcedFn
+	defer func() { evalTeacherForcedFn = old }()
+	mods := []NamedRMS{{"layer0.input_layernorm.in", 0.0115}, {"layer0.linear_attn", 0.021}, {"layer0.post_attention_layernorm.in", 0.026},
+		{"layer0.mlp.shared_expert", 0.012}, {"layer0.mlp", 0.018}, {"layer1.linear_attn", 0.05}}
+	evalTeacherForcedFn = func(dir, arch string, p, g []int) ([]int, string, string) {
+		evalJudgeHidden = [][]float64{{0.0115, 0.03248, 0.05174, 2.341}}
+		evalJudgeModules = [][]NamedRMS{mods}
+		return []int{16}, arch, ""
+	}
+	br := EvalBenchRun{PromptIDs: []int{248044}, GeneratedIDs: []int{198},
+		PortHidden: []HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.01667}, {"layer0.input_layernorm.in", 0.0115},
+			{"layer0.linear_attn", 0.0211}, {"layer0.post_attention_layernorm.in", 0.026}, {"layer0.mlp.shared_expert", 0.0001}}}
+	_, txt := evalCorrectGate(br, model)
+	want := "inside layer0 at the position generated token 0 is ranked from, each module's RMS, the implementation/the port (the port's read from its \"hidden:\" line under the same name): " +
+		"layer0.input_layernorm.in:0.0115/0.0115 layer0.linear_attn:0.021/0.0211 layer0.post_attention_layernorm.in:0.026/0.026 layer0.mlp.shared_expert:0.012/0.0001 layer0.mlp:0.018/none; " +
+		"first apart by more than 2% at layer0.mlp.shared_expert, the implementation 0.012, the port 0.0001"
+	if !strings.Contains(txt, want) || strings.Contains(txt, "layer1.linear_attn") {
+		t.Fatalf("%q missing:\n%s", want, txt)
+	}
+	br.PortHidden = br.PortHidden[:2]
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "layer0.mlp:0.018/none; the port's \"hidden:\" line gives none of them") {
+		t.Fatalf("none given:\n%s", txt)
+	}
+	br.PortHidden = []HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.01667}, {"layer0.linear_attn", 0.021}}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "; within 2% at each of the 1 the port gives") {
+		t.Fatalf("all given within:\n%s", txt)
+	}
+	br.PortHidden = []HiddenValue{{"embed", 0.0115}, {"layer0.out", 0.03248}, {"layer1.out", 0.07}}
+	if _, txt := evalCorrectGate(br, model); !strings.Contains(txt, "inside layer1 at the position") || !strings.Contains(txt, "layer1.linear_attn:0.05/none") {
+		t.Fatalf("layer1 apart:\n%s", txt)
+	}
+	br.PortHidden = []HiddenValue{{"embed", 0.02}}
+	if _, txt := evalCorrectGate(br, model); strings.Contains(txt, "inside ") {
+		t.Fatalf("embed apart has no modules:\n%s", txt)
+	}
+}
