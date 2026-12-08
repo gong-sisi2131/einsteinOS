@@ -313,3 +313,22 @@ func TestTheFirstGeneratedTokenThatDiffersIsWhereThePortsLinesAreRead(t *testing
 		t.Fatalf("rank %d agreed %d", evalPortRank, evalHiddenAgreed)
 	}
 }
+
+func TestTheJudgeGivesEachModuleOfEachLayerByItsName(t *testing.T) {
+	old := teacherForcedRun
+	defer func() { teacherForcedRun = old }()
+	teacherForcedRun = func(python, script, spec string) (string, error) {
+		if b, _ := os.ReadFile(script); !strings.Contains(string(b), "register_forward_pre_hook(pre, with_kwargs=True)") {
+			t.Fatalf("the script watches no module")
+		}
+		return `{"class": "Qwen3_5MoeForCausalLM", "argmax": [16], "rank": [12515], "prob": [7.874e-06], "top": [[[16, 0.02619]]], "hidden": [[0.0115, 0.03248]],` +
+			` "modules": [[["layer0.input_layernorm.in", 0.0115], ["layer0.linear_attn", 0.021], ["layer0.post_attention_layernorm.in", 0.026], ["layer0.mlp.shared_expert", 0.012], ["layer0.mlp", 0.018]]]}`, nil
+	}
+	evalJudgeModules = nil
+	if _, _, why := teacherForcedWith("python3", t.TempDir(), "Qwen3_5MoeForCausalLM", []int{248044}, []int{198}); why != "" {
+		t.Fatal(why)
+	}
+	if len(evalJudgeModules) != 1 || len(evalJudgeModules[0]) != 5 || evalJudgeModules[0][2] != (NamedRMS{"layer0.post_attention_layernorm.in", 0.026}) {
+		t.Fatalf("modules: %v", evalJudgeModules)
+	}
+}

@@ -60,8 +60,62 @@ except Exception as e:
 model.eval()
 p, g = spec["prompt"], spec["generated"]
 ids = torch.tensor([p + g[:-1]], device=model.device)
+n = len(p) + len(g) - 1
+seen, rows = [], {}
+def per_position(t):
+    if isinstance(t, (tuple, list)):
+        t = t[0] if t else None
+    if not torch.is_tensor(t) or not t.is_floating_point():
+        return None
+    t = t.detach().float()
+    if t.dim() >= 3 and t.shape[0] == 1 and t.shape[1] == n:
+        t = t[0].reshape(n, -1)
+    elif t.dim() == 3 and t.shape[0] == 1 and t.shape[2] == n:
+        t = t[0].transpose(0, 1)
+    elif t.dim() == 2 and t.shape[0] % n == 0:
+        t = t.reshape(n, -1)
+    else:
+        return None
+    return t.pow(2).mean(-1).sqrt().tolist()
+def watch(name, top):
+    def pre(m, args, kwargs):
+        if top:
+            seen.append(name + ".in")
+            r = per_position(args[0] if args else kwargs.get("hidden_states"))
+            if r is not None:
+                rows[name + ".in"] = r
+        seen.append(name)
+    def post(m, args, out):
+        r = per_position(out)
+        if r is not None:
+            rows[name] = r
+    return pre, post
+try:
+    layers = None
+    for path in ("model.layers", "model.language_model.layers", "language_model.model.layers"):
+        o = model
+        try:
+            for a in path.split("."):
+                o = getattr(o, a)
+            layers = o
+            break
+        except AttributeError:
+            pass
+    for li, layer in enumerate(layers or []):
+        for name, mod in layer.named_modules():
+            if not name or name.count(".") > 1 or not any(True for _ in mod.parameters()):
+                continue
+            pre, post = watch("layer%d.%s" % (li, name), "." not in name)
+            mod.register_forward_pre_hook(pre, with_kwargs=True)
+            mod.register_forward_hook(post)
+except Exception:
+    seen, rows = [], {}
 with torch.no_grad():
     out = model(input_ids=ids, output_hidden_states=True)
+modules = []
+for k in range(len(g) if rows else 0):
+    at = len(p) - 1 + k
+    modules.append([[name, rows[name][at]] for name in dict.fromkeys(seen) if name in rows])
 logits = out.logits[0]
 import math
 hidden = []
@@ -85,7 +139,7 @@ for i, row in enumerate(logits[len(p) - 1:].float().tolist()):
         rank.append(len(row) + 1)
         prob.append(0.0)
     top.append([[j, math.exp(row[j] - m) / z] for j in order[:5]])
-print(json.dumps({"class": type(model).__name__, "argmax": argmax, "rank": rank, "prob": prob, "top": top, "hidden": hidden}))
+print(json.dumps({"class": type(model).__name__, "argmax": argmax, "rank": rank, "prob": prob, "top": top, "hidden": hidden, "modules": modules}))
 `
 
 // teacherForcedRun runs the teacher-forcing script with python (a variable for tests).
@@ -110,9 +164,10 @@ func teacherForcedWith(python, modelDir, arch string, prompt, generated []int) (
 		return nil, "", tailText(strings.TrimSpace(out)+" ("+err.Error()+")", 1500)
 	}
 	var res struct {
-		Class  string      `json:"class"`
-		Argmax []int       `json:"argmax"`
-		Hidden [][]float64 `json:"hidden"`
+		Class   string       `json:"class"`
+		Argmax  []int        `json:"argmax"`
+		Hidden  [][]float64  `json:"hidden"`
+		Modules [][]NamedRMS `json:"modules"`
 		judgeRanks
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -124,6 +179,9 @@ func teacherForcedWith(python, modelDir, arch string, prompt, generated []int) (
 	}
 	if len(res.Hidden) > 0 {
 		evalJudgeHidden = res.Hidden
+	}
+	if len(res.Modules) > 0 {
+		evalJudgeModules = res.Modules
 	}
 	return res.Argmax, res.Class, ""
 }
@@ -137,6 +195,30 @@ type judgeRanks struct {
 var evalJudgeRanks *judgeRanks
 
 var evalJudgeHidden [][]float64
+
+// NamedRMS: the RMS at one position of what one module of a decoder layer of the model's
+// implementation takes in (<name>.in, the layer's own modules) or gives out (<name>), named
+// layer<k>.<its path in the layer> as the implementation names it — read from the judge's
+// ["<name>", <rms>] pairs, in the order the modules start
+type NamedRMS struct {
+	Name string
+	V    float64
+}
+
+func (n *NamedRMS) UnmarshalJSON(b []byte) error {
+	var pair [2]json.RawMessage
+	if err := json.Unmarshal(b, &pair); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(pair[0], &n.Name); err != nil {
+		return err
+	}
+	return json.Unmarshal(pair[1], &n.V)
+}
+
+// evalJudgeModules: at the position each generated token is ranked from, the RMS of each
+// module of each decoder layer of the implementation, in the order the modules start
+var evalJudgeModules [][]NamedRMS
 
 // judgeEnvForFn: the judge environment for the model, measured and built (eval_judge.go); a
 // variable for tests.
@@ -340,6 +422,7 @@ func evalCorrectGate(br EvalBenchRun, modelDir string) (kind, text string) {
 	evalTokensAgreed = 0
 	evalJudgeRanks = nil
 	evalJudgeHidden = nil
+	evalJudgeModules = nil
 	evalFirstWrongRank = 0
 	evalPortRank, evalPortGap = 0, 0
 	evalHiddenAgreed, evalHiddenMeasured = 0, false
