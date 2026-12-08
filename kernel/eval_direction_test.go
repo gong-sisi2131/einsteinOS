@@ -695,3 +695,22 @@ func TestADirectionClosedBeforeItsRunnerCouldGiveTheModulesInsideTheFirstLayerAp
 		t.Fatalf("given the modules in each of its 3, none answered: %+v", d)
 	}
 }
+
+func TestAClosedDirectionEvaluatedAgainIsOpenWhenItProgressed(t *testing.T) {
+	key := "build/generate_e2e [port]"
+	closed := time.Date(2026, 12, 8, 5, 45, 26, 0, time.UTC)
+	m := DirectionMeasure{TookPermille: 1000, Units: 5, UnitsOf: 5, Groups: 27, GroupsOf: 27, Rank: 12515, Hidden: 1, HiddenMeasured: true}
+	book := func() *DirectionBook {
+		return &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{key: {Key: key, Verifications: 6, Budget: 6, ClosedAt: closed,
+			LastGate: "integration_wrong_tokens", BestTookPermille: 1000, BestUnits: 5, BestGroups: 27, BestRank: 12515, BestHidden: 1, HiddenSeen: true}}}
+	}
+	b := book()
+	if d, p := b.noteDirection(key, "integration_wrong_tokens", closed.Add(38*time.Minute), m); p || !d.Closed() {
+		t.Fatalf("the same measured: %v %+v", p, d)
+	}
+	b = book()
+	m.Hidden = 3
+	if d, p := b.noteDirection(key, "integration_wrong_tokens", closed.Add(38*time.Minute), m); !p || d.Closed() || d.Budget != 9 {
+		t.Fatalf("layer0.out and layer1.out agreeing: %v %+v", p, d)
+	}
+}

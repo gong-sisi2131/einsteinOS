@@ -352,6 +352,7 @@ func (b *DirectionBook) noteDirection(key, gate string, at time.Time, m Directio
 	d.BestGroups = max(d.BestGroups, m.Groups)
 	if progressed {
 		d.Budget += directionLength()
+		d.ClosedAt = time.Time{}
 	}
 	if gate != "" && !progressed && d.Verifications >= d.Budget {
 		d.ClosedAt = at
