@@ -36,6 +36,10 @@ type RefRecipe struct {
 	Deps      []RefDep
 	Configure []string // build arguments for the reference
 	TestArgs  []string // test-runner arguments
+	// Runner: how its tests are run — "" ctest, RefRunnerGo go test (ref_recipe_go.go)
+	Runner string `json:",omitempty"`
+	// Setup: the commands its CI runs before its tests in the same job (go work, go build)
+	Setup []string `json:",omitempty"`
 	// Unresolved: the workflow's expressions the recipe's arguments held that were not read
 	// (only inputs' defaults, the workflow's env and a && 'a' || 'b' are)
 	Unresolved []string
@@ -130,6 +134,18 @@ func measureRefRecipeIn(bare, repo, sha string) RefRecipe {
 			}
 		}
 		break // the first workflow whose test step names its recipe files
+	}
+	if len(r.From) == 0 { // no colcon step: a job running go test
+		for _, wf := range workflows {
+			text := show(wf)
+			setup, args, ok := goRecipeStep(text)
+			if !ok {
+				continue
+			}
+			resolved, unresolved := resolveWorkflowExprs(args, workflowInputDefaults(text), workflowEnv(text))
+			r.From, r.Runner, r.Setup, r.TestArgs, r.Unresolved = []string{wf}, RefRunnerGo, setup, splitArgs(resolved), unresolved
+			return r
+		}
 	}
 	reposFiles = append(rootRepos, reposFiles...)
 	self := "/" + strings.TrimSuffix(path.Base(repo), ".git")

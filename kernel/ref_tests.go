@@ -127,6 +127,12 @@ func measureRefTests(repo, sha string) RefTestSet {
 		return s
 	}
 	build := b.Build
+	if s.Recipe.Runner == RefRunnerGo {
+		measureGoRefTests(&s, build, dir)
+		s.Took = time.Since(start).Round(time.Second)
+		log.Printf(refTestsMeasuredFmt, repo, shortSHA(sha), len(s.Passed), len(s.Skipped), len(s.Failed), len(s.Together), s.Took)
+		return s
+	}
 	junit := filepath.Join(dir, "all.xml")
 	refTestsRunFn(fmt.Sprintf(recipeTestFmt, build, shellArgs(s.Recipe.TestArgs), refTestsJobs, junit), dir, refTestsRunTimeout)
 	all, err := readJUnit(junit)
@@ -186,6 +192,16 @@ func buildRefByRecipe(repo, bare, sha string, r RefRecipe, dir string) RefBuild 
 			b.Err = what + ": " + tailText(out, 600)
 		}
 		return code == 0
+	}
+	if r.Runner == RefRunnerGo { // built where its CI builds it: in its tree, by its job's steps
+		b.Build = b.Src
+		for _, c := range r.Setup {
+			if !step("setup "+c, fmt.Sprintf("cd %q && %s", b.Src, c), refTestsBuildTimeout) {
+				return b
+			}
+		}
+		b.Exit = 0
+		return b
 	}
 	jobs := runtime.NumCPU()
 	for _, d := range r.Deps {

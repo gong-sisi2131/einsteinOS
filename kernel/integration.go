@@ -96,7 +96,10 @@ func refHasTests(repo, sha string) bool {
 		return false
 	}
 	for _, f := range strings.Split(ls, "\n") {
-		if f = strings.TrimSpace(f); path.Base(f) != "CMakeLists.txt" {
+		if f = strings.TrimSpace(f); strings.HasSuffix(f, "_test.go") {
+			return true // go test registers it by its file (ref_recipe_go.go)
+		}
+		if path.Base(f) != "CMakeLists.txt" {
 			continue
 		}
 		if text, err := refGitFn(bare, "show", sha+":"+f); err == nil && cmakeRegistersTestRe.MatchString(text) {
