@@ -214,6 +214,39 @@ func buildRefByRecipe(repo, bare, sha string, r RefRecipe, dir string) RefBuild 
 	return b
 }
 
+// refTestBenchmarks: the tests the reference passed here that are its benchmarks by their names
+// (evalBenchNameRe), run as it runs them — by ctest, in its build (evalBenchCommand). 12/08
+// Fast-DDS registers performance.throughput.* and performance.latency.*, each starting its
+// publisher and its subscriber as two processes and printing the table csvTableMetrics reads;
+// read from its CMakeLists they were none (their names are ${throughput_test_name}, under test/).
+func refTestBenchmarks(s *RefTestSet) []EvalBench {
+	var out []EvalBench
+	for _, n := range s.Passed {
+		if evalBenchNameRe.MatchString(n) {
+			out = append(out, EvalBench{File: refTestsBenchFile, Kind: "cmake_test", Name: n})
+		}
+	}
+	return out
+}
+
+// refTestsBenchFile: where a benchmark ref_tests measured is said to be registered — by the
+// reference's build, which ctest lists.
+const refTestsBenchFile = "(ctest)"
+
+// withRefTestBenchmarks: benches, and the benchmarks of s not among them by name.
+func withRefTestBenchmarks(benches []EvalBench, s *RefTestSet) []EvalBench {
+	have := map[string]bool{}
+	for _, b := range benches {
+		have[b.Name] = true
+	}
+	for _, b := range refTestBenchmarks(s) {
+		if !have[b.Name] {
+			benches = append(benches, b)
+		}
+	}
+	return benches
+}
+
 // refTestsAloneArgs: the recipe's test arguments for one test run by itself — without its
 // own parallelism, which is what is being ruled out.
 func refTestsAloneArgs(args []string) []string {

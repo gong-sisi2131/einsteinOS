@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -93,7 +94,7 @@ func evalRunRepo(repo, bare, sha string, benches []EvalBench) EvalRun {
 func evalBenchCommand(src, build string, b EvalBench) string {
 	switch b.Kind {
 	case "cmake_test":
-		return fmt.Sprintf("ctest --test-dir %q -R %q -V --timeout %d 2>&1", build, "^"+b.Name+"$", int(evalBenchTimeout.Seconds()))
+		return fmt.Sprintf("ctest --test-dir %q -R %q -V --timeout %d 2>&1", build, "^"+regexp.QuoteMeta(b.Name)+"$", int(evalBenchTimeout.Seconds()))
 	case "cmake_target":
 		exe := ""
 		filepath.WalkDir(build, func(p string, d os.DirEntry, err error) error {

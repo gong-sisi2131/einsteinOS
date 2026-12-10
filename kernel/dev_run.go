@@ -284,6 +284,8 @@ func (r *devRun) rawRequirements(unit DevPlanNode) UnitRequirements {
 			req.Benches = b
 			req.Sources, req.Symbols = withBenchSources(refBareDir(r.repo), sha, req.Sources, req.Symbols, b)
 		}
+		// and those of its tests that are benchmarks, as its build registers them (ref_tests.go)
+		req.Benches = withRefTestBenchmarks(req.Benches, refTestsOf(r.repo, sha))
 		log.Printf("dev_requirements: %s integration unit %s: %d benchmark(s) of the reference to run here", r.repo, unit.ID, len(req.Benches))
 		log.Printf("dev_requirements: %s integration unit %s: %d test(s) the reference passed here required, %d not (it did not pass them here)", r.repo, unit.ID, len(tests), len(excluded))
 		for name, why := range excluded {

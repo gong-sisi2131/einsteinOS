@@ -100,3 +100,18 @@ func TestMeasureRefTestsRechecksAlone(t *testing.T) {
 		t.Errorf("run alone: %v, want only the two that failed", alone)
 	}
 }
+
+// 12/08 Fast-DDS's performance.throughput.* tests start their publisher and subscriber as two
+// processes; passed here, they are the reference's benchmarks, beside those read from its tree
+func TestTheReferencesPassedBenchmarkTestsAreItsBenchmarks(t *testing.T) {
+	s := &RefTestSet{Passed: []string{"BlackboxTests_DDS_PIM.PubSubBasic.x", "performance.throughput.interprocess_best_effort_udpv4", "bench_decode"},
+		Failed: map[string]string{"performance.latency.interprocess_best_effort_tcpv6": "Failed"}}
+	got := withRefTestBenchmarks([]EvalBench{{File: "CMakeLists.txt", Kind: "cmake_test", Name: "bench_decode"}}, s)
+	var names []string
+	for _, b := range got {
+		names = append(names, b.Kind+":"+b.Name)
+	}
+	if want := []string{"cmake_test:bench_decode", "cmake_test:performance.throughput.interprocess_best_effort_udpv4"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("%v", names)
+	}
+}
