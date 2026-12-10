@@ -7,6 +7,7 @@ package kernel
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -19,18 +20,45 @@ type Metric struct {
 	Better string  `json:"better"` // higher | lower
 }
 
-// evalUnits: unit as printed → normalized unit and direction.
+// evalUnits: unit as printed → normalized unit and direction. The printed forms are what
+// benchmarks print: a model's (tok/s, ppl), a kernel's (GB/s, GFLOPS), a network's — 12/09
+// Fast-DDS's ThroughputTest printed "MBits/sec" and "Packs/sec", and its numbers were not
+// read while the table knew only the first two kinds.
 var evalUnits = map[string][2]string{
 	"tok/s": {"tok/s", "higher"}, "tokens/s": {"tok/s", "higher"}, "t/s": {"tok/s", "higher"},
-	"gb/s": {"GB/s", "higher"}, "gib/s": {"GiB/s", "higher"}, "gflops": {"GFLOPS", "higher"},
-	"tflops": {"TFLOPS", "higher"}, "it/s": {"it/s", "higher"}, "samples/s": {"samples/s", "higher"},
-	"ms": {"ms", "lower"}, "us": {"us", "lower"}, "µs": {"us", "lower"}, "ppl": {"ppl", "lower"},
+	"gb/s": {"GB/s", "higher"}, "gib/s": {"GiB/s", "higher"}, "mb/s": {"MB/s", "higher"}, "kb/s": {"KB/s", "higher"},
+	"gbit/s": {"Gbit/s", "higher"}, "gbits/s": {"Gbit/s", "higher"}, "gbits/sec": {"Gbit/s", "higher"},
+	"mbit/s": {"Mbit/s", "higher"}, "mbits/s": {"Mbit/s", "higher"}, "mbits/sec": {"Mbit/s", "higher"},
+	"kbit/s": {"Kbit/s", "higher"}, "kbits/s": {"Kbit/s", "higher"}, "kbits/sec": {"Kbit/s", "higher"},
+	"gflops": {"GFLOPS", "higher"}, "tflops": {"TFLOPS", "higher"},
+	"it/s": {"it/s", "higher"}, "samples/s": {"samples/s", "higher"}, "samples/sec": {"samples/s", "higher"},
+	"msg/s": {"msg/s", "higher"}, "msgs/s": {"msg/s", "higher"}, "packs/sec": {"packets/s", "higher"}, "packets/s": {"packets/s", "higher"},
+	"ms": {"ms", "lower"}, "us": {"us", "lower"}, "µs": {"us", "lower"}, "ns": {"ns", "lower"}, "ppl": {"ppl", "lower"},
 }
 
-var (
-	evalKVRe = regexp.MustCompile(`(?i)([A-Za-z][\w .()/\-]{0,60}?)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)\s*(tok/s|tokens/s|t/s|GB/s|GiB/s|GFLOPS|TFLOPS|it/s|samples/s|ms|us|µs)\b`)
+// evalUnitAlt: the printed units as one regexp alternation, longest first ("MBits/sec" before
+// "ms"), for the patterns below to be formatted with.
+var evalUnitAlt = func() string {
+	us := make([]string, 0, len(evalUnits))
+	for u := range evalUnits {
+		if u != "ppl" { // read by evalPPLRe, which takes it before the number
+			us = append(us, regexp.QuoteMeta(u))
+		}
+	}
+	sort.Slice(us, func(i, j int) bool { return len(us[i]) > len(us[j]) || len(us[i]) == len(us[j]) && us[i] < us[j] })
+	return strings.Join(us, "|")
+}()
+
+const (
+	// %[1]s the units
+	evalKVFmt = `(?i)([A-Za-z][\w .()/\-]{0,60}?)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)\s*(%[1]s)(?:\b|$|\s)`
 	// "decode    256 tokens in 2706.4 ms  ->  94.59 tok/s": the label is the line's first words
-	evalArrowRe = regexp.MustCompile(`(?i)^\s*([A-Za-z][A-Za-z _-]*?)\s+.*->\s*([0-9]+(?:\.[0-9]+)?)\s*(tok/s|tokens/s|t/s|GB/s|GiB/s|GFLOPS|TFLOPS|it/s|samples/s|ms|us|µs)\b`)
+	evalArrowFmt = `(?i)^\s*([A-Za-z][A-Za-z _-]*?)\s+.*->\s*([0-9]+(?:\.[0-9]+)?)\s*(%[1]s)(?:\b|$|\s)`
+)
+
+var (
+	evalKVRe    = regexp.MustCompile(fmt.Sprintf(evalKVFmt, evalUnitAlt))
+	evalArrowRe = regexp.MustCompile(fmt.Sprintf(evalArrowFmt, evalUnitAlt))
 	evalPPLRe   = regexp.MustCompile(`(?i)\b(PPL|perplexity)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)`)
 	evalNumRe   = regexp.MustCompile(`^\s*([0-9]+(?:\.[0-9]+)?)`)
 	evalSpaceRe = regexp.MustCompile(`\s+`)
