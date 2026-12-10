@@ -5,7 +5,7 @@ package kernel
 // 11/04 the dev branch held 77 headers of index arithmetic (752 inline functions) and no
 // counterpart of any of the reference's 60 .cpp files, and every unit had passed: nothing
 // measured what the reference code contains against what was written. This file measures
-// it — the top-level definitions of a C/C++/CUDA or Python file (types, functions, kernels,
+// it — the top-level definitions of a C/C++/CUDA, Python or Go file (types, functions, kernels,
 // constants, macros) — so a unit's port can be checked symbol by symbol (port_gate.go).
 
 import (
@@ -55,6 +55,8 @@ func symbolsOfText(file, text string) []RefSymbol {
 		out = append(out, RefSymbol{File: file, Kind: kind, Name: name})
 	}
 	switch {
+	case ext == ".go":
+		return goSymbolsOf(file, text)
 	case ext == ".py":
 		for _, m := range symPyRe.FindAllStringSubmatch(text, -1) {
 			add(map[bool]string{true: "type", false: "func"}[m[1] == "class"], m[2])

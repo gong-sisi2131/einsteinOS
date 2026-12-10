@@ -32,7 +32,7 @@ import (
 var (
 	refIdentMaxFiles = 8  // an identifier in more files says nothing about one module
 	refIdentMax      = 80 // identifiers looked up per module
-	refSourceExts    = []string{"*.cu", "*.cuh", "*.cpp", "*.cc", "*.c", "*.h", "*.hpp"}
+	refSourceExts    = []string{"*.cu", "*.cuh", "*.cpp", "*.cc", "*.c", "*.h", "*.hpp", "*.go"}
 	refNotSourceRe   = regexp.MustCompile(`(_test|_parity|_bench)\.|(^|/)(tests?|bench)/`)
 	// refVendoredRe: code the reference vendors from elsewhere (third_party/ggml/ggml-common.h
 	// in Strata's first commit, 78 definitions). It is not the reference's own code: a port may
