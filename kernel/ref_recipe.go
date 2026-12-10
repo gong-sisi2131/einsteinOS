@@ -1,0 +1,287 @@
+package kernel
+
+// ref_recipe.go — how the reference says it is built and tested, read from its own files.
+//
+// 12/08 eProsima/Fast-DDS 2.14.x (ebca8835) was measured the way Strata had been, by reading
+// add_test(NAME … COMMAND …) out of its CMakeLists: 0 tests. Its CMakeLists with tests all sit
+// under test/, 108 of its test executables are registered by gtest_discover_tests, whose test
+// names exist only once the executable is built, and its tests are off unless the build is
+// given -DEPROSIMA_BUILD_TESTS=ON. What the reference's tests are, the reference says by
+// building them, and how it builds them it says in its CI: .github/workflows/config/*.meta
+// (cmake-args, ctest-args) and *.repos (what it is built against). Built that way, ctest listed
+// 181 tests before the build and 2492 in BlackboxTests_DDS_PIM alone after it.
+//
+// Nothing here names a project, a language or a test framework: a recipe is the reference's
+// files' own words, put into the commands below as their arguments.
+
+import (
+	"os"
+	"path"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+// RefDep is one repository the reference's recipe builds it against.
+type RefDep struct {
+	Name, URL, Version string
+	Configure          []string // the recipe's build arguments for it
+}
+
+// RefRecipe is the reference's build and test recipe, as its files state it.
+type RefRecipe struct {
+	From      []string // the reference's files it was read from
+	Package   string   // the reference's own entry in them
+	Deps      []RefDep
+	Configure []string // build arguments for the reference
+	TestArgs  []string // test-runner arguments
+}
+
+// Empty: the reference states no recipe.
+func (r RefRecipe) Empty() bool { return len(r.From) == 0 }
+
+const (
+	// %[1]s source dir, %[2]s build dir, %[3]s install prefix, %[4]s the recipe's arguments
+	recipeConfigureFmt = "cmake -S %[1]q -B %[2]q -DCMAKE_INSTALL_PREFIX=%[3]q -DCMAKE_PREFIX_PATH=%[3]q %[4]s"
+	// %[1]s build dir, %[2]d jobs
+	recipeInstallFmt = "cmake --build %[1]q --target install -j %[2]d"
+	recipeBuildFmt   = "cmake --build %[1]q -j %[2]d"
+	// %[1]s dir, %[2]s version, %[3]s url
+	recipeCloneFmt = "git -c http.version=HTTP/1.1 clone -q --depth 1 -b %[2]q %[3]q %[1]q"
+	// %[1]s build dir, %[2]s the recipe's test arguments, %[3]d jobs, %[4]s junit file
+	recipeTestFmt = "ctest --test-dir %[1]q %[2]s -j %[3]d --output-junit %[4]q"
+	// %[1]s build dir, %[2]s one test's name as a regexp, %[3]s the recipe's test arguments, %[4]s junit file
+	recipeRecheckFmt = "ctest --test-dir %[1]q -R %[2]q %[3]s --output-junit %[4]q"
+)
+
+var (
+	recipeMetaRefRe  = regexp.MustCompile(`colcon_meta_file:\s*(.+)`)
+	recipeReposRefRe = regexp.MustCompile(`vcs_repos_file:\s*(.+)`)
+	recipeStepRe     = regexp.MustCompile(`^\s*-\s*name:|^\s*-?\s*uses:`)
+	recipeUsesRe     = regexp.MustCompile(`uses:\s*\S*/(colcon_build|colcon_test)@`)
+	recipeFileRe     = regexp.MustCompile(`[\w./-]+\.(meta|repos)\b`)
+)
+
+// measureRefRecipe reads the recipe of the reference at sha from its tree: the CI workflow
+// step that runs its tests, the build step before it, the files those steps name, and the
+// repositories files at the root of its tree.
+func measureRefRecipe(repo, sha string) RefRecipe {
+	return measureRefRecipeIn(refBareDir(repo), repo, sha)
+}
+
+// measureRefRecipeIn: measureRefRecipe from the bare clone bare.
+func measureRefRecipeIn(bare, repo, sha string) RefRecipe {
+	ls, err := refGitFn(bare, "ls-tree", "-r", "--name-only", sha)
+	if err != nil {
+		return RefRecipe{}
+	}
+	tree := map[string]bool{}
+	var workflows, rootRepos []string
+	for _, f := range strings.Split(ls, "\n") {
+		f = strings.TrimSpace(f)
+		tree[f] = true
+		if strings.HasPrefix(f, ".github/workflows/") && (strings.HasSuffix(f, ".yml") || strings.HasSuffix(f, ".yaml")) {
+			workflows = append(workflows, f)
+		}
+		if !strings.Contains(f, "/") && strings.HasSuffix(f, ".repos") {
+			rootRepos = append(rootRepos, f)
+		}
+	}
+	sort.Strings(workflows)
+	sort.SliceStable(workflows, func(i, j int) bool { return recipeOSRank(workflows[i]) < recipeOSRank(workflows[j]) })
+	show := func(f string) string { t, _ := refGitFn(bare, "show", sha+":"+f); return t }
+	inTree := func(name string) string { // a file a workflow names, found in the tree
+		name = name[strings.LastIndex(name, "/")+1:]
+		for f := range tree {
+			if path.Base(f) == name {
+				return f
+			}
+		}
+		return ""
+	}
+	var r RefRecipe
+	var metas, reposFiles []string
+	for _, wf := range workflows {
+		m, rp := recipeStepFiles(show(wf))
+		if len(m) == 0 {
+			continue
+		}
+		r.From = append(r.From, wf)
+		for _, x := range m {
+			if f := inTree(x); f != "" {
+				metas = append(metas, f)
+			}
+		}
+		for _, x := range rp {
+			if f := inTree(x); f != "" {
+				reposFiles = append(reposFiles, f)
+			}
+		}
+		break // the first workflow whose test step names its recipe files
+	}
+	reposFiles = append(rootRepos, reposFiles...)
+	self := "/" + strings.TrimSuffix(path.Base(repo), ".git")
+	for _, f := range dedupStrings(reposFiles) {
+		r.From = append(r.From, f)
+		for _, d := range parseRepos(show(f)) {
+			if strings.HasSuffix(strings.TrimSuffix(d.URL, ".git"), self) {
+				r.Package = d.Name // the reference's own entry
+				continue
+			}
+			r.Deps = append(r.Deps, d)
+		}
+	}
+	args := map[string][]string{}
+	tests := map[string][]string{}
+	for _, f := range dedupStrings(metas) {
+		r.From = append(r.From, f)
+		for name, e := range parseMeta(show(f)) {
+			args[name] = append(args[name], e.cmake...)
+			tests[name] = append(tests[name], e.ctest...)
+		}
+	}
+	r.Configure, r.TestArgs = args[r.Package], tests[r.Package]
+	for i := range r.Deps {
+		r.Deps[i].Configure = args[r.Deps[i].Name]
+	}
+	return r
+}
+
+// recipeStepFiles: the recipe files named by a workflow's test step and the build step
+// before it (colcon_meta_file), and the repositories files the workflow imports.
+func recipeStepFiles(wf string) (metas, repos []string) {
+	lines := strings.Split(wf, "\n")
+	build := -1
+	for i, l := range lines {
+		if m := recipeUsesRe.FindStringSubmatch(l); m != nil {
+			if m[1] == "colcon_build" {
+				build = i
+				continue
+			}
+			for _, j := range []int{build, i} { // the build step, then the test step
+				if j < 0 {
+					continue
+				}
+				for k := j + 1; k < len(lines) && !recipeStepRe.MatchString(lines[k]); k++ {
+					if mm := recipeMetaRefRe.FindStringSubmatch(lines[k]); mm != nil {
+						metas = append(metas, recipeFileRe.FindAllString(mm[1], -1)...)
+					}
+				}
+			}
+			for _, l2 := range lines[:i] {
+				if mm := recipeReposRefRe.FindStringSubmatch(l2); mm != nil {
+					repos = append(repos, recipeFileRe.FindAllString(mm[1], -1)...)
+				}
+			}
+			return dedupStrings(metas), dedupStrings(repos)
+		}
+	}
+	return nil, nil
+}
+
+// parseRepos reads a repositories file: "repositories:" then, per entry, its name and its
+// type, url and version.
+func parseRepos(text string) []RefDep {
+	var out []RefDep
+	cur := -1
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") || t == "repositories:" {
+			continue
+		}
+		ind := len(l) - len(strings.TrimLeft(l, " "))
+		k, v, _ := strings.Cut(t, ":")
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		switch {
+		case ind > 0 && v == "" && k != "":
+			out = append(out, RefDep{Name: k})
+			cur = len(out) - 1
+		case cur >= 0 && k == "url":
+			out[cur].URL = v
+		case cur >= 0 && k == "version":
+			out[cur].Version = v
+		}
+	}
+	return out
+}
+
+type metaEntry struct{ cmake, ctest []string }
+
+var metaQuotedRe = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
+
+// parseMeta reads a meta file: "names:" then, per package, its cmake-args and ctest-args,
+// each a list of quoted strings ("- …" lines or a […] list over one or more lines).
+func parseMeta(text string) map[string]metaEntry {
+	out := map[string]metaEntry{}
+	var pkg, key string
+	pkgInd := -1
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") || t == "names:" {
+			continue
+		}
+		ind := len(l) - len(strings.TrimLeft(l, " "))
+		if k, v, ok := strings.Cut(t, ":"); ok && !strings.HasPrefix(t, "-") && !strings.HasPrefix(t, `"`) {
+			if v = strings.TrimSpace(v); v == "" && (pkgInd < 0 || ind <= pkgInd) {
+				pkg, pkgInd, key = k, ind, ""
+				continue
+			}
+			if k == "cmake-args" || k == "ctest-args" {
+				key = k
+				t = v
+			} else if ind > pkgInd {
+				key = ""
+				continue
+			}
+		}
+		if pkg == "" || key == "" {
+			continue
+		}
+		e := out[pkg]
+		for _, m := range metaQuotedRe.FindAllStringSubmatch(t, -1) {
+			if key == "cmake-args" {
+				e.cmake = append(e.cmake, m[1])
+			} else {
+				e.ctest = append(e.ctest, m[1])
+			}
+		}
+		out[pkg] = e
+	}
+	return out
+}
+
+// shellArgs quotes each argument for a shell command line.
+func shellArgs(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(q, " ")
+}
+
+// recipeOSNames: the names this machine's operating system goes by (os-release ID and
+// ID_LIKE, and Go's), which a CI workflow is named for when it builds for it. 12/08 the first
+// of Fast-DDS's workflows by name was reusable-mac-ci.yml; the machine was Ubuntu.
+var recipeOSNames = func() []string {
+	names := []string{runtime.GOOS}
+	if b, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok && (k == "ID" || k == "ID_LIKE") {
+				names = append(names, strings.Fields(strings.Trim(v, `"`))...)
+			}
+		}
+	}
+	return names
+}
+
+// recipeOSRank: 0 for a workflow named for this machine's system, 1 for one named for none.
+func recipeOSRank(wf string) int {
+	b := strings.ToLower(path.Base(wf))
+	for _, n := range recipeOSNames() {
+		if n != "" && strings.Contains(b, strings.ToLower(n)) {
+			return 0
+		}
+	}
+	return 1
+}
