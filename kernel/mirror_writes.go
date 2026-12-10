@@ -1195,27 +1195,12 @@ func mirrorBranchFile(unitID, f string) ([]byte, bool, string, bool) {
 	return b, true, br[1], true
 }
 
-const (
-	// %[1]s why a part takes no line out of them, %[2]d the shared files written so far, %[3]s
-	// them, %[4]d all the files the mirror held as the conversations began
-	partSharedFmt = "[THE FILES THIS PART SHARES WITH THE UNIT'S OTHER CONVERSATIONS — measured from the unit's mirror]\neach is %[1]s; a command taking a line out of one, or changing one, has it written back as it was.\n%[2]d of them written in this attempt so far:\n%[3]sall %[4]d file(s) the mirror held as the conversations began are shared alike\n%[5]s"
-	// %[1]d the copies, %[2]s where each is launched and what launches the kernel it copies
-	partSharedCopiesFmt = "the lines of the %[1]d kernel(s) kernel_copied holds — each one's definition, its declarations, the statements launching it — are taken out of these files as out of the part's own:\n%[2]s\n"
-	partSharedMax       = 24 // shared files named at most
-)
+const ()
 
 // %[1]s the reference definition whose row was taken out
 const mirrorPortRefFmt = "the port map, shared by all the unit's parts: a part takes out no row of a reference definition of the unit's, port_incomplete's, while no other row maps it — its command left %[1]s with none"
 
-const (
-	// %[1]s the conversation, %[2]s its part, %[3]d rows, %[4]s the map
-	mirrorUncountedLogFmt = "mirror: a command of %[1]s (%[2]s) put %[3]d row(s) into %[4]s that no gate counts — taken out again"
-	// %[1]d rows, %[2]s the map, %[3]s them
-	mirrorUncountedFmt = "\n[THE UNIT'S PORT MAP — measured on this machine]\nthe kernel took out again %[1]d row(s) this command put into %[2]s, rows no gate counts: column 1 and 2 are neither a definition of the unit's reference files, nor missing:<group> of a group the planner's missing lines give, nor a reference kernel another unit's port map ports, or column 3 and 4 name a kernel kernel_copied held at the last verification:\n%[3]s"
-)
-
-// %[1]s the repository, %[2]s the unit, %[3]d rows, %[4]s the map, %[5]s them
-const startMapRowsLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt %[3]d row(s) of %[4]s that no gate counts were taken out of the mirror's map: %[5]s"
+const ()
 
 // %[1]s the repository, %[2]s the unit, %[3]d rows, %[4]s the map, %[5]s them
 const startMapDuplicatesLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt %[3]d later row(s) of %[4]s for a reference definition an earlier row maps were taken out of the mirror's map, port_incomplete counting the earlier row and not the later: %[5]s"
@@ -1307,9 +1292,6 @@ func startMapDuplicateRows(mirror, unitID string, syms []RefSymbol) []string {
 	}
 	return out
 }
-
-// %[1]s kernel_copied's lines for the kernels the command put in
-const mirrorNewCopyFmt = "a kernel kernel_copied holds that the file did not define before — the kernel another unit ported is the one to call: %[1]s"
 
 // %[1]s the reference definitions and the rows that renamed them
 const mirrorPortRefRenamedFmt = "the port map: a row of a reference definition of the unit's that keeps the reference's name is not given another name, port_incomplete counting the integration unit's counterpart only under the reference's — its command renamed %[1]s"
@@ -1610,9 +1592,6 @@ func copiedKernelLines(text, f string, copies map[string]bool) map[string]bool {
 	}
 	return out
 }
-
-// %[1]s the repository, %[2]s the unit, %[3]d the copies
-const startCopiedLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt kernel_copied holds %[3]d kernel(s) of the mirror"
 
 // linkUndefinedRe: a function the linker found no definition of — "undefined reference to
 // `baloon::kg::bf16_gemv_split(unsigned short const*, …)'".

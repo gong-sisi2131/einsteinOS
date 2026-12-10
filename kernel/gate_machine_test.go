@@ -5,17 +5,17 @@ import "testing"
 // A failure that measured the machine ends the conversation (no conversation can change it)
 // and is the kind of failure the run stops on; a unit's own failure is sent back.
 func TestAMachineGateEndsTheConversationAndStopsTheRun(t *testing.T) {
-	for _, k := range []string{GateToolchainMissing, GateToolchainDependenceUnmeasured} {
+	for _, k := range []string{GateToolchainMissing, GateLeanUnchecked} {
 		if !gateIsMachine(k) || !preverifyMayEnd(false, k) {
 			t.Errorf("%s is the machine's", k)
 		}
 	}
-	for _, k := range []string{"gpu_code_missing", "build_passes_without_toolchain", "gpu_kernel_not_launched", ""} {
+	for _, k := range []string{"port_incomplete", "isa_path_missing", "verify_modifies_machine", ""} {
 		if gateIsMachine(k) {
 			t.Errorf("%s is the unit's", k)
 		}
 	}
-	if preverifyMayEnd(false, "gpu_kernel_not_launched") || !preverifyMayEnd(true, "") {
+	if preverifyMayEnd(false, "port_incomplete") || !preverifyMayEnd(true, "") {
 		t.Fatal("the unit's own result decides otherwise")
 	}
 	// a machine failure is recorded but is not one of the unit's fix attempts

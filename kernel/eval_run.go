@@ -50,7 +50,7 @@ func (r EvalRun) Metrics() []Metric {
 	return out
 }
 
-var evalBuildTimeout, evalBenchTimeout = 60 * time.Minute, 20 * time.Minute
+var evalBenchTimeout = 20 * time.Minute
 
 // evalPrefetchFn fetches the blobs of a commit a blobless clone lacks (a variable for tests)
 var evalPrefetchFn = prefetchCommitBlobs

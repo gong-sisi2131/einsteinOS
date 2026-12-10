@@ -720,7 +720,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				if err != nil {
 					return ""
 				}
-				in := unitGateInput(mirror, unit.ID, portReq, changed, ProcTrace{}, ProcTrace{}, NoToolchainBuild{})
+				in := unitGateInput(mirror, unit.ID, portReq, changed, ProcTrace{}, ProcTrace{})
 				return portGatesNow(in, PortMapPath(unit.ID))
 			})
 			// a change of the mirror by any of the unit's conversations is verified too

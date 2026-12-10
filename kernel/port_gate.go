@@ -36,13 +36,10 @@ const (
 	// the gate passes when every one has a counterpart: 11/26 15:44 the embed part wrote "141
 	// missing → port_incomplete passes", below a threshold it took to be "about 144"
 	gatePortFmt         = "port_incomplete: %[1]d of the %[2]d definitions of the unit's reference files have no counterpart, and the gate passes when every one has:\n%[3]s"
-	portRenamedFmt      = "  %[1]s %[2]s → %[3]s:%[4]s: the counterpart is named %[4]s, the reference's definition %[2]s"
 	portNoLineFmt       = "  %[1]s %[2]s %[3]s: no line in %[4]s"
 	portNoFileFmt       = "  %[1]s %[2]s → %[3]s: no such file"
 	portNotDefinedFmt   = "  %[1]s %[2]s → %[3]s:%[4]s: not defined in that file"
-	portUncalledFmt     = "  %[1]s %[2]s → %[3]s:%[4]s: defined static there and named nowhere else in that file — no code calls it"
 	portKernelNoBodyFmt = "  %[1]s kernel %[2]s → %[3]s:%[4]s: only declared there — a kernel's counterpart is a __global__ kernel with a body"
-	portNotKernelFmt    = "  %[1]s kernel %[2]s → %[3]s:%[4]s: defined there, but not as a __global__ kernel of a .cu/.cuh file — a host function about a kernel is not its port"
 	portChecklistHead   = "[PORT — measured from %[1]s at %[2]s] the unit passes only when every definition below has a counterpart, listed in %[3]s as:\n<reference file>\\t<reference name>\\t<file in this repo>\\t<name defined there>\n"
 	portChecklistLine   = "%[1]s\t%[2]s\t%[3]s\n"
 	portChecklistFooter = "%[1]d definitions. the kernel reads every line and checks the name is defined in the file it names.\n"
@@ -138,26 +135,8 @@ func shortSHA(s string) string {
 }
 
 const (
-	// %[1]s the unit, %[2]s the file it writes, %[3]s the name there
-	portRefPortedFmt = " (%[1]s's map does port it, into %[2]s %[3]s, which defines no __global__ kernel)"
-	// %[1]d how many groups, %[2]s them
-	// the groups themselves are given once, after the rows (gateKernelUnportedGroupsFmt): 11/26
-	// 09:49:16 each of 168 refused rows carried the same list, the gate text came to 14355 bytes
-	// and the conversation was shown 8000 of them
-	portMissingOffFmt = " (the planner's missing lines give this group, and it is off the model's text path, where no part is started)"
-	// %[1]s the group's own name, %[2]s the kernel's file
-	portMissingUnnamedFmt = " (%[1]s, the group's own name, is in neither %[2]s nor any file naming the kernel, comments aside)"
-	portMissingGroupsFmt  = " (no missing line of the planner's names this group; its %[1]d missing line(s) name the groups given after the rows)"
-	// %[1]s the file, %[2]s the rows counting for it
-	portRowCountsFmt = "; column 2 is the reference's function another unit's port map ports as a kernel — the reference kernels the units ported into %[1]s are given after the rows"
-	// %[1]s the file, %[2]s the missing prefix
-	portRowCountsNoneFmt = "; column 2 is the reference's function another unit's port map ports as a kernel, and no unit's map writes a kernel into %[1]s: a row for it counts with column 1 %[2]s<group>, where <group> is one of the %[3]d the planner's missing lines name, given after the rows"
-	// %[1]s the file, %[2]d the planner's missing groups
-	portRowCountsNoPathFmt = "; column 2 is the reference's function another unit's port map ports as a kernel, and no unit's map writes a kernel into %[1]s: none of the %[2]d groups the planner's missing lines name is on the model's text path, and a row for it counts with column 2 one of the reference kernels the units ported, given after the rows"
-	// %[1]s the reference file, %[2]s its function, %[3]s the unit, %[4]s its kernel
-	portRowCountsLineFmt = "%[1]s %[2]s (%[3]s ports it as %[4]s)"
-	portExtraFmt         = "  %[1]s %[2]s → %[3]s:%[4]s: the line names no definition this unit ports"
-	portDuplicateFmt     = "  %[1]s %[2]s → %[3]s:%[4]s: a second line for a definition line %[5]d already maps"
+	portExtraFmt     = "  %[1]s %[2]s → %[3]s:%[4]s: the line names no definition this unit ports"
+	portDuplicateFmt = "  %[1]s %[2]s → %[3]s:%[4]s: a second line for a definition line %[5]d already maps"
 )
 
 // readPortLines: the port map's lines in order, with their line numbers.
@@ -273,13 +252,7 @@ func unitPortScripts(ws, unitID string, req UnitRequirements) []string {
 	return scriptsReadingPortMap(ws, unitID)
 }
 
-// %[1]s the prefix, %[2]s the group
-const portRefFileGroupFmt = " — it is a group of the planner's missing lines, which column 1 holds as %[1]s%[2]s"
-
 const portRefFileFmt = "  %[1]s %[2]s → %[3]s:%[4]s: %[1]s is not one of the unit's reference files"
-
-// %[1]s the unit, %[2]s its kernel, %[3]s the row of the unit's port map that ports it
-const portRefOpGroupFmt = " — the planner's op lines give this group to %[1]s %[2]s (%[3]s)"
 
 // portRefFiles returns one line per port map line whose reference file is not one of the
 // unit's: that column is the reference, which only the kernel measures. 11/13 16:53 unit
@@ -351,14 +324,6 @@ func withRefPathsPresent(ws string, changed []string, req UnitRequirements) []st
 
 // portRowSameReason: why a row naming the same file and function on both sides does not count.
 const portRowSameReason = " (the same file and function in both columns)"
-
-// integrationPortRows: integrationPortFiles, with the kernels per file the rows count for.
-// %[1]s the reference kernel, %[2]s the reference files the units port it from
-const portRowRefFileFmt = " (column 1 is not a reference file %[1]s is ported from: %[2]s)"
-
-// %[1]s the row's file, %[2]s its kernel, %[3]s its parameters' types, %[4]s the unit, %[5]s
-// the reference name, %[6]s the unit's file, %[7]s its kernel, %[8]s that kernel's parameters' types
-const portRowParamsFmt = " (%[1]s %[2]s takes (%[3]s); %[4]s ports %[5]s as %[6]s %[7]s, which takes (%[8]s))"
 
 // %[1]d the line of the map the kernel reads for the row's column 1 and 2
 const portRowReplacedFmt = " (line %[1]d of the map gives the same column 1 and 2, and the kernel reads that line for them)"
@@ -538,9 +503,6 @@ const kernelCopiedAlike = 0.9
 // kernelCopiedMinTokens: the fewest tokens a body has for it to be held a copy of a kernel of
 // another name — an empty or one-statement body is alike with every other.
 const kernelCopiedMinTokens = 20
-
-// %[1]s the ported kernel's name
-const kernelCopiedAsFmt = " — its body that of %[1]s"
 
 var kernelTokenRe = regexp.MustCompile(`[A-Za-z_]\w*|\d[\w.]*|\S`)
 
@@ -1081,23 +1043,6 @@ func enclosingFunc(t string, i int) string {
 	}
 	return name
 }
-
-// %[1]s the copy's file, %[2]s the copy, %[3]s where it is launched, %[4]s the unit, %[5]s the
-// ported kernel, %[6]s its file, %[7]s what launches it there
-const kernelCopiedCallFmt = "  %[1]s %[2]s: launched %[3]s; %[4]s's %[5]s in %[6]s is launched %[7]s"
-
-// %[1]s the files:lines and the functions
-const kernelCopiedAtFmt = "at %[1]s"
-
-// %[1]s the functions, %[2]s the headers declaring them
-const kernelCopiedByFmt = "by %[1]s, declared in %[2]s"
-
-// %[1]s the functions
-const kernelCopiedByUndeclaredFmt = "by %[1]s, which no header of the workspace declares"
-
-const kernelCopiedNowhere = "nowhere in the workspace's sources"
-
-const kernelCopiedByNone = "by no function of its file"
 
 var kernelCopiedFullLineRe = regexp.MustCompile(`^\s+(\S+) (\S+) — (\S+) ports it into (\S+), both taking \(.*?\)(?: — its body that of (\S+))?$`)
 

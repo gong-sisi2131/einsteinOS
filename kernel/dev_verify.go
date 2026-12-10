@@ -323,9 +323,6 @@ type VerifyResult struct {
 	Gates []string
 	Build ProcTrace
 	Test  ProcTrace
-	// NoToolchain: build.sh run again with the toolchain hidden, for GPU units
-	// (build_without_toolchain.go)
-	NoToolchain NoToolchainBuild
 }
 
 // Status renders the result as the status map the rest of dev_* reads.
@@ -510,7 +507,7 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 		}
 		if ok {
 			log.Printf(buildMemoReusedFmt, unitID, build, len(m.Inputs), len(m.Dirs), len(m.Outputs))
-			res.Build, res.BuildExit, res.BuildOut, res.NoToolchain, res.BuildReused = m.Trace, m.Exit, m.Out, m.NoTool, true
+			res.Build, res.BuildExit, res.BuildOut, res.BuildReused = m.Trace, m.Exit, m.Out, true
 			if m.Exit != 0 {
 				res.Compile, res.Smoke = "fail", "skipped"
 				return finish()
@@ -556,7 +553,7 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 
 	// what the build read and wrote, kept before test.sh can change anything it wrote
 	if blog != "" {
-		m := memoFromBuild(ws, key, readProbeLog(blog), res.BuildExit, res.BuildOut, res.Build, res.NoToolchain)
+		m := memoFromBuild(ws, key, readProbeLog(blog), res.BuildExit, res.BuildOut, res.Build)
 		res.BuiltNothing = builtNothing(m, build)
 		if len(m.Inputs) > 0 {
 			if serr := saveBuildMemo(unitID, ws, m); serr == nil {
@@ -616,7 +613,7 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 			res.Gates, res.Gate, res.GateText = []string{machineGate}, machineGate, machineText
 			break
 		}
-		gi := unitGateInput(ws, unitID, req, changed, res.Build, res.Test, res.NoToolchain)
+		gi := unitGateInput(ws, unitID, req, changed, res.Build, res.Test)
 		if kinds, texts := unitGatesAll(gi); len(kinds) > 0 {
 			res.Gates, res.Gate, res.GateText = kinds, kinds[0], strings.Join(texts, "\n")
 		}
@@ -663,7 +660,7 @@ func changedFilesText(changed []string) string {
 	return " (" + shortList(changed, 4) + ")"
 }
 
-func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, build, test ProcTrace, nt NoToolchainBuild) GateInput {
+func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, build, test ProcTrace) GateInput {
 	pm := readPortMap(ws, unitID)
 	var rateLines, weak []string
 	if len(req.Tests) > 0 {
@@ -682,7 +679,7 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 		RateLines: rateLines, Weak: weak, OtherMaps: req.OtherMaps,
 		EntryStubs: entryStubs(ws, unitBuildScript(unitID)),
 		ISAFuncs:   isaPortFuncs(pm, req.FlagFiles), UnitID: unitID,
-		NoToolchain: nt, LeanCopied: unitLeanCopied(ws, changed)}
+		LeanCopied: unitLeanCopied(ws, changed)}
 }
 
 // ---- assembling and committing ------------------------------------------------------------

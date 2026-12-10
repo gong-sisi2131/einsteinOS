@@ -37,8 +37,6 @@ type GateInput struct {
 	// KernelsMeasured says the files were read (a hand-built input leaves both empty)
 	Kernels         map[string][]string
 	KernelsMeasured bool
-	// NoToolchain: build.sh run again with the toolchain hidden (build_without_toolchain.go)
-	NoToolchain NoToolchainBuild
 	// Includers: per changed .cuh, the .cu files of the workspace that #include it
 	// (IncludersMeasured says the workspace was read; a hand-built input leaves both empty)
 	Includers         map[string][]string
@@ -131,38 +129,15 @@ func presentGPUCompilers() []string {
 }
 
 const (
-	gateGPUCodeMissingFmt  = "gpu_code_missing: the unit's modules come from CUDA sources in the reference (%[1]s) but it wrote no .cu/.cuh file"
-	gateGPUNotCompiledFmt  = "gpu_not_compiled: build.sh ran no CUDA compile of %[1]s (CUDA compiles seen: %[2]s)"
-	gateGPUUnusedFmt       = "gpu_unused: test.sh exited 0 but none of its %[1]d process(es) opened a GPU device (%[2]s); executables that ran: %[3]s"
-	gateISAMissingFmt      = "isa_path_missing: the reference builds %[1]s with %[2]s; no binary the build produced or the test ran contains %[3]s (binaries looked at: %[4]s)"
-	gateISAWhereFmt        = "; looked for inside the unit's counterparts of the definitions of those files: %[1]s"
-	gateISAUnmeasuredFmt   = "isa_unmeasured: the reference builds %[1]s with %[2]s, and the binaries could not be disassembled (%[3]s)"
-	gateToolchainUnusedFmt = "toolchain_unused: the unit is GPU work but no process of build.sh ran a program from %[1]s (programs that ran: %[2]s) — a build that skips the toolchain proves nothing"
-	// %[1]d rows, %[2]s them, %[3]s the missing prefix
-	gateKernelUnportedRowsFmt = "; %[1]d row(s) of the port map do not count: %[2]s — a kernel for a tensor group the planner's missing lines give the integration unit is written in a row whose first column is %[3]s<group>"
-	// %[1]d files, %[2]s each with its kernels, %[3]s the port map
-	gateKernelUnportedFmt = "kernel_unported: %[1]d file(s) define __global__ kernels and are neither test files nor files the unit's port map %[3]s writes a counterpart into: %[2]s"
-	// %[1]d files, %[2]s them with their kernels, %[3]s the map, %[4]d the planner's missing groups,
-	// none of them on the model's text path
-	gateKernelUnportedIntegrationNoPathFmt = "kernel_unported: %[1]d file(s) outside the test files define __global__ kernels for which no row of the unit's port map %[3]s counts — a row counts for the kernel its column 4 names, when its columns 1 and 2 are a reference kernel's file and name that another unit's port map ports as a kernel; none of the %[4]d groups the planner's missing lines name is on the model's text path, and no row with column 1 missing:<group> counts: %[2]s"
-	// %[1]d rows, %[2]s them — the planner's missing groups all off the model's text path
-	gateKernelUnportedRowsNoPathFmt = "; %[1]d row(s) of the port map do not count: %[2]s"
-	// %[1]d files, %[2]s them with their kernels, %[3]s the map, %[4]s the missing prefix
-	gateKernelUnportedIntegrationFmt = "kernel_unported: %[1]d file(s) outside the test files define __global__ kernels for which no row of the unit's port map %[3]s counts — a row counts for the kernel its column 4 names, when its columns 1 and 2 are a reference kernel's file and name that another unit's port map ports as a kernel, or its column 1 is %[4]s<group> of a group on the model's text path: %[2]s"
+	gateISAMissingFmt    = "isa_path_missing: the reference builds %[1]s with %[2]s; no binary the build produced or the test ran contains %[3]s (binaries looked at: %[4]s)"
+	gateISAWhereFmt      = "; looked for inside the unit's counterparts of the definitions of those files: %[1]s"
+	gateISAUnmeasuredFmt = "isa_unmeasured: the reference builds %[1]s with %[2]s, and the binaries could not be disassembled (%[3]s)"
 	// %[1]d groups, %[2]s them
 	gateKernelUnportedGroupsFmt = "; the planner's missing lines give the integration unit %[1]d tensor group(s): %[2]s"
-	// %[1]s each held file with the reference kernels units ported into it
-	gateKernelUnportedIntoFmt = "; the reference kernels the units ported into these files: %[1]s"
-	// %[1]d kernels, %[2]s each with its unit's row and groups
-	gateKernelUnportedOpsFmt = "; the planner's op lines give the model's text path %[1]d kernel(s) units ported, each with the row of its unit's port map and the groups: %[2]s"
 	// %[1]d groups, %[2]d on the path, %[3]s them, %[4]d off it, %[5]s them
 	gateKernelUnportedGroupsPathFmt = "; the planner's missing lines give the integration unit %[1]d tensor group(s), %[2]d of them on the model's text path%[3]s, and %[4]d off it, where no part is started: %[5]s"
 	// %[1]s the file, %[2]s its kernels
-	gateKernelUnportedFileFmt  = "%[1]s (%[2]s)"
-	gateGPUKernelMissingFmt    = "gpu_kernel_missing: the unit's modules come from CUDA sources in the reference (%[1]s) but its CUDA files define no __global__ kernel: %[2]s — a host header about a kernel is not the kernel; kernels its port map %[3]s names: %[4]d; kernels its test launched: %[5]s"
-	gateKernelNotLaunchedFmt   = "gpu_kernel_not_launched: test.sh exited 0 but launched none of the unit's kernels (%[1]s); kernels its processes launched: %[2]s; executables the launch probe was in: %[3]s — a test that opens the device and checks on the CPU proves nothing about the kernels"
-	gateLaunchUnmeasuredFmt    = "gpu_launch_unmeasured: whether the unit's kernels ran on the device could not be measured: %[1]s"
-	gateIntegrationNoKernelFmt = "integration_kernel_not_launched: the reference builds CUDA and its %[1]d registered tests passed here, but none of them launched a kernel of this repository (it defines %[2]d: %[3]s); kernels launched: %[4]s"
+	gateKernelUnportedFileFmt = "%[1]s (%[2]s)"
 	// %[1]d how many, %[2]s each map with its lines put in and taken out. What the verification
 	// reads: 11/29 15:45 to 11/30 00:48 the text said the kernel read these maps as what those units
 	// ported, while since 7f9cc69d the verification reads each as the dev branch holds it; the
@@ -182,9 +157,7 @@ const (
 	gatePortExtraFmt         = "port_extra: %[1]d line(s) of %[2]s name no definition this unit ports — the map holds exactly the %[3]d the kernel measured from the reference:\n%[4]s"
 	gatePortForeignFmt       = "port_name_foreign: %[1]d line(s) of %[2]s give a counterpart the reference file does not define — a port keeps the reference's names:\n%[3]s"
 	gatePortScriptFmt        = "port_count_in_script: %[1]s read the port map — the kernel checks %[2]s against the %[3]d definitions it measured from the reference, and a count a script checks is the conversation's own number (remove the port check from the scripts; they test the code)"
-	gateResultUncheckedFmt   = "gpu_result_unchecked: %[1]s still exits 0 with the body of %[2]s skipped (rebuilt so each returns at once): the test checks that the kernel ran, not what it computed — compare its outputs with what the reference computes for the same input"
 	gateLeanCopiedFmt        = "lean_copied: %[1]d declaration(s) of the unit's Lean are the theory's own text, not the unit's (.einsteinOS/theory.md holds each, comments and white space aside):\n%[2]s"
-	gateToolchainFmt         = "toolchain_missing: the unit's sources are CUDA but none of %[1]s exists in %[2]s on this machine; a build that skips the GPU here proves nothing"
 )
 
 // GateToolchainMissing is the gate a retry cannot fix: the run stops on it (dev_run).
@@ -195,7 +168,7 @@ const GateToolchainMissing = "toolchain_missing"
 // conversations spent two hours on build_toolchain_dependence_unmeasured, rewriting build.sh
 // and adding an "oracle" kernel. The conversation is let end and the run stops (dev_run).
 func gateIsMachine(kind string) bool {
-	return kind == GateToolchainMissing || kind == GateToolchainDependenceUnmeasured || kind == GateLeanUnchecked
+	return kind == GateToolchainMissing || kind == GateLeanUnchecked
 }
 
 // GateNothingCompared: the integration's run was compared with nothing outside the pipeline

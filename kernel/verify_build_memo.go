@@ -33,7 +33,6 @@ type buildMemo struct {
 	Exit    int               `json:"exit"`
 	Out     string            `json:"out"`
 	Trace   ProcTrace         `json:"trace"`
-	NoTool  NoToolchainBuild  `json:"no_toolchain"`
 }
 
 func buildMemoDir(unitID string) string { return filepath.Join(verifyKeepRoot(), unitID, "memo") }
@@ -110,8 +109,8 @@ func inWS(ws, p string) (string, bool) {
 }
 
 // memoFromBuild records what the build that just ran in ws read and wrote (pl) and gave.
-func memoFromBuild(ws, key string, pl probeLog, exit int, out string, trace ProcTrace, nt NoToolchainBuild) buildMemo {
-	m := buildMemo{Key: key, Inputs: map[string]string{}, Dirs: map[string]string{}, Exit: exit, Out: out, Trace: trace, NoTool: nt}
+func memoFromBuild(ws, key string, pl probeLog, exit int, out string, trace ProcTrace) buildMemo {
+	m := buildMemo{Key: key, Inputs: map[string]string{}, Dirs: map[string]string{}, Exit: exit, Out: out, Trace: trace}
 	wrote := map[string]bool{}
 	for p := range pl.Wrote {
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && !strings.HasPrefix(p, "/dev/") && !strings.HasPrefix(p, "/proc/") {

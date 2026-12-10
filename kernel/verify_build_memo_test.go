@@ -149,7 +149,7 @@ func TestWhatABuildWroteInADirectoryItListedIsNoChangeOfIt(t *testing.T) {
 	pyc := filepath.Join(src, "__pycache__", "a.pyc")
 	os.WriteFile(pyc, []byte("c"), 0o644)
 	pl := probeLog{Read: map[string]bool{filepath.Join(src, "a.cu"): true}, Wrote: map[string]bool{pyc: true}, Listed: map[string]bool{src: true}}
-	m := memoFromBuild(ws, "k", pl, 0, "", ProcTrace{}, NoToolchainBuild{})
+	m := memoFromBuild(ws, "k", pl, 0, "", ProcTrace{})
 	// the next verification's workspace: the mirror's files, the build's not there
 	os.RemoveAll(filepath.Join(src, "__pycache__"))
 	if c := m.memoChanged(ws, "k"); len(c) != 0 {

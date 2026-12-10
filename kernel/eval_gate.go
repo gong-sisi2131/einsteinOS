@@ -21,7 +21,6 @@ const (
 	gateEvalRegressedFmt = "integration_regressed: %[1]q: the port %[2]g %[3]s, at the integration of %[4]s it was %[5]g %[3]s (%[6]s is better)"
 	evalSourceReference  = "the reference at this commit"
 	evalSourcePrevFmt    = "the port at the integration of %[1]s"
-	evalSourcePrevE2EFmt = "the port's end-to-end run at the integration of %[1]s"
 )
 
 func evalKey(label, unit string) string { return evalLabel(label) + "|" + unit }

@@ -119,10 +119,6 @@ func stripStrings(line string) string {
 	return string(b)
 }
 
-func isIdentWord(t string) bool {
-	return t != "" && (t[0] == '_' || (t[0] >= 'A' && t[0] <= 'Z') || (t[0] >= 'a' && t[0] <= 'z'))
-}
-
 // definingFiles: the workspace's source files with a definition of the function name — a
 // __global__ one when global, else one with a return type before the name and its body after.
 func definingFiles(ws, name string, global bool) []string {
