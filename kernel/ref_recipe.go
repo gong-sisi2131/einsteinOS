@@ -36,6 +36,9 @@ type RefRecipe struct {
 	Deps      []RefDep
 	Configure []string // build arguments for the reference
 	TestArgs  []string // test-runner arguments
+	// Unresolved: the workflow's expressions the recipe's arguments held that were not read
+	// (only inputs' defaults, the workflow's env and a && 'a' || 'b' are)
+	Unresolved []string
 }
 
 // Empty: the reference states no recipe.
@@ -61,6 +64,9 @@ var (
 	recipeStepRe     = regexp.MustCompile(`^\s*-\s*name:|^\s*-?\s*uses:`)
 	recipeUsesRe     = regexp.MustCompile(`uses:\s*\S*/(colcon_build|colcon_test)@`)
 	recipeFileRe     = regexp.MustCompile(`[\w./-]+\.(meta|repos)\b`)
+	recipeCmakeArgRe = regexp.MustCompile(`^\s*cmake_args:\s*(.+)$`)
+	recipeExprRe     = regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`)
+	recipeTernaryRe  = regexp.MustCompile(`^(.+?)\s*&&\s*'([^']*)'\s*\|\|\s*'([^']*)'$`)
 )
 
 // measureRefRecipe reads the recipe of the reference at sha from its tree: the CI workflow
@@ -102,12 +108,17 @@ func measureRefRecipeIn(bare, repo, sha string) RefRecipe {
 	}
 	var r RefRecipe
 	var metas, reposFiles []string
+	stepArgs := ""
 	for _, wf := range workflows {
-		m, rp := recipeStepFiles(show(wf))
+		text := show(wf)
+		m, rp, ca := recipeStep(text)
 		if len(m) == 0 {
 			continue
 		}
 		r.From = append(r.From, wf)
+		var unresolved []string
+		stepArgs, unresolved = resolveWorkflowExprs(ca, workflowInputDefaults(text), workflowEnv(text))
+		r.Unresolved = unresolved
 		for _, x := range m {
 			if f := inTree(x); f != "" {
 				metas = append(metas, f)
@@ -142,6 +153,7 @@ func measureRefRecipeIn(bare, repo, sha string) RefRecipe {
 		}
 	}
 	r.Configure, r.TestArgs = args[r.Package], tests[r.Package]
+	r.Configure = append(r.Configure, splitArgs(stepArgs)...)
 	for i := range r.Deps {
 		r.Deps[i].Configure = args[r.Deps[i].Name]
 	}
@@ -151,6 +163,17 @@ func measureRefRecipeIn(bare, repo, sha string) RefRecipe {
 // recipeStepFiles: the recipe files named by a workflow's test step and the build step
 // before it (colcon_meta_file), and the repositories files the workflow imports.
 func recipeStepFiles(wf string) (metas, repos []string) {
+	metas, repos, _ = recipeStep(wf)
+	return metas, repos
+}
+
+// recipeStep: recipeStepFiles, and the cmake_args the build step before the test step gives
+// beside its meta files. 12/09 Fast-DDS's gives '${{ env.security-cmake-flag }} …', which is
+// -DSECURITY=ON: read from the meta files alone, BlackboxTests_DDS_PIM was 1541 cases on the
+// pods, not the 2492 its CI builds — its 934 security cases left out.
+// (cmake_args_default, the warnings the CI's compiler is held to, is not the reference's tests
+// and is not taken: this machine's compiler is another.)
+func recipeStep(wf string) (metas, repos []string, cmakeArgs string) {
 	lines := strings.Split(wf, "\n")
 	build := -1
 	for i, l := range lines {
@@ -167,6 +190,9 @@ func recipeStepFiles(wf string) (metas, repos []string) {
 					if mm := recipeMetaRefRe.FindStringSubmatch(lines[k]); mm != nil {
 						metas = append(metas, recipeFileRe.FindAllString(mm[1], -1)...)
 					}
+					if mm := recipeCmakeArgRe.FindStringSubmatch(lines[k]); mm != nil && j == build {
+						cmakeArgs = strings.Trim(strings.TrimSpace(mm[1]), `'"`)
+					}
 				}
 			}
 			for _, l2 := range lines[:i] {
@@ -174,10 +200,10 @@ func recipeStepFiles(wf string) (metas, repos []string) {
 					repos = append(repos, recipeFileRe.FindAllString(mm[1], -1)...)
 				}
 			}
-			return dedupStrings(metas), dedupStrings(repos)
+			return dedupStrings(metas), dedupStrings(repos), cmakeArgs
 		}
 	}
-	return nil, nil
+	return nil, nil, ""
 }
 
 // parseRepos reads a repositories file: "repositories:" then, per entry, its name and its
@@ -284,4 +310,113 @@ func recipeOSRank(wf string) int {
 		}
 	}
 	return 1
+}
+
+// workflowInputDefaults: the default of each input a reusable workflow declares (on:
+// workflow_call: inputs:) — "" for one declared with none, which is what it is when not given.
+func workflowInputDefaults(wf string) map[string]string {
+	out := map[string]string{}
+	in, inInd, name := false, -1, ""
+	for _, l := range strings.Split(wf, "\n") {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		ind := len(l) - len(strings.TrimLeft(l, " "))
+		if t == "inputs:" {
+			in, inInd = true, ind
+			continue
+		}
+		if !in {
+			continue
+		}
+		if ind <= inInd {
+			in = false
+			continue
+		}
+		k, v, _ := strings.Cut(t, ":")
+		if strings.TrimSpace(v) == "" && ind == inInd+2 {
+			name = k
+			out[name] = ""
+		} else if k == "default" && name != "" {
+			out[name] = strings.Trim(strings.TrimSpace(v), `'"`)
+		}
+	}
+	return out
+}
+
+// workflowEnv: the workflow's top-level env.
+func workflowEnv(wf string) map[string]string {
+	out := map[string]string{}
+	in := false
+	for _, l := range strings.Split(wf, "\n") {
+		if strings.TrimSpace(l) == "" || strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		if l == "env:" {
+			in = true
+			continue
+		}
+		if in && !strings.HasPrefix(l, " ") {
+			in = false
+		}
+		if in {
+			k, v, _ := strings.Cut(strings.TrimSpace(l), ":")
+			out[k] = strings.Trim(strings.TrimSpace(v), `'"`)
+		}
+	}
+	return out
+}
+
+// resolveWorkflowExprs replaces each ${{ … }} of s by its value: inputs.X its default, env.X the
+// workflow's env (itself resolved), "c && 'a' || 'b'" by c; any other expression by nothing,
+// named in unresolved.
+func resolveWorkflowExprs(s string, inputs, env map[string]string) (string, []string) {
+	var unresolved []string
+	var eval func(e string, depth int) (string, bool)
+	truthy := func(e string, depth int) (bool, bool) {
+		if l, r, ok := strings.Cut(e, "=="); ok {
+			v, ok := eval(strings.TrimSpace(l), depth+1)
+			return ok && v == strings.Trim(strings.TrimSpace(r), `'"`), ok
+		}
+		v, ok := eval(e, depth+1)
+		return ok && v != "" && v != "false", ok
+	}
+	eval = func(e string, depth int) (string, bool) {
+		if depth > 8 {
+			return "", false
+		}
+		e = strings.TrimSpace(e)
+		if m := recipeTernaryRe.FindStringSubmatch(e); m != nil {
+			if c, ok := truthy(m[1], depth); ok {
+				return map[bool]string{true: m[2], false: m[3]}[c], true
+			}
+			return "", false
+		}
+		if n, ok := strings.CutPrefix(e, "inputs."); ok {
+			v, has := inputs[n]
+			return v, has
+		}
+		if n, ok := strings.CutPrefix(e, "env."); ok {
+			v, has := env[n]
+			if !has {
+				return "", false
+			}
+			out, un := resolveWorkflowExprs(v, inputs, env)
+			return out, len(un) == 0
+		}
+		if e == "true" || e == "false" {
+			return e, true
+		}
+		return "", false
+	}
+	out := recipeExprRe.ReplaceAllStringFunc(s, func(m string) string {
+		e := recipeExprRe.FindStringSubmatch(m)[1]
+		if v, ok := eval(e, 0); ok {
+			return v
+		}
+		unresolved = append(unresolved, e)
+		return ""
+	})
+	return strings.TrimSpace(out), unresolved
 }

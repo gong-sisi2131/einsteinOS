@@ -73,6 +73,8 @@ var (
 const (
 	// %[1]s repo, %[2]s commit, %[3]d passed, %[4]d skipped, %[5]d failed here, %[6]d failed only side by side, %[7]s took
 	refTestsMeasuredFmt = "ref_tests: %[1]s %[2]s: built by its own recipe and run here: %[3]d passed, %[4]d skipped by the reference itself, %[5]d failed here run alone too, %[6]d failed only side by side (passed alone) — in %[7]s"
+	// %[1]s repo, %[2]s commit, %[3]s the recipe's files, %[4]s the expressions
+	refTestsUnresolvedFmt = "ref_tests: %[1]s %[2]s: the recipe (%[3]s) holds expressions not read, built without them: %[4]s"
 	// %[1]s repo, %[2]s commit, %[3]s a dependency
 	refTestsDepNotCMakeFmt = "ref_tests: %[1]s %[2]s: %[3]s has no CMakeLists.txt: not built (the recipe's other build tools are not run here)"
 	// %[1]s repo, %[2]s commit, %[3]s the step, %[4]s its output's tail
@@ -110,6 +112,9 @@ func measureRefTests(repo, sha string) RefTestSet {
 	start := time.Now()
 	s := RefTestSet{Repo: repo, SHA: sha, BuildExit: -1, Failed: map[string]string{}, When: start.UTC()}
 	s.Recipe = measureRefRecipe(repo, sha)
+	if len(s.Recipe.Unresolved) > 0 {
+		log.Printf(refTestsUnresolvedFmt, repo, shortSHA(sha), strings.Join(s.Recipe.From, ", "), strings.Join(s.Recipe.Unresolved, "; "))
+	}
 	dir, err := os.MkdirTemp("", "einsteinos_reftests_")
 	if err != nil {
 		s.Err = err.Error()

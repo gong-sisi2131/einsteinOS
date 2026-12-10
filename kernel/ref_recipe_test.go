@@ -142,3 +142,60 @@ func baseNames(fs []string) []string {
 	}
 	return out
 }
+
+// 12/09 on the pods BlackboxTests_DDS_PIM was 1541 cases, not the 2492 Fast-DDS's CI builds: its
+// build step gives '${{ env.security-cmake-flag }} ${{ inputs.cmake-args }}' beside the meta
+// files, and the flag is -DSECURITY=ON by the input's default. Excerpt of reusable-ubuntu-ci.yml.
+func TestTheBuildStepsArgumentsAreResolved(t *testing.T) {
+	wf := `on:
+  workflow_call:
+    inputs:
+      cmake-args:
+        description: 'CMake arguments'
+        required: false
+        type: string
+      security:
+        description: 'Enable security features'
+        required: false
+        type: boolean
+        default: true
+
+env:
+  security-cmake-flag: ${{ inputs.security == true && '-DSECURITY=ON' || '-DSECURITY=OFF' }}
+  colcon-build-default-cmake-args: '-DCMAKE_CXX_FLAGS_INIT="-Werror -Wall"'
+
+jobs:
+  test:
+    steps:
+      - name: Colcon build
+        uses: eProsima/eProsima-CI/ubuntu/colcon_build@v0
+        with:
+          colcon_meta_file: ${{ github.workspace }}/src/fastrtps/.github/workflows/config/fastdds_build.meta ${{ github.workspace }}/src/fastrtps/.github/workflows/config/fastdds_test.meta
+          cmake_args: '${{ env.security-cmake-flag }} ${{ inputs.cmake-args }}'
+          cmake_args_default: '${{ env.colcon-build-default-cmake-args }}'
+          cmake_build_type: ${{ matrix.cmake-build-type }}
+
+      - name: Colcon test
+        uses: eProsima/eProsima-CI/ubuntu/colcon_test@v0
+        with:
+          colcon_meta_file: ${{ github.workspace }}/src/fastrtps/.github/workflows/config/fastdds_test.meta
+`
+	_, _, ca := recipeStep(wf)
+	got, un := resolveWorkflowExprs(ca, workflowInputDefaults(wf), workflowEnv(wf))
+	if got != "-DSECURITY=ON" || len(un) != 0 {
+		t.Fatalf("resolved %q, unresolved %v", got, un)
+	}
+	if strings.Contains(got, "Werror") {
+		t.Fatalf("the CI's warning policy was taken: %q", got)
+	}
+	// an input declared with no default is empty; an expression of the run (matrix, github) is
+	// named, not guessed
+	got, un = resolveWorkflowExprs("${{ matrix.flag }} -DX=1 ${{ inputs.cmake-args }}", workflowInputDefaults(wf), workflowEnv(wf))
+	if got != "-DX=1" || len(un) != 1 || un[0] != "matrix.flag" {
+		t.Fatalf("resolved %q, unresolved %v", got, un)
+	}
+	in := map[string]string{"security": "false"}
+	if got, _ := resolveWorkflowExprs("${{ env.security-cmake-flag }}", in, workflowEnv(wf)); got != "-DSECURITY=OFF" {
+		t.Fatalf("security false: %q", got)
+	}
+}
