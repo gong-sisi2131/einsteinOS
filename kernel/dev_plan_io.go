@@ -199,7 +199,7 @@ func loadDevPlanFromBranch(devRepo, branch string) (*DevPlan, error) {
 			return unmarshalDevPlan(b)
 		}
 	}
-	if err := gitUseBranchFromRemote(dir, branch, devNewBranchBase(devRepo)); err != nil {
+	if err := gitUseBranchFromRemote(dir, branch, devNewBranchBaseFor(devRepo, branch)); err != nil {
 		return nil, err
 	}
 	b, err := os.ReadFile(dir + "/" + devPlanFile)
@@ -235,7 +235,7 @@ func storeDevPlan(devRepo, branch string, plan *DevPlan, msg string) error {
 		return err
 	}
 	// the dev branch keeps no plan: an older plan.json there is removed once
-	if err := gitUseBranchFromRemote(dir, branch, devNewBranchBase(devRepo)); err == nil {
+	if err := gitUseBranchFromRemote(dir, branch, devNewBranchBaseFor(devRepo, branch)); err == nil {
 		if _, serr := os.Stat(dir + "/" + devPlanFile); serr == nil {
 			if exec.Command("git", "-C", dir, "rm", "-q", "--", devPlanFile).Run() == nil {
 				GitCommit(dir, "plan: moved to "+devStateBranch+" (conversations do not read the kernel's state)")

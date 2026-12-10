@@ -17,6 +17,8 @@ import (
 type cursorState struct {
 	Next  map[string]int    `json:"next"`  // reference repo → index of the next commit to work on
 	Bases map[string]string `json:"bases"` // dev repo → branch of its last completed pipeline
+	// BasesByRef: dev repo → reference → branch of that reference's last completed pipeline
+	BasesByRef map[string]map[string]string `json:"bases_by_ref,omitempty"`
 }
 
 var (
@@ -40,6 +42,9 @@ func loadCursor() cursorState {
 	}
 	if st.Bases == nil {
 		st.Bases = map[string]string{}
+	}
+	if st.BasesByRef == nil {
+		st.BasesByRef = map[string]map[string]string{}
 	}
 	return st
 }
@@ -69,4 +74,11 @@ func storedBase(devRepo string) string {
 	cursorMu.Lock()
 	defer cursorMu.Unlock()
 	return loadCursor().Bases[devRepo]
+}
+
+// storedBasesByRef: the stored bases of devRepo's references, by reference.
+func storedBasesByRef(devRepo string) map[string]string {
+	cursorMu.Lock()
+	defer cursorMu.Unlock()
+	return loadCursor().BasesByRef[devRepo]
 }

@@ -12,6 +12,7 @@ package kernel
 import (
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 )
 
@@ -80,11 +81,90 @@ var (
 var devDefaultBase = "main"
 
 func recordCompletedBranch(devRepo, branch string) {
+	ref := refOfDevBranch(branch)
 	devBasesMu.Lock()
 	defer devBasesMu.Unlock()
 	devBases[devRepo] = branch
-	saveCursor(func(st *cursorState) { st.Bases[devRepo] = branch })
-	log.Printf("ref_cursor: %s: the next pipeline's dev branch starts from %s", devRepo, branch)
+	if ref != "" {
+		if devBasesByRef[devRepo] == nil {
+			devBasesByRef[devRepo] = map[string]string{}
+		}
+		devBasesByRef[devRepo][ref] = branch
+	}
+	saveCursor(func(st *cursorState) {
+		st.Bases[devRepo] = branch
+		if ref != "" {
+			if st.BasesByRef[devRepo] == nil {
+				st.BasesByRef[devRepo] = map[string]string{}
+			}
+			st.BasesByRef[devRepo][ref] = branch
+		}
+	})
+	log.Printf("ref_cursor: %s: the next pipeline of %s starts from %s", devRepo, map[bool]string{true: ref, false: "this dev repo"}[ref != ""], branch)
+}
+
+// ---- one dev repo, several references ------------------------------------------------------
+//
+// 12/10 chen-daqi312/moonds is developed against two references, einsteinOS (the system, Go)
+// and eProsima/Fast-DDS (its communication layer, C++), each unfolded commit by commit. The
+// queue takes them in turn — a completed pipeline appends the next commit of its reference
+// behind the other's steps — and the base a new dev branch started from was the dev repo's last
+// completed pipeline, whichever reference it was: commit N+1 of einsteinOS would have started
+// from Fast-DDS's commit-M branch, or not, by which finished first. The base is now per
+// reference: a reference's next commit starts from its own last completed pipeline, its first
+// from main. A dev repo that has no base recorded per reference (one stored before this, with
+// one reference) keeps its one base.
+
+var (
+	devBasesByRef  = map[string]map[string]string{} // dev repo → reference → branch (under devBasesMu)
+	devBranchRefMu sync.Mutex
+	devBranchRef   = map[string]string{} // dev branch → the reference it develops
+)
+
+// registerDevBranch records which reference a dev branch develops (devBranchFor names it).
+func registerDevBranch(branch, ref string) {
+	devBranchRefMu.Lock()
+	defer devBranchRefMu.Unlock()
+	devBranchRef[branch] = ref
+}
+
+// refOfDevBranch: the reference a dev branch, or a unit's wip or -cont branch of it, develops
+// ("" if no dev branch of this process is it or its prefix).
+func refOfDevBranch(branch string) string {
+	devBranchRefMu.Lock()
+	defer devBranchRefMu.Unlock()
+	if r, ok := devBranchRef[branch]; ok {
+		return r
+	}
+	best, ref := 0, ""
+	for b, r := range devBranchRef {
+		if len(b) > best && strings.HasPrefix(branch, b+"-wip-") {
+			best, ref = len(b), r
+		}
+	}
+	return ref
+}
+
+// devNewBranchBaseFor: the branch the dev branch `branch` of devRepo is created from, if it
+// does not exist yet — its reference's last completed pipeline.
+func devNewBranchBaseFor(devRepo, branch string) string {
+	ref := refOfDevBranch(branch)
+	if ref == "" {
+		return devNewBranchBase(devRepo)
+	}
+	devBasesMu.Lock()
+	byRef := devBasesByRef[devRepo]
+	devBasesMu.Unlock()
+	if len(byRef) == 0 {
+		byRef = storedBasesByRef(devRepo)
+	}
+	if b := byRef[ref]; b != "" {
+		return b
+	}
+	if len(byRef) > 0 { // bases are kept per reference here, and this one has none yet
+		return devDefaultBase
+	}
+	return devNewBranchBase(devRepo)
 }
 
 // devNewBranchBase: the branch a new dev branch of devRepo is created from.

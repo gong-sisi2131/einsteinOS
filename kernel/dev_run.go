@@ -61,7 +61,9 @@ func devBranchFor(repo, refSHA string, pid int64) string {
 	if refSHA == "" {
 		return fmt.Sprintf("einsteinOS/dev-%d", pid)
 	}
-	return "einsteinOS/dev-" + shortHash(repo + "@" + refSHA)[:10]
+	b := "einsteinOS/dev-" + shortHash(repo + "@" + refSHA)[:10]
+	registerDevBranch(b, repo)
+	return b
 }
 
 // devRefSHA identifies the reference commit the theory was made from. The dev

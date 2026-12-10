@@ -585,7 +585,7 @@ func dev_store_theory(theory, repo, branch string) error {
 	// — the actual git-tracked write — happens.
 	theory = redactSecrets(theory)
 	write := func() error {
-		if err := gitUseBranchFromRemote(repoDir, branch, devNewBranchBase(devRepos[0])); err != nil {
+		if err := gitUseBranchFromRemote(repoDir, branch, devNewBranchBaseFor(devRepos[0], branch)); err != nil {
 			return fmt.Errorf("dev_store_theory: checkout %s: %w", branch, err)
 		}
 		if err := os.MkdirAll(repoDir+"/.einsteinOS", 0o755); err != nil {
