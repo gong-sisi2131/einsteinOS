@@ -1,6 +1,9 @@
 package kernel
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The shapes the evaluated repositories print: llama-bench's table, llama-perplexity's final
 // estimate, and "label: value unit" lines; a number without a known unit is not a metric.
@@ -89,5 +92,39 @@ func TestTheMetricsARunPrintedAreNamedWithTheirValues(t *testing.T) {
 	two := []Metric{{Label: "decode", Value: 3.25, Unit: "tok/s"}, {Label: "prefill", Value: 120.5, Unit: "tok/s"}}
 	if s := metricsText(two); s != ": decode 3.25 tok/s; prefill 120.5 tok/s" {
 		t.Fatalf("%q", s)
+	}
+}
+
+// 12/09 Fast-DDS's ThroughputTest between two pods, 4147200-byte samples: its table's numbers are
+// read, per group and per row of settings, what each run measured left out of the names
+func TestACommaSeparatedTableIsRead(t *testing.T) {
+	out := `[            TEST           ][                    PUBLISHER                      ][                            SUBSCRIBER                        ]
+[ Bytes,Demand,Recovery Time][Sent Samples,Send Time(us),   Packs/sec,  MBits/sec][Rec Samples,Lost Samples,Rec Time(us),   Packs/sec,  MBits/sec]
+[------,------,-------------][------------,-------------,------------,-----------][-----------,------------,------------,------------,-----------]
+4147200,     1,           50,          201,     10016019,      20.068,    665.803,         201,           0,    10061093,      19.978,    662.820
+4147200,     1,            0,         1964,     10002809,     196.345,   6514.251,        1959,           5,    10003036,     195.841,   6497.519
+EVERYTHING STOPPED FINE
+`
+	got := map[string]Metric{}
+	for _, m := range metricsIn(out) {
+		got[m.Label+" | "+m.Unit] = m
+	}
+	want := map[string]float64{
+		"subscriber bytes=4147200 demand=1 recovery time=0 | Mbit/s":     6497.519,
+		"publisher bytes=4147200 demand=1 recovery time=0 | Mbit/s":      6514.251,
+		"subscriber bytes=4147200 demand=1 recovery time=50 | packets/s": 19.978,
+	}
+	for k, v := range want {
+		if m, ok := got[k]; !ok || m.Value != v || m.Better != "higher" {
+			t.Fatalf("%s: %+v (all: %v)", k, m, got)
+		}
+	}
+	if len(got) != 8 {
+		t.Fatalf("2 rows × 2 groups × 2 units: %d %v", len(got), got)
+	}
+	for k := range got {
+		if strings.Contains(k, "samples=") || strings.Contains(k, "time(us)=") {
+			t.Fatalf("what a run measured is in a name: %s", k)
+		}
 	}
 }

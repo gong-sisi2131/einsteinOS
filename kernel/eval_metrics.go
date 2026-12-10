@@ -71,7 +71,8 @@ func evalLabel(s string) string {
 }
 
 // metricsIn reads every metric of a benchmark's output: "label: value unit" lines, PPL lines,
-// and markdown tables whose header names a unit (llama-bench's "| … | test | t/s |").
+// markdown tables whose header names a unit (llama-bench's "| … | test | t/s |") and
+// comma-separated ones (csvTableMetrics).
 func metricsText(ms []Metric) string {
 	if len(ms) == 0 {
 		return ""
@@ -97,6 +98,7 @@ func metricsIn(output string) []Metric {
 		out = append(out, Metric{Label: label, Value: v, Unit: u[0], Better: u[1]})
 	}
 	lines := strings.Split(output, "\n")
+	csvTableMetrics(lines, add)
 	var header []string
 	headTitle, headUnit := "", "" // unit named by the last heading (tables without a unit column)
 	for _, l := range lines {
@@ -179,4 +181,90 @@ func metricsIn(output string) []Metric {
 		}
 	}
 	return out
+}
+
+// csvTableMetrics reads the comma-separated tables of output whose header names a unit in some
+// column: each numeric cell of a unit column is a metric. Its label is the column's group (the
+// bracketed titles of the line above the header: "[ TEST ][ PUBLISHER ][ SUBSCRIBER ]") and the
+// row's settings — the first group's cells when the header is bracketed into groups, else the
+// cells before the first unit column — by name ("Bytes=4147200"), so that two runs of the same
+// settings are set against each other and what each measured is not in its name. 12/09 Fast-DDS's
+// ThroughputTest printed its results in such a table, Packs/sec and MBits/sec once for its
+// publisher and once for its subscriber, and none of its numbers was read.
+func csvTableMetrics(lines []string, add func(label, value, unit string)) {
+	split := func(l string) (cells []string, groups []int) {
+		t := strings.TrimSpace(l)
+		parts := []string{t}
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			parts = strings.Split(strings.TrimSuffix(strings.TrimPrefix(t, "["), "]"), "][")
+		}
+		for g, p := range parts {
+			for _, c := range strings.Split(p, ",") {
+				cells = append(cells, strings.TrimSpace(c))
+				groups = append(groups, g)
+			}
+		}
+		return cells, groups
+	}
+	isUnit := func(c string) bool { _, ok := evalUnits[strings.ToLower(c)]; return ok }
+	var header, titles []string
+	var groups []int
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if !strings.Contains(t, ",") {
+			header = nil
+			continue
+		}
+		cells, gs := split(t)
+		if strings.Trim(t, "-,[] ") == "" {
+			continue // the ---- separator
+		}
+		numeric := true
+		for _, c := range cells {
+			if !evalNumRe.MatchString(c) {
+				numeric = false
+			}
+		}
+		if !numeric {
+			header, groups, titles = nil, nil, nil
+			for _, c := range cells {
+				if isUnit(c) {
+					header, groups = cells, gs
+				}
+			}
+			if header != nil && i > 0 && groups[len(groups)-1] > 0 {
+				// the group titles: the line above, bracketed into as many groups, no commas
+				if p := strings.TrimSpace(lines[i-1]); strings.HasPrefix(p, "[") && !strings.Contains(p, ",") {
+					ts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(p, "["), "]"), "][")
+					if len(ts) == groups[len(groups)-1]+1 {
+						for _, x := range ts {
+							titles = append(titles, strings.TrimSpace(x))
+						}
+					}
+				}
+			}
+			continue
+		}
+		if header == nil || len(cells) != len(header) {
+			continue
+		}
+		grouped := groups[len(groups)-1] > 0
+		var settings []string
+		for j, c := range cells {
+			if grouped && groups[j] != 0 || !grouped && isUnit(header[j]) {
+				break
+			}
+			settings = append(settings, header[j]+"="+c)
+		}
+		for j, c := range cells {
+			if !isUnit(header[j]) {
+				continue
+			}
+			label := strings.Join(settings, " ")
+			if titles != nil {
+				label = titles[groups[j]] + " " + label
+			}
+			add(label, evalNumRe.FindStringSubmatch(c)[1], header[j])
+		}
+	}
 }
