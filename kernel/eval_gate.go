@@ -8,8 +8,12 @@ package kernel
 
 import (
 	"fmt"
+	"log"
 	"strings"
 )
+
+// %[1]s the previous integration's commit, %[2]s what differs
+const evalNotComparableFmt = "eval: the integration of %[1]s was measured under other conditions (%[2]s): its numbers are not set against these"
 
 const (
 	gateEvalMissingFmt   = "integration_metric_missing: %[1]s printed %[2]q (%[3]s) and the port's run of the same benchmark did not"
@@ -63,7 +67,15 @@ func evalGateCompared(rec EvalRecord, prev *EvalRecord, mask func(string) string
 			fail("integration_below_reference", fmt.Sprintf(gateEvalBelowRefFmt, label, d.Value, r.Unit, r.Value, r.Better))
 		}
 	}
+	// the integration before is set against only under the same conditions: 12/09 the same
+	// benchmark of the same machine gave 6.50 Gbit/s on one NUMA node's CPUs and 5.43 across two
+	same, why := true, ""
 	if prev != nil {
+		if same, why = sameConditions(rec.Conditions, prev.Conditions); !same {
+			log.Printf(evalNotComparableFmt, shortSHA(prev.RefSHA), why)
+		}
+	}
+	if prev != nil && same {
 		for _, p := range prev.Dev.Metrics() {
 			d, ok := dev[evalKey(p.Label, p.Unit)]
 			if ok {
