@@ -128,7 +128,7 @@ var scriptFileRe = regexp.MustCompile(`[A-Za-z0-9_./${}"-]*[A-Za-z0-9_-]+\.(py|s
 // pytools/patch_import_utils.py, whose SEARCH_BASES lists /usr/local/lib/python3.10/site-packages.
 func scriptsNamingMachinePackages(ws, unitID string) []string {
 	build, test := devVerifyScripts(unitID)
-	queue := []string{build, test, devE2EScript(unitID)}
+	queue := []string{build, test}
 	seen := map[string]bool{}
 	var out []string
 	for len(queue) > 0 {

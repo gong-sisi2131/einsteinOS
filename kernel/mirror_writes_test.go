@@ -156,39 +156,6 @@ func TestEachCommandIsToldWhatTheOthersChangedSince(t *testing.T) {
 	}
 }
 
-// 11/23 15:45:59 the planner gave no partfile line, and the parts started later (visual
-// 16:58:59, mtp 17:12:02, the errored ones again) were given no file of theirs or of the
-// others': a part is then given the files each part's conversation was first to write
-func TestWithoutPartfileLinesThePartsAreGivenTheFilesMeasured(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	dir := t.TempDir()
-	noteMirrorConv("uint", dir, "0ea8884d", "gdn: runs one GDN sub-layer")
-	noteMirrorConv("uint", dir, "ffdec91c", "qsa: runs one QSA sub-layer")
-	if got := partFilesOf("uint", "gdn: x", nil); got != "" {
-		t.Fatalf("nothing written yet, given %q", got)
-	}
-	MirrorCommand("0ea8884d", func() string {
-		os.MkdirAll(filepath.Join(dir, "src"), 0o755)
-		os.WriteFile(filepath.Join(dir, "src/gdn_layer.cu"), []byte("a"), 0o644)
-		return ""
-	})
-	MirrorCommand("ffdec91c", func() string {
-		os.WriteFile(filepath.Join(dir, "src/qsa_layer.cu"), []byte("b"), 0o644)
-		return ""
-	})
-	got := partFilesOf("uint", "qsa: runs one QSA sub-layer", nil)
-	for _, w := range []string{"measured: the files its earlier conversation was first to write", "this part wrote these 1 file(s):\n  src/qsa_layer.cu", "src/gdn_layer.cu (gdn)"} {
-		if !strings.Contains(got, w) {
-			t.Fatalf("missing %q in\n%s", w, got)
-		}
-	}
-	planned := partFilesOf("uint", "qsa: x", map[string][]string{"qsa": {"a.cu"}})
-	if !strings.Contains(planned, "the planner named them") || strings.Contains(planned, "measured") {
-		t.Fatalf("the planner's files give way: %s", planned)
-	}
-}
-
 // 11/23 20:27:45 a command of the gdn part read 14 files out of a remote branch the mirror's
 // clone did not have and left each of them 0 bytes here, build.sh among them: a file a command
 // leaves empty that had bytes is written back and the command is told
@@ -305,34 +272,6 @@ func TestAFileTheMirrorHeldIsSharedByTheParts(t *testing.T) {
 	}
 }
 
-// 11/24 03:34:27 the loader part was said to have written elementwise_parity.cu, layer_norm's,
-// which the unit's own conversation had changed: only the part's own commands count
-func TestAPartIsSaidToHaveWrittenOnlyWhatItsCommandsWrote(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	dir := t.TempDir()
-	noteMirrorConv("uint", dir, "fcaad41c", "")
-	noteMirrorConv("uint", dir, "826ed16e", "loader: x")
-	noteMirrorConv("uint", dir, "c845b59f", "layer_norm: y")
-	f := "tests/k39_integration/elementwise_parity.cu"
-	files := map[string][]string{"layer_norm": {f}}
-	MirrorCommand("fcaad41c", func() string {
-		os.MkdirAll(filepath.Join(dir, filepath.Dir(f)), 0o755)
-		os.WriteFile(filepath.Join(dir, f), []byte("joined"), 0o644)
-		return ""
-	})
-	if got := partWroteOthersBy("uint", "826ed16e", "loader: x", files); len(got) != 0 {
-		t.Fatalf("the unit's conversation's write laid on the loader: %v", got)
-	}
-	MirrorCommand("826ed16e", func() string {
-		os.WriteFile(filepath.Join(dir, f), []byte("joined\nloader's line\n"), 0o644)
-		return ""
-	})
-	if got := partWroteOthersBy("uint", "826ed16e", "loader: x", files); len(got) != 1 || got[0] != f+" (the unit's conversation)" {
-		t.Fatalf("%v", got)
-	}
-}
-
 // 11/24 03:43:56 the qsa part's edit of qsa_layer_parity.cu — a file the tree held, and one the
 // planner gave the qsa part — was undone as a shared file's: a file the planner gave a part is
 // that part's to change, and another part's to add lines to only
@@ -351,15 +290,6 @@ func TestAFileThePlannerGaveAPartIsItsToChange(t *testing.T) {
 	out := MirrorCommand("46fd9bb0", func() string { os.WriteFile(filepath.Join(dir, f), []byte("moe's\n"), 0o644); return "" })
 	if b, _ := os.ReadFile(filepath.Join(dir, f)); string(b) != "new line\n" || !strings.Contains(out, "the file the planner gave qsa") {
 		t.Fatalf("%q %q", b, out)
-	}
-}
-
-// 11/24 03:34:27 and 03:47:50 the parts refused for the account's concurrency ended with this
-// error; it is told apart from a part's own failure
-func TestAPartRefusedForConcurrencyIsToldApart(t *testing.T) {
-	out := `... [Error] {"type":"error","error":{"type":"rate_limit_error","message":"{\"type\":\"exceeded_limit\",\"representativeClaim\":\"concurrents\"}","details":{"error_code":"concurrent_limit_reached","message":"x"}}}`
-	if why := conversationError(out); !strings.Contains(why, concurrentLimitCode) {
-		t.Fatalf("%q", why)
 	}
 }
 
@@ -589,42 +519,6 @@ func TestAFileTheBranchHasNotIsComparedWithTheMirrorsStart(t *testing.T) {
 	if !strings.Contains(got, "its lines changed since the conversations began (dev, the branch the unit started from, has no such file)") ||
 		!strings.Contains(got, "    + int e2e_embed_main() { return 0; }\n") {
 		t.Fatalf("%q", got)
-	}
-}
-
-// 11/25 12:11:52 the embed part took the port map's duplicate rows out and made graph.cpp's
-// fail static, both written back: a part starting is given the shared files written so far,
-// the port map among them, and why it takes no line out of them
-func TestAPartStartsKnowingTheFilesItShares(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	dir := t.TempDir()
-	putTree(t, dir, map[string]string{
-		PortMapPath("uint"): "a\tb\tc\n",
-		"src/rt/graph.cpp":  "bool fail(const char* m) { return false; }\n",
-		"src/other.cpp":     "int x;\n",
-	})
-	noteMirrorConv("uint", dir, "a3e69c50", "")
-	MirrorCommand("a3e69c50", func() string {
-		os.WriteFile(filepath.Join(dir, "src/rt/graph.cpp"), []byte("bool fail(const char* m) { return false; }\nint y;\n"), 0o644)
-		os.WriteFile(filepath.Join(dir, "src/new.cu"), []byte("int z;\n"), 0o644)
-		return ""
-	})
-	got := partSharedBlock("uint")
-	for _, want := range []string{
-		"each is " + mirrorSharedFmt + ";",
-		"2 of them written in this attempt so far:\n  " + PortMapPath("uint") + "\n  src/rt/graph.cpp\n",
-		"all 3 file(s) the mirror held as the conversations began are shared alike",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("lacks %q:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "src/new.cu") || strings.Contains(got, "src/other.cpp") {
-		t.Fatalf("a file of no one's, or not written, named:\n%s", got)
-	}
-	if partSharedBlock("nounit") != "" {
-		t.Fatal("a unit with no mirror given a block")
 	}
 }
 
@@ -1049,168 +943,6 @@ func TestNoConversationRenamesARowKeepingTheReferencesName(t *testing.T) {
 	}
 }
 
-// 12/01 02:35:06 the unit's conversation put moe_combine_kernel — the name and parameter types of
-// the kernel pcd027bc02f ports into src/kernels/gpu/shared_expert_k.cu — into src/ix_moe_combine.cu,
-// and kernel_copied held 16 kernels at 02:42:40. A command defining a kernel kernel_copied holds
-// that the file did not define has the file written back; a kernel moved between files is kept
-func TestNoConversationPutsInAKernelAnotherUnitPorted(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	dir := t.TempDir()
-	ported := "__global__ void moe_combine_kernel(float* out, const float* a, int n) {}\n"
-	putTree(t, dir, map[string]string{
-		".einsteinOS/port/pcd027bc02f.tsv":   "src/kernels/cuda/moe.cu\tmoe_combine_kernel\tsrc/kernels/gpu/shared_expert_k.cu\tmoe_combine_kernel\n",
-		"src/kernels/gpu/shared_expert_k.cu": ported,
-		"src/ix_moe_combine.cu":              "// combine\n",
-		"src/kernels/gpu/ew_ops.cu":          "__global__ void moe_combine_kernel(float* out, const float* a, int n) {}\n__global__ void own_kernel(float* x) {}\n",
-	})
-	noteMirrorConv("uintegration01529aaa82b9", dir, "b286db96", "")
-	read := func(f string) string { b, _ := os.ReadFile(filepath.Join(dir, f)); return string(b) }
-	said := MirrorCommand("b286db96", func() string {
-		os.WriteFile(filepath.Join(dir, "src/ix_moe_combine.cu"), []byte("// combine\n"+ported), 0o644)
-		os.WriteFile(filepath.Join(dir, "src/new_copy.cu"), []byte(ported), 0o644)
-		return ""
-	})
-	if read("src/ix_moe_combine.cu") != "// combine\n" || !strings.Contains(said, "src/ix_moe_combine.cu (a kernel kernel_copied holds that the file did not define before") {
-		t.Fatalf("%q\n%s", read("src/ix_moe_combine.cu"), said)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "src/new_copy.cu")); err == nil {
-		t.Fatal("a file the command made with a copy was kept")
-	}
-	// the copy ew_ops.cu already held, moved into a header of its own: kept
-	MirrorCommand("b286db96", func() string {
-		os.WriteFile(filepath.Join(dir, "src/kernels/gpu/ew_ops.cu"), []byte("#include \"ew_detail.cuh\"\n__global__ void own_kernel(float* x) {}\n"), 0o644)
-		os.WriteFile(filepath.Join(dir, "src/kernels/gpu/ew_detail.cuh"), []byte(ported), 0o644)
-		return ""
-	})
-	if read("src/kernels/gpu/ew_detail.cuh") != ported {
-		t.Fatalf("a kernel moved between files was undone: %q", read("src/kernels/gpu/ew_detail.cuh"))
-	}
-}
-
-// 12/01 02:42:40 port_extra named 34 rows of the integration unit's map and port_ref_file_unknown
-// those whose column 1 was tests/k39_integration/gdn_parity.cu: the rows a command puts in that no
-// gate counts are taken out again, the rows a gate counts kept
-func TestRowsNoGateCountsAreNotKept(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	defer registerPortSymbols("uint", nil)
-	defer delete(integrationAnswers, "uint")
-	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight", What: "embedding"}}}
-	dir := t.TempDir()
-	pm := ".einsteinOS/port/uint.tsv"
-	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
-	putTree(t, dir, map[string]string{
-		pm:                                 own + "\n",
-		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
-		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_step_kernel(float* s) {}\n",
-	})
-	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
-	noteMirrorConv("uint", dir, "b286db96", "")
-	counted := []string{
-		"src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel",
-		"missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_embed.cu\tembed_rows_kernel",
-	}
-	foreign := []string{
-		"tests/k39_integration/gdn_parity.cu\ttest_ix_gdn_step\tsrc/ix_gdn.cu\tgdn_step_kernel",
-		"src/kernels/gdn_parity.cpp\tbeta_sigmoid\tsrc/ilu_gdn_prep.cu\tbeta_sigmoid_kernel",
-	}
-	said := MirrorCommand("b286db96", func() string {
-		os.WriteFile(filepath.Join(dir, pm), []byte(own+"\n"+strings.Join(append(append([]string{}, counted...), foreign...), "\n")+"\n"), 0o644)
-		return ""
-	})
-	got, _ := os.ReadFile(filepath.Join(dir, pm))
-	if string(got) != own+"\n"+strings.Join(counted, "\n")+"\n" {
-		t.Fatalf("%q", got)
-	}
-	if !strings.Contains(said, "the kernel took out again 2 row(s)") || !strings.Contains(said, "tests/k39_integration/gdn_parity.cu test_ix_gdn_step src/ix_gdn.cu gdn_step_kernel") {
-		t.Fatal(said)
-	}
-}
-
-// 12/01 04:09:24 the attempt continued from the tree parked at 02:42:44 failed port_extra on the
-// same 34 rows and port_ref_file_unknown on the same rows: at the start of an attempt the rows of
-// the map no gate counts are taken out, the rows a gate counts kept
-func TestAnAttemptStartsWithNoRowNoGateCounts(t *testing.T) {
-	defer registerPortSymbols("uint", nil)
-	defer delete(integrationAnswers, "uint")
-	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight", What: "embedding"}}}
-	dir := t.TempDir()
-	pm := ".einsteinOS/port/uint.tsv"
-	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
-	ported := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"
-	missing := "missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_embed.cu\tembed_rows_kernel"
-	byName := "src/kernels/gdn_parity.cpp\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"                                                 // kernel_unported counted it by column 2 (06:04:38); not since 12/02 13:50:12
-	badMissing := "missing:model.language_model.layers.{i}.linear_attn.in_proj_qkv.weight\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel" // kernel_unported does not (10:49:35)
-	putTree(t, dir, map[string]string{
-		pm: own + "\n" + ported + "\n" + missing + "\n" + byName + "\n" + badMissing + "\n" +
-			"tests/k39_integration/gdn_parity.cu\ttest_ix_gdn_step\tsrc/ix_gdn.cu\tgdn_step_kernel\n" +
-			"src/kernels/gdn_parity.cpp\tbeta_sigmoid\tsrc/ilu_gdn_prep.cu\tbeta_sigmoid_kernel\n",
-		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
-		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_step_kernel(float* s) {}\n",
-	})
-	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
-	gone := startMapRowsNoGateCounts(dir, "uint")
-	got, _ := os.ReadFile(filepath.Join(dir, pm))
-	if string(got) != own+"\n"+ported+"\n"+missing+"\n" || len(gone) != 4 || !strings.Contains(strings.Join(gone, ";"), "src/kernels/gdn_parity.cpp gdn_step_kernel") {
-		t.Fatalf("%q %q", got, gone)
-	}
-}
-
-// 12/01 08:36:54 port_extra named the map's rows 184-189 — src/kernels/kv_q8_parity.cpp ck given
-// qsa_bf16_layer.cu qsa_bf16_qk_norm_kernel among them — whose definitions rows 44 and on map each
-// to itself, and port_incomplete failed on them: at an attempt's start a later row for a
-// definition an earlier row maps is taken out where port_incomplete counts the earlier and not
-// the later; a later row it counts, or one alone, is kept
-func TestAnAttemptStartsWithNoLaterRowPortIncompleteDoesNotCount(t *testing.T) {
-	defer delete(integrationAnswers, "uint")
-	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight"}}}
-	dir := t.TempDir()
-	pm := ".einsteinOS/port/uint.tsv"
-	self := "src/kernels/kv_q8_parity.cpp\tck\tsrc/kernels/kv_q8_parity.cpp\tck"
-	later := "src/kernels/kv_q8_parity.cpp\tck\tsrc/kernels/gpu/qsa_bf16_layer.cu\tqsa_bf16_qk_norm_kernel"
-	alone := "src/kernels/kv_q8_parity.cpp\tdalloc\tsrc/kernels/gpu/qsa_bf16_layer.cu\tqsa_mrope_step_kernel"
-	putTree(t, dir, map[string]string{
-		pm:                                  self + "\n" + alone + "\n" + later + "\n",
-		"src/kernels/kv_q8_parity.cpp":      "static bool ck(int r) { return r == 0; }\nvoid* dalloc(int n) { return nullptr; }\nint main() { return ck(0) ? 0 : 1; }\n",
-		"src/kernels/gpu/qsa_bf16_layer.cu": "__global__ void qsa_mrope_step_kernel(float* q) {}\n",
-	})
-	syms := []RefSymbol{{File: "src/kernels/kv_q8_parity.cpp", Name: "ck", Kind: "func"}, {File: "src/kernels/kv_q8_parity.cpp", Name: "dalloc", Kind: "func"}}
-	gone := startMapDuplicateRows(dir, "uint", syms)
-	got, _ := os.ReadFile(filepath.Join(dir, pm))
-	if string(got) != self+"\n"+alone+"\n" || len(gone) != 1 || !strings.Contains(gone[0], "qsa_bf16_qk_norm_kernel") {
-		t.Fatalf("%q %q", got, gone)
-	}
-}
-
-// 12/02 11:18:24 to 11:39:50 rows writing into the copies kernel_copied held were kept for their
-// column 2, and port_extra and port_ref_file_unknown named them in turn: a row writing into a kernel
-// kernel_copied held at the last verification counts for no gate, whatever its columns 1 and 2
-func TestARowIntoAKernelKernelCopiedHeldCountsForNoGate(t *testing.T) {
-	defer registerPortSymbols("uint", nil)
-	defer delete(integrationAnswers, "uint")
-	defer noteCopiedHeld("uint", nil)
-	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "model.language_model.embed_tokens.weight", What: "embedding"}}}
-	dir := t.TempDir()
-	pm := ".einsteinOS/port/uint.tsv"
-	own := "src/kernels/gdn_parity.cpp\tcheck\tsrc/kernels/gdn_parity.cpp\tcheck"
-	intoCopy := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn.cu\tgdn_step_kernel"
-	intoOther := "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/ix_gdn_bf16.cu\tgdn_step_bf16_kernel"
-	missingIntoCopy := "missing:model.language_model.embed_tokens.weight\tembed\tsrc/ix_gdn.cu\tgdn_step_kernel"
-	putTree(t, dir, map[string]string{
-		pm:                                 own + "\n" + intoCopy + "\n" + intoOther + "\n" + missingIntoCopy + "\n",
-		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
-		"src/kernels/gpu/gdn_core.cu":      "__global__ void gdn_step_kernel(float* s) {}\n",
-	})
-	registerPortSymbols("uint", []RefSymbol{{File: "src/kernels/gdn_parity.cpp", Name: "check"}})
-	noteCopiedHeld("uint", []string{"  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*)"})
-	gone := startMapRowsNoGateCounts(dir, "uint")
-	got, _ := os.ReadFile(filepath.Join(dir, pm))
-	if string(got) != own+"\n"+intoOther+"\n" || len(gone) != 2 {
-		t.Fatalf("%q %q", got, gone)
-	}
-}
-
 // 12/02 10:46:09 to 11:47 the copies kernel_copied held stood in files the mirror held when the
 // conversations began, which a part could only add lines to: a part takes out of such a file the
 // definition, a declaration and the launches of a kernel kernel_copied held at the last
@@ -1264,64 +996,6 @@ func TestCopiedKernelLinesAreItsDefinitionDeclarationAndLaunches(t *testing.T) {
 	for _, l := range []string{"__global__ void other(float* x) {}", "  other<<<1,1>>>(x);", "void f() {"} {
 		if got[l] {
 			t.Fatalf("%q taken: %v", l, got)
-		}
-	}
-}
-
-// 12/02 10:46:09, the attempt's first verification, came after its conversations had begun on the
-// tree parked with its 8 copies: the copies are measured from the mirror at the attempt's start
-func TestTheCopiesAreMeasuredAtTheAttemptsStart(t *testing.T) {
-	clone := t.TempDir()
-	body := "__global__ void gdn_step_kernel(float* s, const float* q, int n) {\n  int i = blockIdx.x * blockDim.x + threadIdx.x;\n  if (i < n) { s[i] = s[i] * 0.5f + q[i] * q[i] - 1.0f; }\n}\n"
-	branch := map[string]string{
-		".einsteinOS/port/pcd027bc02f.tsv": "src/kernels/cuda/gdn.cu\tgdn_step_kernel\tsrc/kernels/gpu/gdn_core.cu\tgdn_step_kernel\n",
-		"src/kernels/gpu/gdn_core.cu":      body,
-	}
-	putTree(t, clone, branch)
-	for _, c := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "b"}} {
-		if out, err := exec.Command("git", append([]string{"-C", clone}, c...)...).CombinedOutput(); err != nil {
-			t.Fatalf("%v %s", err, out)
-		}
-	}
-	mirror := t.TempDir()
-	putTree(t, mirror, branch)
-	putTree(t, mirror, map[string]string{"src/ix_gdn.cu": strings.Replace(body, "gdn_step_kernel", "ix_step_kernel", 1)})
-	if got := startCopiedKernels(mirror, "uint"); len(got) != 0 {
-		t.Fatalf("no branch known: %q", got)
-	}
-	noteMirrorBranch("uint", clone, "main")
-	defer func() { mirrorBranchMu.Lock(); delete(mirrorBranch, "uint"); mirrorBranchMu.Unlock() }()
-	got := startCopiedKernels(mirror, "uint")
-	if len(got) != 1 || !strings.Contains(got[0], "src/ix_gdn.cu ix_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu") {
-		t.Fatalf("%q", got)
-	}
-}
-
-// 12/02 12:27:48 to 13:03:14 the parts started told that a line taken out of a shared file is
-// written back, and none changed the files of the 8 copies: a part starts knowing the copies it
-// may take out, where each is launched and what to call instead
-func TestAPartStartsKnowingTheCopiesItMayTakeOut(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	defer noteCopiedHeld("uint", nil)
-	dir := t.TempDir()
-	putTree(t, dir, map[string]string{
-		PortMapPath("uint"):           "a\tb\tc\n",
-		"src/ix_gdn.cu":               "__global__ void gdn_step_kernel(float* s, int n) {}\nvoid ix_gdn_step(float* s, int n) {\n  gdn_step_kernel<<<1, 1>>>(s, n);\n}\n",
-		"src/kernels/gpu/gdn_core.cu": "__global__ void gdn_step_kernel(float* s, int n) {}\nvoid gdn_step(float* s, int n) {\n  gdn_step_kernel<<<1, 1>>>(s, n);\n}\n",
-	})
-	noteMirrorConv("uint", dir, "a3e69c50", "")
-	if got := partSharedBlock("uint"); strings.Contains(got, "kernel_copied holds") {
-		t.Fatalf("no copy held, yet:\n%s", got)
-	}
-	noteCopiedHeld("uint", []string{"  src/ix_gdn.cu gdn_step_kernel — pcd027bc02f ports it into src/kernels/gpu/gdn_core.cu, both taking (float*, int)"})
-	got := partSharedBlock("uint")
-	for _, want := range []string{
-		"the lines of the 1 kernel(s) kernel_copied holds",
-		"src/ix_gdn.cu gdn_step_kernel: launched at src/ix_gdn.cu:3 (in ix_gdn_step); pcd027bc02f's gdn_step_kernel in src/kernels/gpu/gdn_core.cu is launched by gdn_step",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("lacks %q:\n%s", want, got)
 		}
 	}
 }

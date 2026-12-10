@@ -18,24 +18,19 @@ import (
 
 // EvalRecord is one integrated commit's evaluation.
 type EvalRecord struct {
-	Repo      string       `json:"repo"`    // the reference
-	RefSHA    string       `json:"ref_sha"` // the commit integrated
-	PrevSHA   string       `json:"prev_sha,omitempty"`
-	Reference EvalRun      `json:"reference"` // the reference itself, built and benchmarked here
-	Dev       EvalRun      `json:"dev"`       // the port's counterparts of the same benchmarks
-	E2E       EvalBenchRun `json:"e2e"`       // the port run on the model end to end (eval_e2e.go)
-	External  []EvalRun    `json:"external"`  // the repositories eval_discover took
-	Clues     []EvalClue   `json:"clues"`
-	// Compared: published numbers the planner found comparable, against the port (eval_compare.go)
+	Repo      string     `json:"repo"`    // the reference
+	RefSHA    string     `json:"ref_sha"` // the commit integrated
+	PrevSHA   string     `json:"prev_sha,omitempty"`
+	Reference EvalRun    `json:"reference"` // the reference itself, built and benchmarked here
+	Dev       EvalRun    `json:"dev"`       // the port's counterparts of the same benchmarks
+	Clues     []EvalClue `json:"clues"`
+	// Compared: the port's numbers set against the reference's and the previous integration's (eval_gate.go)
 	Compared []EvalComparison `json:"compared"`
 	// Conditions: what the measurements were taken under (eval_conditions.go)
 	Conditions EvalConditions `json:"conditions"`
-	// Discover, Compare: what the search and the comparison did (eval_discover.go, eval_compare.go)
-	Discover EvalDiscoverTrace `json:"discover"`
-	Compare  EvalCompareTrace  `json:"compare"`
-	Gate     string            `json:"gate"`
-	GateText string            `json:"gate_text"`
-	When     time.Time         `json:"when"`
+	Gate       string         `json:"gate"`
+	GateText   string         `json:"gate_text"`
+	When       time.Time      `json:"when"`
 }
 
 const (

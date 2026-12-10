@@ -29,24 +29,3 @@ func TestTheWorkspacesExecutablesATestRanAreMeasured(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
-
-// 11/23 20:32:26 and 20:43:15 port_extra and port_ref_file_unknown failed on the missing:<group>
-// rows kernel_unported asks of the integration unit: a row for a group of the planner's missing
-// lines is not theirs to judge; one for another group, or of another unit, still is
-func TestThePlannersMissingRowsAreNotPortExtra(t *testing.T) {
-	integrationAnswersMu.Lock()
-	integrationAnswers["uint"] = IntegrationModelPlan{Ops: []IntegrationOp{{Group: "g.weight", What: "x"}}}
-	integrationAnswersMu.Unlock()
-	defer func() { integrationAnswersMu.Lock(); delete(integrationAnswers, "uint"); integrationAnswersMu.Unlock() }()
-	ws := t.TempDir()
-	rows := "missing:g.weight\tk\tsrc/a.cu\tk\nmissing:h.weight\tk\tsrc/b.cu\tk\n"
-	putTree(t, ws, map[string]string{".einsteinOS/port/uint.tsv": rows, ".einsteinOS/port/other.tsv": rows})
-	syms := []RefSymbol{{File: "src/ref.cpp", Name: "f"}}
-	extra, refFiles := strings.Join(portExtra(ws, "uint", syms), "\n"), strings.Join(portRefFiles(ws, "uint", syms), "\n")
-	if strings.Contains(extra, "g.weight") || strings.Contains(refFiles, "g.weight") || !strings.Contains(extra, "h.weight") || !strings.Contains(refFiles, "h.weight") {
-		t.Fatalf("extra:\n%s\nref files:\n%s", extra, refFiles)
-	}
-	if !strings.Contains(strings.Join(portExtra(ws, "other", syms), " "), "g.weight") {
-		t.Fatal("another unit's missing: row is not judged")
-	}
-}

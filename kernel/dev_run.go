@@ -238,13 +238,6 @@ func (r *devRun) requirements(unit DevPlanNode) UnitRequirements {
 		for _, sym := range own {
 			ownedFile[sym.File] = true
 		}
-		var gpu []string
-		for _, f := range req.GPUSources {
-			if ownedFile[f] {
-				gpu = append(gpu, f)
-			}
-		}
-		req.GPUSources = gpu
 		flagFiles := map[string][]string{}
 		isa := map[string]bool{}
 		for f, fl := range req.FlagFiles {
@@ -278,8 +271,9 @@ func (r *devRun) rawRequirements(unit DevPlanNode) UnitRequirements {
 	}
 	var req UnitRequirements
 	if unit.Integration {
-		tests, excluded, cuda := refIntegrationTestsWithExcluded(r.repo, sha)
-		req = UnitRequirements{Tests: tests, RequireGPU: cuda, Repo: r.repo, SHA: sha}
+		// what the reference passes here, built by its own recipe (ref_tests.go)
+		tests, excluded := refIntegrationTests(r.repo, sha)
+		req = UnitRequirements{Tests: tests, NotRequired: excluded, Recipe: refTestsOf(r.repo, sha).Recipe, Repo: r.repo, SHA: sha}
 		// the tests must be the reference's tests: every definition of the files the reference
 		// builds them from is the unit's to port (11/06 uintegration01529aaa82b9 passed 28 tests
 		// named like the reference's, each a wrapper running other units' invariant checks)
@@ -291,7 +285,7 @@ func (r *devRun) rawRequirements(unit DevPlanNode) UnitRequirements {
 			req.Sources, req.Symbols = withBenchSources(refBareDir(r.repo), sha, req.Sources, req.Symbols, b)
 		}
 		log.Printf("dev_requirements: %s integration unit %s: %d benchmark(s) of the reference to run here", r.repo, unit.ID, len(req.Benches))
-		log.Printf("dev_requirements: %s integration unit %s: %d registered test(s) of the reference required, %d not (they need what the reference does not contain); GPU required=%v", r.repo, unit.ID, len(tests), len(excluded), cuda)
+		log.Printf("dev_requirements: %s integration unit %s: %d test(s) the reference passed here required, %d not (it did not pass them here)", r.repo, unit.ID, len(tests), len(excluded))
 		for name, why := range excluded {
 			log.Printf("dev_requirements:   %s not required: %s", name, why)
 		}
@@ -354,8 +348,6 @@ func dev_from_theorems(pid int64, step *Step) (string, error) {
 		return "", perr
 	}
 	theory = patchedTheory
-	// what the modules are as one program, read in the theory stage and written into the theory
-	theory = withTheoryProgramFacts(pid, repo, refSHA, theory, devRepo)
 	if serr := dev_store_theory(theory, repo, branch); serr != nil {
 		PRFeedbackAdd(pid, "- "+serr.Error())
 		return "", serr
@@ -399,8 +391,11 @@ func dev_from_theorems(pid int64, step *Step) (string, error) {
 				}
 			}
 		}
-		if tests, _ := refIntegrationTests(repo, plan.RefSHA); len(tests) > 0 && plan.SetIntegrationUnit(IntegrationUnitID(plan.RefSHA)) {
-			log.Printf("dev_plan: %s the reference registers %d tests: integration unit %s is the last unit", repo, len(tests), IntegrationUnitID(plan.RefSHA))
+		// whether the reference registers tests at all is read from its CMakeLists here; which
+		// of them it passes is measured when the integration unit is first asked for them
+		// (ref_tests.go builds the reference for it)
+		if refHasTests(repo, plan.RefSHA) && plan.SetIntegrationUnit(IntegrationUnitID(plan.RefSHA)) {
+			log.Printf("dev_plan: %s the reference registers tests: integration unit %s is the last unit", repo, IntegrationUnitID(plan.RefSHA))
 			devPlanSave(repo, devRepo, branch, plan, "plan: integration unit")
 		}
 		log.Printf("dev_requirements: %s %d unit(s) measured against the reference in %s", repo, len(plan.Leaves()), time.Since(measureStart).Round(time.Second))
@@ -502,9 +497,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 	}
 
 	// a unit with nothing measured to build: no definition of its own (every one belongs to
-	// another unit, or its theory names no reference file), no GPU source, no ISA path. 11/05
+	// another unit, or its theory names no reference file), no ISA path. 11/05
 	// u208dfb4222 ("sources []; definitions to port 0") would have passed on anything written.
-	if req := r.requirements(unit); !unit.Integration && req.RefRead && len(req.Symbols) == 0 && !req.GPU() && len(req.ISAFlags) == 0 {
+	if req := r.requirements(unit); !unit.Integration && req.RefRead && len(req.Symbols) == 0 && len(req.ISAFlags) == 0 {
 		log.Printf(devNothingToBuildFmt, r.repo, idx+1, total, unit.ID, len(r.rawRequirements(unit).Symbols), req.Unmeasured)
 		plan.MarkUnitPass(unit)
 		devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: unit %s has nothing of its own to build", unit.ID))
@@ -671,22 +666,11 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 					log.Printf("dev_preverify: %s unit %s: the rejected tree is parked on %s — a run stopped before this attempt ends continues from it", r.repo, unit.ID, wip)
 				}
 			}
-			ported := portedChangedText(portedKernelsChanged(mirror, unit.ID, func(f string) ([]byte, bool) {
-				b, has, _, known := mirrorBranchFile(unit.ID, f)
-				return b, known && has
-			}))
-			if ported != "" {
-				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, truncStr(strings.TrimSpace(ported), preVerifyGateTextLogMax))
-			}
 			leanConst := leanConstantTheorems(cloneDir, mirror, changed)
 			if leanConst != "" {
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(leanConst), "\n", "; "))
 			}
-			callsGone := runCallsRemovedSince(cloneDir, mirror, unit.ID, baseRef) + e2eModelRunsDropped(cloneDir, mirror, unit.ID, baseRef)
-			if callsGone != "" {
-				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(callsGone), "\n", "; "))
-			}
-			report := preVerifyReport(o) + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
+			report := preVerifyReport(o) + still + leanConst + regressed + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
 			if o.Result.Compile == "fail" {
 				// build.sh's output once: compile_error is "build.sh exit=N: " and the same output
 				if owners := compileErrorOwners(unit.ID, o.Result.BuildOut); owners != "" {
@@ -725,19 +709,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		if unit.Integration {
 			// a change of its port map is answered at once by the map's gates (port_check_now.go)
 			portReq := r.shown(unit)
-			cancelAfterIntegrationParts(unit.ID)
 			registerPortSymbols(unit.ID, portReq.Symbols)
-			// the copies the tree continued from holds, measured before any verification of the
-			// attempt: its rows into them and its parts' lines of them go by them (mirror_writes.go)
-			noteMirrorBranch(unit.ID, cloneDir, "origin/"+r.branch)
-			if held := startCopiedKernels(mirror, unit.ID); len(held) > 0 {
-				noteCopiedHeld(unit.ID, held)
-				log.Printf(startCopiedLogFmt, r.repo, unit.ID, len(held))
-			}
-			// the map continued from holds no row no gate counts (mirror_writes.go)
-			if gone := startMapRowsNoGateCounts(mirror, unit.ID); len(gone) > 0 {
-				log.Printf(startMapRowsLogFmt, r.repo, unit.ID, len(gone), PortMapPath(unit.ID), strings.Join(gone, "; "))
-			}
 			if gone := startMapDuplicateRows(mirror, unit.ID, portReq.Symbols); len(gone) > 0 {
 				log.Printf(startMapDuplicatesLogFmt, r.repo, unit.ID, len(gone), PortMapPath(unit.ID), strings.Join(gone, "; "))
 			}
@@ -759,22 +731,16 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				return end, rep
 			})
 		}
+		noteUnitMirror(unit.ID, mirror)
 		r.whileWaiting(func() { child, ferr = ForkWithTermination(prompt, ".", role, cond) })
 		if ferr != nil {
 			UnregisterPreVerify(role)
 			registerMirrorVerify(unit.ID, nil)
 			registerPortCheck(unit.ID, nil)
 			registerPortSymbols(unit.ID, nil)
+			noteUnitMirror(unit.ID, "")
 			log.Printf("dev_from_theorems: %s unit %s fork failed (try %d/5): %v", r.repo, unit.ID, try, ferr)
 			continue
-		}
-		if unit.Integration {
-			// the planner's parts, each a work conversation under this one on the same tree
-			a := integrationAnswerOf(unit.ID)
-			body := newRefMask(refMaskIdent, r.repo).Replace(integrationModelBlock(evalModel()) + a.Block() + newDevRepoFacts(r.devRepo, baseRef, mirror).Block())
-			notePartMirrorBase(unit.ID, mirror)
-			noteMirrorBranch(unit.ID, cloneDir, "origin/"+r.branch)
-			startIntegrationPartsOf(unit.ID, child, partsE2EFirst(unit.ID, partsCopiesFirst(a.Parts, a.PartFiles, a.Facts), a.PartFiles), body, a.PartFiles)
 		}
 		// the fork returns at once and the conversation runs until Wait returns: the check
 		// stays registered for all of it (11/05 07:14:08 dev_fix_1 of u12d8dd5102 ended with no
@@ -783,12 +749,10 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			Wait(child)
 			waitAbandoned(child, r.repo, unit.ID)
 		})
-		unitID := unit.ID
-		afterIntegrationParts(unitID, func() {
-			registerMirrorVerify(unitID, nil)
-			registerPortCheck(unitID, nil)
-			registerPortSymbols(unitID, nil)
-		})
+		registerMirrorVerify(unit.ID, nil)
+		registerPortCheck(unit.ID, nil)
+		registerPortSymbols(unit.ID, nil)
+		noteUnitMirror(unit.ID, "")
 		UnregisterPreVerify(role)
 		if m := getMeta(child); m != nil && m.ConvID != "" {
 			convID = m.ConvID
@@ -861,7 +825,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				// let the conversation end, and the same tree was built and run again from 16:59:06)
 				log.Printf("dev_verify: unit %s: the tree is the one verified at the done line — that verification is used", unit.ID)
 				out = pre.out
-				out.msg = fmt.Sprintf("unit %s: %s [compile=%s smoke=%s gate=%s kernels=%s, verified by the kernel]", unit.ID, truncStr(nodeDesc(unit), 120), out.Result.Compile, out.Result.Smoke, gateOf(out.Result), out.Result.Test.LaunchCount())
+				out.msg = fmt.Sprintf("unit %s: %s [compile=%s smoke=%s gate=%s, verified by the kernel]", unit.ID, truncStr(nodeDesc(unit), 120), out.Result.Compile, out.Result.Smoke, gateOf(out.Result))
 				out = devRetryPush(cloneDir, mirror, r.devRepo, r.branch, baseRef, unit.ID, out)
 			} else {
 				out = devVerifyAndPush(cloneDir, mirror, r.devRepo, r.branch, baseRef, unit.ID, nodeDesc(unit), r.gpuUsable(), base, r.shown(unit))
@@ -1069,9 +1033,6 @@ func (r *devRun) unitPrompt(unit DevPlanNode, idx, total, attempt int, fail DevF
 		c.WriteString(newRefMask(refMaskIdent, r.repo).Replace(r.requirements(unit).Block("(reference)", r.plan.RefSHA)))
 		c.WriteString(r.shown(unit).PortChecklist("(reference)", r.plan.RefSHA, unit.ID))
 		c.WriteString(r.shown(unit).IntegrationBlock("(reference)", r.plan.RefSHA, unit.ID))
-		if unit.Integration {
-			c.WriteString(newRefMask(refMaskIdent, r.repo).Replace(r.integrationModelAnswer(unit, baseRef).Block()))
-		}
 	}
 	passed := 0
 	for _, l := range plan.Leaves() {

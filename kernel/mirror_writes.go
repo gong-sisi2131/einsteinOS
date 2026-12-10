@@ -331,13 +331,6 @@ func MirrorCommand(conv string, run func() string) string {
 		out += fmt.Sprintf(mirrorUndoneFmt, len(back), "  "+strings.Join(back, "\n  ")+"\n")
 		after = statMirror(u.dir)
 	}
-	// rows no gate counts are not kept: 12/01 02:42:40 port_extra named 34 rows and
-	// port_ref_file_unknown the rows whose column 1 was tests/k39_integration/gdn_parity.cu
-	if rows := u.takeOutUncountedRows(before, after, undone); len(rows) > 0 {
-		log.Printf(mirrorUncountedLogFmt, shortID(conv), partName(u.part[conv]), len(rows), PortMapPath(u.unit))
-		out += fmt.Sprintf(mirrorUncountedFmt, len(rows), PortMapPath(u.unit), "  "+strings.Join(rows, "\n  ")+"\n")
-		after = statMirror(u.dir)
-	}
 	var others []string
 	for _, o := range u.othersTouched(conv, before, after) {
 		if f, _, _ := strings.Cut(o, " "); !undone[f] {
@@ -510,12 +503,6 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 			break
 		}
 	}
-	// no conversation of the unit defines a kernel kernel_copied holds that the file did not define
-	// before, unless the same command took it out of another file (a kernel moved): 12/01
-	// 02:35:06 the unit's conversation put moe_combine_kernel into src/ix_moe_combine.cu, the
-	// name and parameter types of a kernel another unit ports, and kernel_copied held 16 kernels at
-	// 02:42:40, 5 at 11/30 04:54:00
-	out = append(out, u.undoNewCopies(before, after, out)...)
 	// no conversation of the unit defines in a file a kernel of a name and parameter types the
 	// file already defines: 12/03 01:50:44 weight_loader appended to src/ilu_gdn_prep.cu, a shared
 	// file it could only add to, _ilu_beta_sigmoid, _ilu_l2_norm and four more kernels the file
@@ -533,13 +520,7 @@ func (u *mirrorUnit) undo(conv string, before, after map[string]mirrorStat) []st
 		if err != nil {
 			continue
 		}
-		then, after := kernelDefinitionKeys(string(was)), kernelDefinitionKeys(string(now))
 		var again []string
-		for k, n := range after {
-			if n > 1 && n > then[k] {
-				again = append(again, k)
-			}
-		}
 		// and the variables defined at file or namespace scope: 12/03 04:14:07 the compile failed
 		// on src/core/weights.cpp defining _pkc_wl_gdn_a_log, _pkc_wl_gdn_conv1d and five more
 		// static constexpr names a second time
@@ -988,47 +969,6 @@ func compileErrorOwners(unitID, out string) string {
 	return fmt.Sprintf(compileOwnersFmt, len(order), b.String())
 }
 
-// partWroteOthersBy: the files of other parts that conv's own commands changed in the unit's
-// mirror (what mirror_writes.go set down as its), each with whose it is — and, where the unit
-// has no record of its conversations' commands, what changed since the parts started
-// (partWroteOthers). 11/24 03:34:27 the loader part was said to have written elementwise_parity.cu
-// of layer_norm, which the unit's own conversation had changed at 03:25.
-func partWroteOthersBy(unitID, conv, part string, files map[string][]string) []string {
-	mirrorUnitsMu.Lock()
-	u := mirrorUnits[unitID]
-	mirrorUnitsMu.Unlock()
-	if u == nil {
-		return partWroteOthers(unitID, part, files)
-	}
-	mine := partName(part)
-	whose := map[string]string{}
-	for p, fs := range files {
-		for _, f := range fs {
-			whose[f] = p
-		}
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	seen := map[string]bool{}
-	var out []string
-	for _, w := range u.writes {
-		if w.Conv != conv || seen[w.File] {
-			continue
-		}
-		p := whose[w.File]
-		if o, ok := u.owner[w.File]; ok && o != conv {
-			p = partName(u.part[o])
-		}
-		if p == "" || p == mine {
-			continue
-		}
-		seen[w.File] = true
-		out = append(out, fmt.Sprintf("%s (%s)", w.File, p))
-	}
-	sort.Strings(out)
-	return out
-}
-
 // changedBy: the conversations whose commands changed f in this attempt, the last first, each
 // with its part; "no command" when none did. Called with u.mu held.
 func (u *mirrorUnit) changedBy(f string) string {
@@ -1264,57 +1204,6 @@ const (
 	partSharedMax       = 24 // shared files named at most
 )
 
-// partSharedBlock: the files a part's conversation shares with the unit's others, as it starts.
-// 11/25 12:11:52 the embed part (b10706e5) took the port map's 5 duplicate rows out and made
-// src/rt/graph.cpp's fail static, both files the mirror held as the conversations began; the
-// two were written back, and the part learned why with its next command's result, its round spent.
-func partSharedBlock(unitID string) string {
-	mirrorUnitsMu.Lock()
-	u := mirrorUnits[unitID]
-	mirrorUnitsMu.Unlock()
-	if u == nil {
-		return ""
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if len(u.base) == 0 {
-		return ""
-	}
-	seen := map[string]bool{}
-	var files []string
-	add := func(f string) {
-		if u.base[f] && !seen[f] {
-			seen[f] = true
-			files = append(files, f)
-		}
-	}
-	add(PortMapPath(unitID))
-	for _, w := range u.writes {
-		add(w.File)
-	}
-	sort.Strings(files)
-	var b strings.Builder
-	for i, f := range files {
-		if i == partSharedMax {
-			b.WriteString(fmt.Sprintf(mirrorLinesMoreFmt, len(files)-i))
-			break
-		}
-		b.WriteString("  " + f + "\n")
-	}
-	// the copies a part may take out of the shared files (takesOutOnlyAttemptLines): 12/02
-	// 12:27:48 to 13:03:14 the five parts started with this block saying a line taken out of a
-	// shared file is written back, and none changed src/ix_gdn.cu, src/ix_bf16_gemv.cu,
-	// src/ix_shared_expert.cu or src/ilu_gdn_prep.cu, where kernel_copied held its 8 copies at the
-	// verifications of 12:44:35, 12:52:52 and 13:03:33
-	copies := ""
-	if held := copiedHeldLinesOf(unitID); len(held) > 0 {
-		if calls := kernelCopiedCalls(u.dir, held); len(calls) > 0 {
-			copies = fmt.Sprintf(partSharedCopiesFmt, len(held), strings.Join(calls, "\n"))
-		}
-	}
-	return fmt.Sprintf(partSharedFmt, mirrorSharedFmt, len(files), b.String(), len(u.base), copies)
-}
-
 // %[1]s the reference definition whose row was taken out
 const mirrorPortRefFmt = "the port map, shared by all the unit's parts: a part takes out no row of a reference definition of the unit's, port_incomplete's, while no other row maps it — its command left %[1]s with none"
 
@@ -1325,112 +1214,8 @@ const (
 	mirrorUncountedFmt = "\n[THE UNIT'S PORT MAP — measured on this machine]\nthe kernel took out again %[1]d row(s) this command put into %[2]s, rows no gate counts: column 1 and 2 are neither a definition of the unit's reference files, nor missing:<group> of a group the planner's missing lines give, nor a reference kernel another unit's port map ports, or column 3 and 4 name a kernel kernel_copied held at the last verification:\n%[3]s"
 )
 
-// takeOutUncountedRows: the rows a command put into the integration unit's port map whose
-// column 1 and 2 are none of what a gate counts — a definition of the unit's reference files
-// (port_incomplete's), missing:<group> of a group the planner's missing lines give
-// (kernel_unported's), a reference kernel another unit's map ports (kernel_unported's) — taken out
-// of the map again, the rest of the command's change kept; port_extra and port_ref_file_unknown
-// name such rows. done: files already written back. Called with u.mu held.
-func (u *mirrorUnit) takeOutUncountedRows(before, after map[string]mirrorStat, done map[string]bool) []string {
-	f := PortMapPath(u.unit)
-	refs := portMapRefSymbols(u.unit)
-	if done[f] || len(refs) == 0 || len(integrationAnswerOf(u.unit).Ops) == 0 {
-		return nil
-	}
-	changed := false
-	for _, w := range mirrorDiff(before, after) {
-		if w.File == f && !w.Removed {
-			changed = true
-		}
-	}
-	was, ok := u.content[f]
-	if !changed || !ok {
-		return nil
-	}
-	p := filepath.Join(u.dir, filepath.FromSlash(f))
-	now, err := os.ReadFile(p)
-	if err != nil {
-		return nil
-	}
-	held := map[string]bool{}
-	for _, l := range strings.Split(string(was), "\n") {
-		held[l] = true
-	}
-	keep, out := rowsNoGateCounts(u.dir, u.unit, refs, string(now), held)
-	if len(out) == 0 || os.WriteFile(p, []byte(keep), 0o644) != nil {
-		return nil
-	}
-	return out
-}
-
-// rowsNoGateCounts: the integration unit's map text with its rows no gate counts taken out —
-// column 1 and 2 neither one of refs (the unit's reference definitions), nor missing:<group> of
-// a group the planner's missing lines give, nor in column 2 the name of a reference kernel another
-// unit's map in ws ports (kernel_unported's count) — and those rows, each as "<col1> <col2> <col3> <col4>"; a line of held is kept as it is.
-func rowsNoGateCounts(ws, unitID string, refs map[string]bool, text string, held map[string]bool) (string, []string) {
-	ported := integrationPortedRefs(ws, unitID)
-	copies := copiedHeldOf(unitID)
-	// kernel_unported counts a row by its columns 1 and 2 — a reference kernel another unit's map
-	// ports, by its file and name (integrationPortRows); 12/01 06:04:38 it counted column 2 alone,
-	// and the rows src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid_kernel
-	// and 13 like them were kept for it, which port_extra named — 30 such rows at 12/02 13:50:12
-	var keep, out []string
-	for _, l := range strings.Split(text, "\n") {
-		k := portRowKey(l)
-		if k == "" || held[l] {
-			keep = append(keep, l)
-			continue
-		}
-		col1, _, _ := strings.Cut(k, "\t")
-		// a missing:<group> row kernel_unported reads as such alone, whatever column 2 names:
-		// 12/01 10:49:35 missing:…linear_attn.in_proj_qkv.weight gate_kernel → src/ilu_gdn_prep.cu
-		// gate_kernel, a group no missing line of the planner's names, was kept for its column 2,
-		// and port_ref_file_unknown and port_extra named it and two rows like it
-		_, byName := ported[k]
-		byName = byName && !strings.HasPrefix(col1, integrationMissingPrefix)
-		// a row writing into a kernel kernel_copied held at the last verification counts for no
-		// gate, kernel_unported asking none for it: 12/02 11:18:24 to 11:39:50 the rows
-		// src/kernels/gdn_parity.cpp beta_sigmoid → src/ilu_gdn_prep.cu beta_sigmoid,
-		// …linear_attn.A_log gdn_step_kernel → src/ix_gdn.cu gdn_step_kernel and 24 like them
-		// were kept for column 2, and port_extra and port_ref_file_unknown named them in turn
-		if c := strings.Split(strings.TrimRight(l, "\r"), "\t"); !refs[k] && len(c) >= 4 && copies[strings.TrimSpace(c[2])+"\t"+symbolBase(strings.TrimSpace(c[3]))] {
-			out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))
-			continue
-		}
-		if refs[k] || byName || plannerMissingRow(unitID, col1) {
-			keep = append(keep, l)
-			continue
-		}
-		out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", " "))
-	}
-	return strings.Join(keep, "\n"), out
-}
-
 // %[1]s the repository, %[2]s the unit, %[3]d rows, %[4]s the map, %[5]s them
 const startMapRowsLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt %[3]d row(s) of %[4]s that no gate counts were taken out of the mirror's map: %[5]s"
-
-// startMapRowsNoGateCounts: at the start of the integration unit's attempt, the rows of its port
-// map in the mirror that no gate counts, taken out — the map the attempt continues from holds
-// rows conversations of earlier attempts put in, which a command of this one would not be let
-// keep (takeOutUncountedRows). 12/01 04:09:24 the attempt continued from the tree parked at
-// 02:42:44 failed port_extra on the same 34 rows and port_ref_file_unknown on the same
-// tests/k39_integration/gdn_parity.cu rows. It returns the rows taken out.
-func startMapRowsNoGateCounts(mirror, unitID string) []string {
-	refs := portMapRefSymbols(unitID)
-	if len(refs) == 0 || len(integrationAnswerOf(unitID).Ops) == 0 {
-		return nil
-	}
-	p := filepath.Join(mirror, filepath.FromSlash(PortMapPath(unitID)))
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return nil
-	}
-	keep, out := rowsNoGateCounts(mirror, unitID, refs, string(b), nil)
-	if len(out) == 0 || os.WriteFile(p, []byte(keep), 0o644) != nil {
-		return nil
-	}
-	return out
-}
 
 // %[1]s the repository, %[2]s the unit, %[3]d rows, %[4]s the map, %[5]s them
 const startMapDuplicatesLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt %[3]d later row(s) of %[4]s for a reference definition an earlier row maps were taken out of the mirror's map, port_incomplete counting the earlier row and not the later: %[5]s"
@@ -1445,7 +1230,7 @@ const startMapDuplicatesLogFmt = "dev_run: %[1]s integration unit %[2]s: at the 
 // src/ix_mmvq_wave.cu mmvq_wave_kernel — whose rows 36, 38, 43-46 map each to itself, and
 // port_incomplete failed on them, two verifications in a row. It returns the rows taken out.
 func startMapDuplicateRows(mirror, unitID string, syms []RefSymbol) []string {
-	if len(syms) == 0 || len(integrationAnswerOf(unitID).Ops) == 0 {
+	if len(syms) == 0 || unitID != IntegrationUnitID(strings.TrimPrefix(unitID, strings.TrimSuffix(integrationIDFm, "%[1]s"))) {
 		return nil
 	}
 	p := filepath.Join(mirror, filepath.FromSlash(PortMapPath(unitID)))
@@ -1525,69 +1310,6 @@ func startMapDuplicateRows(mirror, unitID string, syms []RefSymbol) []string {
 
 // %[1]s kernel_copied's lines for the kernels the command put in
 const mirrorNewCopyFmt = "a kernel kernel_copied holds that the file did not define before — the kernel another unit ported is the one to call: %[1]s"
-
-// undoNewCopies: the files a command made define a kernel kernel_copied holds — the name and the
-// parameter types of a kernel another unit's port map ports into another file — that the file did
-// not define before, and that the command took out of no other file, each written back as it was
-// (removed when the command made it). done: files already written back. Called with u.mu held.
-func (u *mirrorUnit) undoNewCopies(before, after map[string]mirrorStat, done []string) []string {
-	var changed []string
-	for _, w := range mirrorDiff(before, after) {
-		if !w.Removed && !hasPrefixAny(done, w.File+" (") {
-			changed = append(changed, w.File)
-		}
-	}
-	now := unitKernels(u.dir, changed)
-	if len(now) == 0 {
-		return nil
-	}
-	was := func(f string) map[string]bool {
-		m := map[string]bool{}
-		b, ok := u.content[f]
-		if !ok {
-			b, ok = u.start[f]
-		}
-		if ok {
-			for _, k := range kernelNamesIn(string(b)) {
-				m[k] = true
-			}
-		}
-		return m
-	}
-	moved := map[string]bool{} // kernels the command took out of a file that defined them
-	for _, f := range changed {
-		has := map[string]bool{}
-		for _, k := range now[f] {
-			has[k] = true
-		}
-		for k := range was(f) {
-			if !has[k] {
-				moved[k] = true
-			}
-		}
-	}
-	lines := map[string][]string{}
-	for _, l := range integrationCopiedKernels(u.dir, u.unit, now) {
-		fs := strings.Fields(l)
-		if len(fs) < 2 || moved[fs[1]] || was(fs[0])[fs[1]] {
-			continue
-		}
-		lines[fs[0]] = append(lines[fs[0]], strings.TrimSpace(l))
-	}
-	var out []string
-	for f, ls := range lines {
-		why := f + " (" + fmt.Sprintf(mirrorNewCopyFmt, strings.Join(ls, "; ")) + ")"
-		if _, had := before[f]; !had {
-			if os.Remove(filepath.Join(u.dir, filepath.FromSlash(f))) == nil {
-				out = append(out, why)
-			}
-		} else if u.writeBack(f) {
-			out = append(out, why)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
 
 // %[1]s the reference definitions and the rows that renamed them
 const mirrorPortRefRenamedFmt = "the port map: a row of a reference definition of the unit's that keeps the reference's name is not given another name, port_incomplete counting the integration unit's counterpart only under the reference's — its command renamed %[1]s"
@@ -1891,45 +1613,6 @@ func copiedKernelLines(text, f string, copies map[string]bool) map[string]bool {
 
 // %[1]s the repository, %[2]s the unit, %[3]d the copies
 const startCopiedLogFmt = "dev_run: %[1]s integration unit %[2]s: at the start of its attempt kernel_copied holds %[3]d kernel(s) of the mirror"
-
-// startCopiedKernels: the lines of kernel_copied for the mirror at the start of the integration
-// unit's attempt — the kernels of its files that differ from the branch the unit started from —
-// for its rows and its parts' commands to go by before a verification measures them (copiedHeld):
-// 12/02 10:46:09, the first verification of the attempt, came 10 minutes and more after its
-// conversations began on the tree parked with its 8 copies. Nothing where the branch is unknown.
-func startCopiedKernels(mirror, unitID string) []string {
-	if _, _, _, known := mirrorBranchFile(unitID, ""); !known {
-		return nil
-	}
-	var changed []string
-	filepath.WalkDir(mirror, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(mirror, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && rel != "." {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		switch filepath.Ext(p) {
-		case ".cu", ".cuh", ".cpp", ".cc", ".h", ".hpp":
-		default:
-			return nil
-		}
-		now, err := os.ReadFile(p)
-		if err != nil {
-			return nil
-		}
-		if b, has, _, _ := mirrorBranchFile(unitID, rel); !has || !bytes.Equal(b, now) {
-			changed = append(changed, rel)
-		}
-		return nil
-	})
-	return integrationCopiedKernels(mirror, unitID, unitKernels(mirror, changed))
-}
 
 // linkUndefinedRe: a function the linker found no definition of — "undefined reference to
 // `baloon::kg::bf16_gemv_split(unsigned short const*, …)'".

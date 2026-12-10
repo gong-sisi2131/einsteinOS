@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The integration unit ports the files the reference builds each registered test from:
+// The integration unit ports the files the reference builds each test it passes from:
 // Strata's gdn_parity is add_executable(gdn_parity src/kernels/gdn_parity.cpp). On 11/06 the
 // integration unit passed with a gdn_parity.cu that #included another unit's test and ran its
 // invariant checks — a test of the same name, not the reference's test.
@@ -28,6 +28,12 @@ func TestIntegrationTestsCarryTheirReferenceSources(t *testing.T) {
 		}
 		return string(cm), nil
 	}
+	// what the reference passed here, as ref_tests.go measures it by building the reference
+	key := "Niko1221/Strata@01529aaa82b9"
+	refTestsMu.Lock()
+	refTestsCache[key] = &RefTestSet{Passed: []string{"gdn_parity"}}
+	refTestsMu.Unlock()
+	defer func() { refTestsMu.Lock(); delete(refTestsCache, key); refTestsMu.Unlock() }()
 	tests, _ := refIntegrationTests("Niko1221/Strata", "01529aaa82b9")
 	var gdn RefTest
 	for _, x := range tests {

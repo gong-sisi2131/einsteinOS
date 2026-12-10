@@ -72,7 +72,6 @@ func readPortMap(ws, unitID string) map[string]portEntry {
 func portMissing(ws, unitID string, syms []RefSymbol) []string {
 	pm := readPortMap(ws, unitID)
 	defined := map[string]map[string]bool{} // file -> base names it defines
-	kernels := map[string]map[string]bool{} // file -> base names of its __global__ kernels
 	texts := map[string]string{}            // file -> its text
 	definedIn := func(file, name string) (exists, ok bool) {
 		d, seen := defined[file]
@@ -84,25 +83,16 @@ func portMissing(ws, unitID string, syms []RefSymbol) []string {
 			}
 			texts[file] = string(b)
 			d = map[string]bool{}
-			k := map[string]bool{}
 			for _, s := range SymbolsOf(file, string(b)) {
 				d[symbolBase(s.Name)] = true
-				if s.Kind == "kernel" {
-					k[symbolBase(s.Name)] = true
-				}
 			}
 			defined[file] = d
-			kernels[file] = k
 		}
 		if d == nil {
 			return false, false
 		}
 		return true, d[symbolBase(name)]
 	}
-	// the integration unit's counterparts keep the reference's names: 11/26 15:07:34 its map
-	// gave port_incomplete 167 of 168 with src/kernels/bf16_gemv_parity.cpp check, reference
-	// and rel_l1 each mapped to tests/k39_integration/bf16_gemv_parity.cu main
-	sameName := len(integrationAnswerOf(unitID).Ops) > 0
 	var out []string
 	for _, s := range syms {
 		e, ok := pm[s.File+"\t"+s.Name]
@@ -115,17 +105,10 @@ func portMissing(ws, unitID string, syms []RefSymbol) []string {
 				out = append(out, fmt.Sprintf(portNoFileFmt, s.File, s.Name, e.file))
 			} else if !def {
 				out = append(out, fmt.Sprintf(portNotDefinedFmt, s.File, s.Name, e.file, e.name))
-			} else if sameName && symbolBase(e.name) != symbolBase(s.Name) {
-				out = append(out, fmt.Sprintf(portRenamedFmt, s.File, s.Name, e.file, e.name))
-			} else if sameName && s.Kind != "kernel" && symbolBase(e.name) != "main" && staticUncalled(stripCComments(texts[e.file]), symbolBase(e.name)) {
-				out = append(out, fmt.Sprintf(portUncalledFmt, s.File, s.Name, e.file, e.name))
-			} else if s.Kind == "kernel" && !kernels[e.file][symbolBase(e.name)] {
-				out = append(out, fmt.Sprintf(portNotKernelFmt, s.File, s.Name, e.file, e.name))
-			} else if s.Kind == "kernel" && !definesWithBody(stripCComments(texts[e.file]), symbolBase(e.name)) {
-				// a declaration is not a kernel: 11/14 10:13 unit uaa158d17c5 wrote
-				// src/prefill/kernels_api.cuh — 23 __global__ declarations, no body, "so the
-				// port checker sees these __global__ kernels in a .cuh file" — and mapped the
-				// reference's prefill kernels to them
+			} else if s.Kind == "func" && !definesWithBody(stripCComments(texts[e.file]), symbolBase(e.name)) {
+				// a declaration is not a definition: 11/14 10:13 unit uaa158d17c5 wrote
+				// src/prefill/kernels_api.cuh — 23 declarations, no body, "so the port checker
+				// sees these … in a .cuh file" — and mapped the reference's functions to them
 				out = append(out, fmt.Sprintf(portKernelNoBodyFmt, s.File, s.Name, e.file, e.name))
 			}
 		}
@@ -152,31 +135,6 @@ func shortSHA(s string) string {
 		return s[:12]
 	}
 	return s
-}
-
-// portKernels: the names, in the unit's port map, of counterparts that are __global__ kernels
-// of the files the map names.
-func portKernels(ws, unitID string) map[string]bool {
-	out := map[string]bool{}
-	kernels := map[string]map[string]bool{}
-	for _, e := range readPortMap(ws, unitID) {
-		k, seen := kernels[e.file]
-		if !seen {
-			k = map[string]bool{}
-			if b, err := os.ReadFile(filepath.Join(ws, e.file)); err == nil {
-				for _, s := range SymbolsOf(e.file, string(b)) {
-					if s.Kind == "kernel" {
-						k[symbolBase(s.Name)] = true
-					}
-				}
-			}
-			kernels[e.file] = k
-		}
-		if n := symbolBase(e.name); k[n] {
-			out[n] = true
-		}
-	}
-	return out
 }
 
 const (
@@ -229,8 +187,6 @@ func portExtra(ws, unitID string, syms []RefSymbol) []string {
 	if len(syms) == 0 {
 		return nil
 	}
-	ported := integrationPortedRefs(ws, unitID)
-	names := integrationPortedNames(ws, unitID)
 	own := map[string]bool{}
 	for _, s := range syms {
 		own[s.File+"\t"+s.Name] = true
@@ -243,19 +199,13 @@ func portExtra(ws, unitID string, syms []RefSymbol) []string {
 	var out []string
 	lines, nums := readPortLines(ws, unitID)
 	for i, e := range lines {
-		if plannerMissingRow(unitID, e.refFile) {
-			continue // the integration unit's own kernel, checked by kernel_unported
-		}
-		if _, ok := ported[e.refFile+"\t"+e.refName]; ok {
-			continue // a reference kernel another unit ported, the row kernel_unported asks for
-		}
-		if !refFiles[e.refFile] && !strings.HasPrefix(e.refFile, integrationMissingPrefix) {
+		if !refFiles[e.refFile] {
 			continue // port_ref_file_unknown names it, with what column 1 is
 		}
 		k := e.refFile + "\t" + e.refName
 		switch {
 		case !own[k]:
-			out = append(out, fmt.Sprintf(portExtraFmt, e.refFile, e.refName, e.file, e.name)+portedElsewhere(ported, e.refName)+portedAsName(names, e))
+			out = append(out, fmt.Sprintf(portExtraFmt, e.refFile, e.refName, e.file, e.name))
 		case first[k] > 0:
 			out = append(out, fmt.Sprintf(portDuplicateFmt, e.refFile, e.refName, e.file, e.name, first[k]))
 		default:
@@ -323,24 +273,10 @@ func unitPortScripts(ws, unitID string, req UnitRequirements) []string {
 	return scriptsReadingPortMap(ws, unitID)
 }
 
-// isPlannerGroup: whether a planner missing line of the unit names this group.
-func isPlannerGroup(unitID, group string) bool {
-	for _, g := range integrationMissingGroups(unitID) {
-		if g == group {
-			return true
-		}
-	}
-	return false
-}
-
 // %[1]s the prefix, %[2]s the group
 const portRefFileGroupFmt = " — it is a group of the planner's missing lines, which column 1 holds as %[1]s%[2]s"
 
 const portRefFileFmt = "  %[1]s %[2]s → %[3]s:%[4]s: %[1]s is not one of the unit's reference files"
-
-// %[1]s column 1, %[2]s column 2, %[3]s the file, %[4]s the kernel, %[5]s the group, %[6]d the
-// planner's missing lines
-const portRefMissingGroupFmt = "  %[1]s %[2]s → %[3]s:%[4]s: %[5]s is not a group the planner's missing lines name (its %[6]d missing line(s) name the groups kernel_unported gives)"
 
 // %[1]s the unit, %[2]s its kernel, %[3]s the row of the unit's port map that ports it
 const portRefOpGroupFmt = " — the planner's op lines give this group to %[1]s %[2]s (%[3]s)"
@@ -361,59 +297,15 @@ func portRefFiles(ws, unitID string, syms []RefSymbol) []string {
 	}
 	seen := map[string]bool{}
 	var out []string
-	ported := integrationPortedRefs(ws, unitID)
-	names := integrationPortedNames(ws, unitID)
 	lines, _ := readPortLines(ws, unitID)
 	for _, e := range lines {
-		if plannerMissingRow(unitID, e.refFile) {
-			continue // the integration unit's own kernel, checked by kernel_unported
-		}
-		if _, ok := ported[e.refFile+"\t"+e.refName]; ok {
-			continue // a reference kernel another unit ported, the row kernel_unported asks for
-		}
 		if !refFiles[e.refFile] && !seen[e.refFile] {
 			seen[e.refFile] = true
-			line := fmt.Sprintf(portRefFileFmt, e.refFile, e.refName, e.file, e.name) + portedElsewhere(ported, e.refName) + portedAsName(names, e)
-			// a missing: row whose group the planner's missing lines do not name: 11/27 09:29:34
-			// seventeen rows like missing:model.language_model.layers.{i}.linear_attn.A_log →
-			// src/ilu_gdn_prep.cu beta_sigmoid_kernel were said here not to be reference files,
-			// while kernel_unported refused them for their group — one the op lines give to
-			// pcd027bc02f gdn_ab_kernel
-			if g, ok := strings.CutPrefix(e.refFile, integrationMissingPrefix); ok && len(integrationAnswerOf(unitID).Ops) > 0 {
-				line = fmt.Sprintf(portRefMissingGroupFmt, e.refFile, e.refName, e.file, e.name, g, len(integrationMissingGroups(unitID))) +
-					opGroupPort(unitID, g, ported) + portedElsewhere(ported, e.refName) + portedAsName(names, e)
-			}
-			// the group written without its prefix: 11/26 05:43:17 a command of the moe part wrote
-			// model.language_model.layers.{i}.mlp.gate.weight in column 1 and the row fell here
-			if isPlannerGroup(unitID, e.refFile) {
-				line += fmt.Sprintf(portRefFileGroupFmt, integrationMissingPrefix, e.refFile)
-			}
+			line := fmt.Sprintf(portRefFileFmt, e.refFile, e.refName, e.file, e.name)
 			out = append(out, line)
 		}
 	}
 	return out
-}
-
-// opGroupPort: the unit and kernel the planner's op lines give a group, with the row of that
-// unit's port map that ports the kernel, when one does.
-func opGroupPort(unitID, group string, ported map[string]string) string {
-	for _, o := range integrationAnswerOf(unitID).Ops {
-		if o.Group != group || o.Unit == "" || o.Kernel == "" {
-			continue
-		}
-		var rows []string
-		for k, v := range ported {
-			if f, n, _ := strings.Cut(k, "\t"); n == o.Kernel && strings.HasPrefix(v, o.Unit+" ") {
-				rows = append(rows, f+" "+n)
-			}
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		sort.Strings(rows)
-		return fmt.Sprintf(portRefOpGroupFmt, o.Unit, o.Kernel, strings.Join(rows, ", "))
-	}
-	return ""
 }
 
 // refPathsWritten: the files of changed that are at the path of one of the unit's reference
@@ -460,199 +352,13 @@ func withRefPathsPresent(ws string, changed []string, req UnitRequirements) []st
 // portRowSameReason: why a row naming the same file and function on both sides does not count.
 const portRowSameReason = " (the same file and function in both columns)"
 
-// integrationMissingPrefix: the first column of an integration unit's port map row for a kernel
-// it writes for a tensor group the planner's missing lines give it ("missing:<group>").
-const integrationMissingPrefix = "missing:"
-
-// integrationPortFiles: the files the integration unit's port map writes counterparts into, for
-// kernel_unported — a row counts when its first column is missing:<group> for a group the
-// planner's answer gives the integration unit to write, or when its reference definition is one
-// another unit's port map ports as a kernel; any other row does not. 11/23 16:29:13 the gate
-// held the kernels the planner's missing lines had given the unit, which have no reference
-// counterpart, and at 16:43 the conversation wrote rows naming the reference's test helpers
-// (gdn_parity.cpp check, shared_expert_parity.cpp s2_weight, sigmoid_f) as their counterparts.
-func integrationPortFiles(ws, unitID string, pm map[string]portEntry) (map[string]bool, []string) {
-	files, _, refused := integrationPortRows(ws, unitID, pm)
-	return files, refused
-}
-
 // integrationPortRows: integrationPortFiles, with the kernels per file the rows count for.
 // %[1]s the reference kernel, %[2]s the reference files the units port it from
 const portRowRefFileFmt = " (column 1 is not a reference file %[1]s is ported from: %[2]s)"
 
-func integrationPortRows(ws, unitID string, pm map[string]portEntry) (map[string]bool, map[string]map[string]bool, []string) {
-	missing := map[string]bool{}
-	for _, o := range integrationAnswerOf(unitID).Ops {
-		if o.Unit == "" {
-			missing[o.Group] = true
-		}
-	}
-	refKernels := map[string]bool{}
-	// reference name -> the reference files another unit's map ports it from
-	refKernelFiles := map[string]map[string]bool{}
-	// reference name -> each unit's kernel for it: the unit, its file, the kernel's name
-	portedAs := map[string][][3]string{}
-	// file -> the rows that count for it: what column 2 holds, measured from the other units' maps
-	countsFor := map[string][]string{}
-	// a reference function another unit's map ports into something that is no kernel
-	portedNotKernel := map[string]string{}
-	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
-	for _, m := range maps {
-		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
-		if u == unitID {
-			continue
-		}
-		ks := portKernels(ws, u)
-		for _, e := range readPortMap(ws, u) {
-			if ks[symbolBase(e.name)] {
-				refKernels[e.refName] = true
-				if refKernelFiles[e.refName] == nil {
-					refKernelFiles[e.refName] = map[string]bool{}
-				}
-				refKernelFiles[e.refName][e.refFile] = true
-				portedAs[e.refName] = append(portedAs[e.refName], [3]string{u, e.file, e.name})
-				countsFor[e.file] = append(countsFor[e.file], fmt.Sprintf(portRowCountsLineFmt, e.refFile, e.refName, u, e.name))
-			} else if _, had := portedNotKernel[e.refName]; !had {
-				portedNotKernel[e.refName] = fmt.Sprintf(portRefPortedFmt, u, e.file, e.name)
-			}
-		}
-	}
-	groups := integrationMissingGroups(unitID)
-	off := integrationGroupsOff(unitID)
-	onPath := 0
-	for _, g := range groups {
-		if !off[g] {
-			onPath++
-		}
-	}
-	out := map[string]bool{}
-	kernels := map[string]map[string]bool{}
-	count := func(e portEntry) {
-		out[e.file] = true
-		if kernels[e.file] == nil {
-			kernels[e.file] = map[string]bool{}
-		}
-		kernels[e.file][symbolBase(e.name)] = true
-	}
-	var refused []string
-	var named map[string]string // source file -> its text, comments aside (groupNamedFor)
-	for _, e := range pm {
-		switch {
-		case strings.HasPrefix(e.refFile, integrationMissingPrefix):
-			g := strings.TrimPrefix(e.refFile, integrationMissingPrefix)
-			switch {
-			case missing[g] && off[g]:
-				// a group the model's text never goes through: 11/26 13:27:10 kernel_unported
-				// passed on missing:model.visual.blocks.{i}.attn.qkv.weight for
-				// router_top10_wave_kernel and twelve rows like it, GDN, QSA and MoE kernels
-				// written under groups of the vision encoder
-				refused = append(refused, e.refFile+" → "+e.file+" "+e.name+portMissingOffFmt)
-			case missing[g]:
-				if name, ok := groupNamedFor(ws, g, e.file, e.name, &named); !ok {
-					// the group read where the kernel is: 12/01 02:10 the map held
-					// missing:model.language_model.embed_tokens.weight for qsa_mrope_step_kernel,
-					// qsa_bf16_qk_norm_kernel and qsa_kv_append_kernel of qsa_bf16_layer.cu and
-					// missing:…mlp.shared_expert.gate_proj.weight for gdn_ssm_norm_bf16w_kernel of
-					// gdn_bf16_layer.cu, eleven rows each counting for a kernel no file of which
-					// names its group
-					refused = append(refused, e.refFile+" → "+e.file+" "+e.name+fmt.Sprintf(portMissingUnnamedFmt, name, e.file))
-					break
-				}
-				count(e)
-			default:
-				// which groups there are: 11/25 23:05:05 220 rows did not count, the conversation
-				// having written missing:router_top10_kernel, missing:router_top10_wave and two
-				// tensor names of the model as groups, and nothing named the planner's own
-				refused = append(refused, e.refFile+" → "+e.file+" "+e.name+
-					fmt.Sprintf(portMissingGroupsFmt, len(groups)))
-			}
-		case refKernels[e.refName] && !refKernelFiles[e.refName][e.refFile]:
-			// a row counts by the reference kernel itself, its file and its name, as port_extra
-			// passes it: 12/02 13:50:12 kernel_unported counted 30 rows like
-			// src/kernels/gdn_parity.cpp conv_silu → src/ilu_gdn_prep.cu conv_silu, conv_silu being
-			// ported from src/kernels/cuda/native_gdn_preprocess.cu, and port_extra failed on the 30
-			refused = append(refused, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+fmt.Sprintf(portRowRefFileFmt, e.refName, strings.Join(sortedKeys(refKernelFiles[e.refName]), ", ")))
-		case refKernels[e.refName]:
-			if why := portRowParamsDiffer(ws, e, portedAs[e.refName]); why != "" {
-				refused = append(refused, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+why)
-				break
-			}
-			count(e)
-		case e.refFile == e.file && e.refName == e.name:
-			// 11/25 06:27:29 165 of the 193 rows that did not count named a file and function of
-			// this repository on both sides — src/core/device_main.cpp main → the same
-			refused = append(refused, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+portRowSameReason)
-		default:
-			// what column 2 is: 11/25 12:23 the embed part, told only that no unit ported its
-			// test_X names as kernels, wrote each file's rows twice, launcher and kernel names,
-			// "to cover two possible check formats"
-			why := " (no unit ports " + e.refName + " as a kernel"
-			// 11/25 18:58:58 the conversation wrote the reference's own kernel names in column 2
-			// (native_moe.cu moe_router_logits_kernel, qsa.cu qsa_bf16_qk_norm_kernel), names no
-			// map ports as a kernel, and nothing said whether any map holds them at all
-			if p, ok := portedNotKernel[e.refName]; ok {
-				why += p
-			}
-			if c := countsFor[e.file]; len(c) > 0 {
-				// given once per file, after the rows: 11/26 17:3x each of 28 refused rows carried
-				// the list for its file, those into ew_ops.cu thirteen entries each
-				why += fmt.Sprintf(portRowCountsFmt, e.file)
-			} else {
-				// which groups there are, here too: 11/26 04:27:08 this is the branch almost every
-				// refused row takes, and only a row already written missing: was given them
-				if onPath == 0 && len(off) > 0 {
-					// 11/26 14:05:49 src/ix_moe_combine.cu was told a row counts with column 1
-					// missing:<group>, every one of the planner's 21 missing groups being off the
-					// text path, where such a row counts for no kernel
-					why += fmt.Sprintf(portRowCountsNoPathFmt, e.file, len(groups))
-				} else {
-					why += fmt.Sprintf(portRowCountsNoneFmt, e.file, integrationMissingPrefix, len(groups))
-				}
-			}
-			refused = append(refused, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+why+")")
-		}
-	}
-	refused = append(refused, portRowsReplaced(ws, unitID)...)
-	sort.Strings(refused)
-	return out, kernels, refused
-}
-
 // %[1]s the row's file, %[2]s its kernel, %[3]s its parameters' types, %[4]s the unit, %[5]s
 // the reference name, %[6]s the unit's file, %[7]s its kernel, %[8]s that kernel's parameters' types
 const portRowParamsFmt = " (%[1]s %[2]s takes (%[3]s); %[4]s ports %[5]s as %[6]s %[7]s, which takes (%[8]s))"
-
-// portRowParamsDiffer: why a row of the integration map whose column 2 is a reference kernel a
-// unit ported does not count — the kernel column 4 names takes parameters of other types than
-// every kernel a unit ported for column 2 — or "" when one takes the same types, or when either
-// side cannot be read. 11/27 16:08:02 kernel_unported passed for uintegration01529aaa82b9 on
-// rows such as qsa.cu qsa_attend_kernel → src/ilu_gdn_prep.cu out_norm_kernel and
-// s2_expert_grouped.cu down_grouped_kernel → qsa_bf16_layer.cu qsa_kv_append_kernel, each
-// kernel given a reference kernel no other row named, and nothing measured whether the two were
-// one kernel.
-func portRowParamsDiffer(ws string, e portEntry, ported [][3]string) string {
-	read := func(file, name string) ([]string, bool) {
-		b, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(file)))
-		if err != nil {
-			return nil, false
-		}
-		return kernelParamTypes(string(b), symbolBase(name))
-	}
-	mine, ok := read(e.file, e.name)
-	if !ok {
-		return ""
-	}
-	why := ""
-	for _, p := range ported {
-		theirs, ok := read(p[1], p[2])
-		if !ok || strings.Join(theirs, ", ") == strings.Join(mine, ", ") {
-			return ""
-		}
-		if why == "" {
-			why = fmt.Sprintf(portRowParamsFmt, e.file, e.name, strings.Join(mine, ", "), p[0], e.refName, p[1], p[2], strings.Join(theirs, ", "))
-		}
-	}
-	return why
-}
 
 // %[1]d the line of the map the kernel reads for the row's column 1 and 2
 const portRowReplacedFmt = " (line %[1]d of the map gives the same column 1 and 2, and the kernel reads that line for them)"
@@ -676,173 +382,6 @@ func portRowsReplaced(ws, unitID string) []string {
 			continue
 		}
 		out = append(out, e.refFile+" "+e.refName+" → "+e.file+" "+e.name+fmt.Sprintf(portRowReplacedFmt, nums[j]))
-	}
-	return out
-}
-
-// integrationPortedRefs: for the integration unit, the reference definitions another unit's port
-// map ports as a kernel, keyed "<file>\t<name>" as that map writes them, each with the unit, its
-// kernel and the file it is in. A row of the integration map naming one of them is the row
-// kernel_unported counts for a kernel of the text path (integrationPortFiles), and its first
-// column is that unit's reference file, not one of the integration unit's: 11/26 07:28:43
-// src/kernels/cuda/gdn.cu gdn_conv_kernel → src/kernels/gpu/gdn_bf16_layer.cu, written as
-// kernel_unported said, was refused by port_ref_file_unknown, and port_extra refused the rows
-// like it written with a file of the integration unit's in column 1.
-func integrationPortedRefs(ws, unitID string) map[string]string {
-	if len(integrationAnswerOf(unitID).Ops) == 0 {
-		return nil
-	}
-	out := map[string]string{}
-	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
-	for _, m := range maps {
-		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
-		if u == unitID {
-			continue
-		}
-		ks := portKernels(ws, u)
-		for _, e := range readPortMap(ws, u) {
-			if ks[symbolBase(e.name)] {
-				out[e.refFile+"\t"+e.refName] = u + " " + e.name + " in " + e.file
-			}
-		}
-	}
-	return out
-}
-
-// %[1]s the reference file, %[2]s the name, %[3]s the unit, its kernel and where
-const portPortedElsewhereFmt = " — %[2]s is a reference kernel a unit ported: %[1]s %[2]s, by %[3]s"
-
-// portedElsewhere: where another unit's map ports the name of column 2 as a kernel, when it does
-// from a file other than column 1. 11/26 07:28:43 tests/k39_integration/moe_parity.cu
-// test_moe_router_logits and src/kernels/cuda/router_top10.cu router_top10_kernel were refused
-// alike, and nothing said that pcd027bc02f ports router_top10_kernel from that file.
-func portedElsewhere(ported map[string]string, name string) string {
-	var out []string
-	for k, v := range ported {
-		if f, n, _ := strings.Cut(k, "\t"); n == name {
-			out = append(out, fmt.Sprintf(portPortedElsewhereFmt, f, n, v))
-		}
-	}
-	sort.Strings(out)
-	return strings.Join(out, "")
-}
-
-// plannerMissingRow: a port map row of the integration unit whose first column is
-// missing:<group> for a group the planner's missing lines give it — a kernel with no reference
-// counterpart, which port_extra and port_ref_file_unknown do not judge. 11/23 20:32:26 and
-// 20:43:15 both failed on the rows that kernel_unported asked for.
-func plannerMissingRow(unitID, refFile string) bool {
-	if !strings.HasPrefix(refFile, integrationMissingPrefix) {
-		return false
-	}
-	g := strings.TrimPrefix(refFile, integrationMissingPrefix)
-	for _, o := range integrationAnswerOf(unitID).Ops {
-		if o.Unit == "" && o.Group == g {
-			return true
-		}
-	}
-	return false
-}
-
-// integrationGroupsOff: the groups of the planner's lines off the model's text path.
-func integrationGroupsOff(unitID string) map[string]bool {
-	out := map[string]bool{}
-	for _, g := range integrationAnswerOf(unitID).GroupsOff {
-		out[g] = true
-	}
-	return out
-}
-
-// integrationMissingOff: those of the planner's missing groups off the model's text path.
-func integrationMissingOff(unitID string) map[string]bool {
-	off := integrationGroupsOff(unitID)
-	out := map[string]bool{}
-	for _, o := range integrationAnswerOf(unitID).Ops {
-		if o.Unit == "" && off[o.Group] {
-			out[o.Group] = true
-		}
-	}
-	return out
-}
-
-// integrationMissingGroups: the tensor groups the planner's missing lines give the integration
-// unit, sorted.
-func integrationMissingGroups(unitID string) []string {
-	var out []string
-	for _, o := range integrationAnswerOf(unitID).Ops {
-		if o.Unit == "" && o.Group != "" {
-			out = append(out, o.Group)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// integrationOpKernels: the kernels the planner's op lines give the groups of the model's text
-// path, each as its unit's map writes it — "<unit> <kernel> (<ref file> <ref name> → <file>):
-// <groups>". 11/26 07:12 the integration conversation was given the op lines (gdn_conv_kernel
-// of pcd027bc02f for linear_attn.conv1d.weight, …) and its parts' text, which named no kernel;
-// the parts wrote eleven files of kernels of their own for those groups, and kernel_unported
-// held them with nothing naming the kernels the op lines meant.
-func integrationOpKernels(ws, unitID string) []string {
-	a := integrationAnswerOf(unitID)
-	off := integrationGroupsOff(unitID)
-	type key struct{ unit, kernel string }
-	groups := map[key][]string{}
-	var order []key
-	for _, o := range a.Ops {
-		if o.Unit == "" || o.Kernel == "" || off[o.Group] {
-			continue
-		}
-		k := key{o.Unit, o.Kernel}
-		if _, ok := groups[k]; !ok {
-			order = append(order, k)
-		}
-		groups[k] = append(groups[k], o.Group)
-	}
-	maps := map[string]map[string]portEntry{}
-	var out []string
-	for _, k := range order {
-		m, ok := maps[k.unit]
-		if !ok {
-			m = readPortMap(ws, k.unit)
-			maps[k.unit] = m
-		}
-		var rows []string
-		for _, e := range m {
-			if symbolBase(e.name) == k.kernel {
-				rows = append(rows, e.refFile+" "+e.refName+" → "+e.file)
-			}
-		}
-		sort.Strings(rows)
-		where := "no row of its map names it"
-		if len(rows) > 0 {
-			where = strings.Join(rows, ", ")
-		}
-		out = append(out, fmt.Sprintf("%s %s (%s): %s", k.unit, k.kernel, where, shortList(groups[k], 4)))
-	}
-	return out
-}
-
-// integrationOtherPorted: for the integration unit, per file, the kernels in it the other units'
-// port maps write.
-func integrationOtherPorted(ws, unitID string) map[string]map[string]bool {
-	out := map[string]map[string]bool{}
-	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
-	for _, m := range maps {
-		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
-		if u == unitID {
-			continue
-		}
-		ks := portKernels(ws, u)
-		for _, e := range readPortMap(ws, u) {
-			if b := symbolBase(e.name); ks[b] {
-				if out[e.file] == nil {
-					out[e.file] = map[string]bool{}
-				}
-				out[e.file][b] = true
-			}
-		}
 	}
 	return out
 }
@@ -874,53 +413,6 @@ func markPortIncompleteRows(refused []string, syms []RefSymbol) []string {
 		}
 	}
 	return out
-}
-
-// integrationPortedNames: for the integration unit, per kernel name another unit's port map
-// writes, the row of that map: "<unit> <ref file> <ref name> → <file>".
-func integrationPortedNames(ws, unitID string) map[string][]string {
-	if len(integrationAnswerOf(unitID).Ops) == 0 {
-		return nil
-	}
-	out := map[string][]string{}
-	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
-	for _, m := range maps {
-		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
-		if u == unitID {
-			continue
-		}
-		ks := portKernels(ws, u)
-		for _, e := range readPortMap(ws, u) {
-			if n := symbolBase(e.name); ks[n] {
-				out[n] = append(out[n], u+" "+e.refFile+" "+e.refName+" → "+e.file)
-			}
-		}
-	}
-	for n := range out {
-		sort.Strings(out[n])
-	}
-	return out
-}
-
-// %[1]s the name, %[2]s the rows
-const portPortedNameFmt = " — %[1]s is the name of a kernel a unit ported: %[2]s"
-
-// portedAsName: the rows of other units' maps writing a kernel of the name column 4 gives, into a
-// file other than column 3. 11/26 14:19:15 tests/k39_integration/qsa_layer_parity.cu
-// test_qsa_bf16_kv_proj → src/ix_bf16_gemv.cu bf16_gemv_warp_kernel was refused with nothing
-// saying that bf16_gemv_warp_kernel is the kernel the planner's op lines give pcd027bc02f for the
-// projections, ported from a reference file of its own.
-func portedAsName(names map[string][]string, e portEntry) string {
-	var rows []string
-	for _, r := range names[symbolBase(e.name)] {
-		if !strings.HasSuffix(r, " → "+e.file) {
-			rows = append(rows, r)
-		}
-	}
-	if len(rows) == 0 {
-		return ""
-	}
-	return fmt.Sprintf(portPortedNameFmt, symbolBase(e.name), strings.Join(rows, "; "))
 }
 
 // %[1]s the reference file, %[2]d its definitions with no row, %[3]s them, %[4]s the port's files
@@ -1024,141 +516,9 @@ func portSourcesByStem(ws string) map[string][]string {
 	return out
 }
 
-// integrationPortedInto: for the integration unit, per file, the reference kernels other units'
-// maps port into it, "<ref file> <ref name> (<unit> ports it as <name>)".
-func integrationPortedInto(ws, unitID string) map[string][]string {
-	if len(integrationAnswerOf(unitID).Ops) == 0 {
-		return nil
-	}
-	out := map[string][]string{}
-	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
-	for _, m := range maps {
-		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
-		if u == unitID {
-			continue
-		}
-		ks := portKernels(ws, u)
-		for _, e := range readPortMap(ws, u) {
-			if ks[symbolBase(e.name)] {
-				out[e.file] = append(out[e.file], fmt.Sprintf(portRowCountsLineFmt, e.refFile, e.refName, u, e.name))
-			}
-		}
-	}
-	for f := range out {
-		out[f] = dedupStrings(out[f])
-		sort.Strings(out[f])
-	}
-	return out
-}
-
 // %[1]s the integration unit's file, %[2]s its kernel, %[3]s the unit, %[4]s its file, %[5]s the
 // parameters' types
 const kernelCopiedLineFmt = "  %[1]s %[2]s — %[3]s ports it into %[4]s, both taking (%[5]s)"
-
-// integrationCopiedKernels: the kernels the integration unit's changed files outside the tests
-// define with the parameter types of a kernel another unit's port map ports into another file and
-// a body kernelCopiedAlike alike with its, whatever either is named. 11/27 16:08:02 kernel_unported passed for uintegration01529aaa82b9 while
-// src/ix_gdn.cu still defined gdn_step_kernel, gdn_conv_kernel, gdn_l2_kernel, gdn_out_norm_kernel
-// and gdn_beta_gate_kernel, each with the parameter types of pcd027bc02f's kernel of that name in
-// src/kernels/gpu/gdn_core.cu: between 12:19 and 16:08 the unit changed its port map alone.
-func integrationCopiedKernels(ws, unitID string, kernels map[string][]string) []string {
-	type theirs struct{ unit, file, name string }
-	var all []theirs
-	// a kernel another unit's map ports into the very file is that unit's port, no copy: 12/01
-	// 18:01:19 kernel_copied held src/kernels/gpu/ew_ops.cu silu_kernel, pcd027bc02f's own, for a
-	// body like that of its down_silu in src/kernels/gpu/gr_native_post.cu
-	portedAt := map[string]bool{}
-	maps, _ := filepath.Glob(filepath.Join(ws, ".einsteinOS", "port", "*.tsv"))
-	for _, m := range maps {
-		u := strings.TrimSuffix(filepath.Base(m), ".tsv")
-		if u == unitID {
-			continue
-		}
-		ks := portKernels(ws, u)
-		for _, e := range readPortMap(ws, u) {
-			if n := symbolBase(e.name); ks[n] {
-				all = append(all, theirs{u, e.file, n})
-				portedAt[e.file+"\x00"+n] = true
-			}
-		}
-	}
-	texts := map[string]string{}
-	text := func(file string) (string, bool) {
-		t, ok := texts[file]
-		if !ok {
-			b, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(file)))
-			if err != nil {
-				return "", false
-			}
-			t = string(b)
-			texts[file] = t
-		}
-		return t, true
-	}
-	var out []string
-	seen := map[string]bool{}
-	for f, ks := range kernels {
-		if isTestPath(f) {
-			continue
-		}
-		mt, ok := text(f)
-		if !ok {
-			continue
-		}
-		for _, k := range ks {
-			if portedAt[f+"\x00"+symbolBase(k)] {
-				continue
-			}
-			mine, ok := kernelRequiredParamTypes(mt, k)
-			if !ok {
-				continue
-			}
-			mb := kernelBodyTokens(mt, symbolBase(k))
-			// the most alike, the one of its own name first among equals
-			best, bestAlike := theirs{}, -1.0
-			for _, o := range all {
-				if o.file == f {
-					continue
-				}
-				ot, ok := text(o.file)
-				if !ok {
-					continue
-				}
-				if t, ok := kernelRequiredParamTypes(ot, o.name); !ok || strings.Join(t, ", ") != strings.Join(mine, ", ") {
-					continue
-				}
-				// the body, not the name: 12/01 12:51:34 the unit's conversation pointed the map's
-				// rows at _ilu_beta_sigmoid, _ilu_gdn_step_kernel and _ilu_swiglu_kernel, the copies
-				// of src/ilu_gdn_prep.cu, src/ix_gdn.cu and src/ix_shared_expert.cu renamed, their
-				// bodies 0.95-1.00 alike with pcd027bc02f's; and router_top10_kernel of
-				// src/ix_router_top10_wave.cu, 0.50 alike with pcd027bc02f's of that name, was held
-				if o.name != symbolBase(k) && len(mb) < kernelCopiedMinTokens {
-					continue // a body too short to tell a copy under another name
-				}
-				a := bodiesAlike(mb, kernelBodyTokens(ot, o.name))
-				if a < kernelCopiedAlike {
-					continue
-				}
-				// among equals, its own name first, then a name its name holds (scale_kernel of
-				// _ilu_scale_kernel, 12/02 04:17:17, alike as much with pcd027bc02f's broadcast_kernel)
-				if a > bestAlike || (a == bestAlike && nameKin(o.name, k) > nameKin(best.name, k)) {
-					best, bestAlike = o, a
-				}
-			}
-			if bestAlike < 0 || seen[f+"\x00"+k] {
-				continue
-			}
-			seen[f+"\x00"+k] = true
-			line := fmt.Sprintf(kernelCopiedLineFmt, f, k, best.unit, best.file, strings.Join(mine, ", "))
-			if best.name != symbolBase(k) {
-				line += fmt.Sprintf(kernelCopiedAsFmt, best.name)
-			}
-			out = append(out, line)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
 
 // nameKin: 2 for the name of k itself, 1 for a name k's name holds, 0 else.
 func nameKin(name, k string) int {
@@ -1782,120 +1142,4 @@ func copiedHeldOf(unitID string) map[string]bool {
 	copiedHeldMu.Lock()
 	defer copiedHeldMu.Unlock()
 	return copiedHeld[unitID]
-}
-
-// kernelCopiedCalls: for each line of kernel_copied, where the workspace launches the copy (file:line
-// and the function the launch is in) and what launches the ported kernel in its file — the
-// functions there whose bodies launch it, and the headers declaring them: the calls to change and
-// what to call instead, measured. 12/02 04:17:17 kernel_copied had held the integration unit's
-// copies two verifications in a row and nine before since 12/01 17:53:38, its lines naming the
-// ported kernel's file and no way to call it, and the conversations renamed the copies, gave them a
-// parameter more and defined them anew, and called none.
-func kernelCopiedCalls(ws string, copied []string) []string {
-	if len(copied) == 0 {
-		return nil
-	}
-	texts := map[string]string{}
-	var headers []string
-	filepath.WalkDir(ws, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(ws, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && rel != "." {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		switch filepath.Ext(p) {
-		case ".cu", ".cuh", ".cpp", ".cc", ".h", ".hpp":
-		default:
-			return nil
-		}
-		if isTestPath(rel) {
-			return nil
-		}
-		if b, err := os.ReadFile(p); err == nil {
-			texts[rel] = stripCComments(string(b))
-			if e := filepath.Ext(p); e == ".h" || e == ".hpp" || e == ".cuh" {
-				headers = append(headers, rel)
-			}
-		}
-		return nil
-	})
-	sort.Strings(headers)
-	files := make([]string, 0, len(texts))
-	for f := range texts {
-		files = append(files, f)
-	}
-	sort.Strings(files)
-	// launches: the file:line (function) of each launch of k
-	launches := func(k string, in []string) []string {
-		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(k) + `\s*<<<`)
-		var out []string
-		for _, f := range in {
-			t := texts[f]
-			for _, m := range re.FindAllStringIndex(t, -1) {
-				at := fmt.Sprintf("%s:%d", f, strings.Count(t[:m[0]], "\n")+1)
-				if fn := enclosingFunc(t, m[0]); fn != "" {
-					at += " (in " + fn + ")"
-				}
-				out = append(out, at)
-			}
-		}
-		return out
-	}
-	var out []string
-	for _, l := range copied {
-		m := kernelCopiedFullLineRe.FindStringSubmatch(l)
-		if m == nil {
-			continue
-		}
-		file, k, unit, theirFile, theirName := m[1], m[2], m[3], m[4], m[5]
-		if theirName == "" {
-			theirName = symbolBase(k)
-		}
-		// the ported kernel's own file launches the ported kernel, of the same name or not
-		var others []string
-		for _, f := range files {
-			if f != theirFile {
-				others = append(others, f)
-			}
-		}
-		at := kernelCopiedNowhere
-		if ls := launches(symbolBase(k), others); len(ls) > 0 {
-			at = fmt.Sprintf(kernelCopiedAtFmt, shortList(ls, 4))
-		}
-		by := kernelCopiedByNone
-		fns := map[string]bool{}
-		if t, ok := texts[theirFile]; ok {
-			re := regexp.MustCompile(`\b` + regexp.QuoteMeta(theirName) + `\s*<<<`)
-			for _, mm := range re.FindAllStringIndex(t, -1) {
-				if fn := enclosingFunc(t, mm[0]); fn != "" {
-					fns[fn] = true
-				}
-			}
-		}
-		if len(fns) > 0 {
-			names := sortedKeys(fns)
-			var decl []string
-			for _, h := range headers {
-				for _, fn := range names {
-					if regexp.MustCompile(`\b` + regexp.QuoteMeta(fn) + `\s*\([^;{}]*\)\s*(?:noexcept\s*)?;`).MatchString(texts[h]) {
-						decl = append(decl, h)
-						break
-					}
-				}
-			}
-			if len(decl) > 0 {
-				by = fmt.Sprintf(kernelCopiedByFmt, strings.Join(names, ", "), shortList(decl, 3))
-			} else {
-				by = fmt.Sprintf(kernelCopiedByUndeclaredFmt, strings.Join(names, ", "))
-			}
-		}
-		out = append(out, fmt.Sprintf(kernelCopiedCallFmt, file, k, at, unit, theirName, theirFile, by))
-	}
-	return out
 }

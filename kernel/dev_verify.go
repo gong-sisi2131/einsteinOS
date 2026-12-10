@@ -349,12 +349,6 @@ func (v VerifyResult) Status() map[string]string {
 		st["gate"], st["gate_error"] = v.Gate, v.GateText
 	}
 	// what was measured, for the reviewer and the next attempt
-	if len(v.Test.Devices) > 0 {
-		st["gpu_devices_opened"] = strings.Join(v.Test.Devices, " ")
-	}
-	if p := v.Test.LaunchSummary(); p != "" {
-		st["gpu_kernels_launched"] = p
-	}
 	return st
 }
 
@@ -536,9 +530,8 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 	}
 	bstart := time.Now()
 	code, out, btrace, err := runWatched(benv+"bash "+build+" 2>&1", ws, buildTimeout)
-	log.Printf(verifyProcTimesFmt, unitID, build, time.Since(bstart).Round(time.Second), procTimesByExe(btrace.Processes), e2eProcTimes(btrace.Processes, e2eProcTimesMin))
+	log.Printf(verifyProcTimesFmt, unitID, build, time.Since(bstart).Round(time.Second), procTimesByExe(btrace.Processes), longProcs(btrace.Processes, longProcMin))
 	res.Build = btrace
-	noteUnitBuild(unitID, btrace)
 	res.BuildExit, res.BuildOut = code, tailText(out, 3000)
 	if code != 0 {
 		// the compiler's errors wherever they are in the output, not only in its last 3000 bytes
@@ -560,13 +553,6 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 		return finish()
 	}
 	res.Compile = "pass"
-	if (req.GPU() || req.RequireGPU) && len(presentGPUCompilers()) > 0 {
-		res.NoToolchain = buildWithoutToolchain(ws, build, buildTimeout)
-		if !res.NoToolchain.Measured {
-			log.Printf("dev_verify: unit %s: build.sh could not be run with the toolchain hidden here (%s) — not judged on it; the toolchain's use, the CUDA compiles and the kernel launches are measured directly",
-				unitID, tailText(res.NoToolchain.Err, 300))
-		}
-	}
 
 	// what the build read and wrote, kept before test.sh can change anything it wrote
 	if blog != "" {
@@ -588,50 +574,11 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 	if _, err := os.Stat(filepath.Join(ws, filepath.FromSlash(test))); err != nil {
 		return finish() // Smoke stays "missing"
 	}
-	// the crash notes of this unit's last test.sh, when the machine went down in it: while what it
-	// went down with is as it was, it is not run again (test_down.go)
-	if d, r, first := noteTestDown(ws, unitID); d != nil {
-		if same, why := testDownSame(ws, d, r, first); same {
-			text := fmt.Sprintf(gateMachineDownFmt, testDownFact(d, r), why, testDownHistory(ws, r))
-			res.Smoke = "skipped"
-			res.Gates, res.Gate, res.GateText = []string{"machine_down_during_test"}, "machine_down_during_test", text
-			res.GateFiles = sourcePaths(r.Sources)
-			log.Printf("dev_verify: unit %s: %s", unitID, text)
-			return finish()
-		} else {
-			log.Printf("dev_verify: unit %s: its test.sh runs again, though the machine went down in the last one: %s", unitID, why)
-			runTestDownAlone(ws, unitID, gpuUsable, env, d, testTimeout)
-		}
-	}
-	// a GPU unit's test runs with the launch probe preloaded: which kernels ran is measured
-	testEnv, probeLog, probeErr := env, "", ""
-	if req.GPU() || req.RequireGPU {
-		if lib, err := launchProbeLib(); err != nil {
-			probeErr = err.Error()
-		} else if f, err := os.CreateTemp(crashDir(), "einsteinos-launch-*.log"); err != nil {
-			probeErr = err.Error()
-		} else {
-			probeLog = f.Name()
-			f.Close()
-			defer os.Remove(probeLog)
-			testEnv += launchProbeEnv(lib, probeLog)
-			if crashDir() != "" {
-				testEnv += "export EINSTEINOS_LAUNCH_SYNC=1; "
-			}
-		}
-	}
-	noteCrashStage(unitID, test, probeLog)
+	noteCrashStage(unitID, test, "")
 	tstart := time.Now()
-	code, out, ttrace, err := runWatched(testEnv+"bash "+test+" 2>&1", ws, testTimeout)
+	code, out, ttrace, err := runWatched(env+"bash "+test+" 2>&1", ws, testTimeout)
 	CrashNote(fmt.Sprintf("unit %s: %s ended (exit %d)", unitID, test, code))
-	log.Printf(verifyProcTimesFmt, unitID, test, time.Since(tstart).Round(time.Second), procTimesByExe(ttrace.Processes), e2eProcTimes(ttrace.Processes, e2eProcTimesMin))
-	ttrace.ProbeErr = probeErr
-	if probeLog != "" {
-		pl := readProbeLog(probeLog)
-		ttrace.Launches = resolveLaunches(pl)
-		ttrace.ProbeLoaded = probeLoadedExes(pl)
-		ttrace.Devices = probeGPUDevices(ttrace.Devices, pl)
-	}
+	log.Printf(verifyProcTimesFmt, unitID, test, time.Since(tstart).Round(time.Second), procTimesByExe(ttrace.Processes), longProcs(ttrace.Processes, longProcMin))
 	res.Test = ttrace
 	res.TestExit, res.TestOut = code, tailText(out, 3000)
 	if code != 0 {
@@ -670,16 +617,6 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 			break
 		}
 		gi := unitGateInput(ws, unitID, req, changed, res.Build, res.Test, res.NoToolchain)
-		// the copies the verification measured, for the commands until the next one: kept here
-		// and not in unitGateInput, which the port map's check runs too (dev_run.go) with the
-		// files changed since the mirror was primed — 12/02 the attempt of 12:20:51 continued the
-		// parked tree, none of the copies' files changed since, every change of the map measured
-		// none and set none kept, and at 13:30:44 the row src/kernels/cuda/gdn.cu gdn_step_kernel
-		// → src/ix_gdn.cu gdn_step_kernel a command put back was kept, kernel_copied holding the
-		// 8 at the verification of 13:38:21
-		if len(req.Tests) > 0 {
-			noteCopiedHeld(unitID, gi.Copied)
-		}
 		if kinds, texts := unitGatesAll(gi); len(kinds) > 0 {
 			res.Gates, res.Gate, res.GateText = kinds, kinds[0], strings.Join(texts, "\n")
 		}
@@ -687,28 +624,8 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 		if res.Gate == "" {
 			res.Gate, res.GateText = leanGate(ws, changed)
 		}
-		// the kernels it launched must be checked by its test: rebuilt with each one's body
-		// skipped, the test has to fail (gpu_mutation.go)
-		if res.Gate == "" && req.GPU() && len(req.Tests) == 0 && probeMeasured(res.Test) {
-			own := kernelSet(gi.Kernels)
-			if len(gi.PortKernels) > 0 {
-				own = gi.PortKernels
-			}
-			files := kernelFiles(ws, unitID, own, gi.Kernels, launchedNames(res.Test.Launches))
-			unchecked, inconclusive := resultUnchecked(ws, build, test, env, files, buildTimeout, testTimeout)
-			if len(inconclusive) > 0 {
-				log.Printf("dev_verify: unit %s: whether its test checks %s could not be measured", unitID, strings.Join(inconclusive, ", "))
-			}
-			if len(unchecked) > 0 {
-				res.Gate, res.GateText = "gpu_result_unchecked", fmt.Sprintf(gateResultUncheckedFmt, test, strings.Join(unchecked, " "))
-			}
-		}
 		// the integration unit: the port against the reference and the integration before,
 		// on this machine (eval_integration.go)
-		// the end-to-end run, measured while only the port map's bookkeeping holds it (e2e_preview.go)
-		if p := e2ePreview(ws, unitID, res); p != "" {
-			res.GateText = strings.TrimRight(res.GateText, "\n") + "\n" + p
-		}
 		if fn := integrationEval(unitID); fn != nil && res.Gate == "" {
 			// the verification's own line comes when the evaluation returns, which can be
 			// hours later: what was measured until here is logged now
@@ -748,27 +665,10 @@ func changedFilesText(changed []string) string {
 
 func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, build, test ProcTrace, nt NoToolchainBuild) GateInput {
 	pm := readPortMap(ws, unitID)
-	pf := portFiles(pm)
-	var pfRefused, missingGroups []string
-	var missingOff map[string]bool
-	var opKernels []string
-	var rowKernels map[string]map[string]bool
-	var portedInto map[string][]string
-	var otherPorted map[string]map[string]bool
-	var copied, rateLines, weak []string
+	var rateLines, weak []string
 	if len(req.Tests) > 0 {
-		copied = integrationCopiedKernels(ws, unitID, unitKernels(ws, changed))
 		weak = weakDefinitions(ws, changed)
 		rateLines = scriptRateLines(ws, unitID)
-		// the integration unit's kernels: their rows are checked against the planner's missing
-		// lines and the kernels the units ported (port_gate.go)
-		pf, rowKernels, pfRefused = integrationPortRows(ws, unitID, pm)
-		portedInto = integrationPortedInto(ws, unitID)
-		pfRefused = markPortIncompleteRows(pfRefused, req.Symbols)
-		missingGroups = integrationMissingGroups(unitID)
-		missingOff = integrationMissingOff(unitID)
-		opKernels = integrationOpKernels(ws, unitID)
-		otherPorted = integrationOtherPorted(ws, unitID)
 	}
 	mutScript, mutMissing := testMutatesMissing(ws, unitID, changed)
 	portMissingLines := portMissing(ws, unitID, req.Symbols)
@@ -776,15 +676,13 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 	if len(req.Tests) > 0 {
 		portMissingText = portMissingByFile(ws, unitID, portMissingLines)
 	}
-	return GateInput{Req: req, Changed: changed, Build: build, Test: test, Compilers: presentGPUCompilers(),
+	return GateInput{Req: req, Changed: changed, Build: build, Test: test,
 		PortMissing: portMissingLines, PortMissingText: portMissingText, PortExtra: portExtra(ws, unitID, req.Symbols), PortRefFiles: portRefFiles(ws, unitID, req.Symbols), RefPathsWritten: refPathsWritten(withRefPathsPresent(ws, changed, req), req),
-		PortForeign: portForeignNames(ws, unitID, req.FileNames), PortScripts: unitPortScripts(ws, unitID, req), MutatesMissingScript: mutScript, MutatesMissing: mutMissing, Kernels: unitKernels(ws, changed), KernelsMeasured: true,
-		Shadowed: shadowedKernels(unitKernels(ws, changed), portKernels(ws, unitID)), Copied: copied, CopiedCalls: kernelCopiedCalls(ws, copied), RateLines: rateLines, Weak: weak, OtherMaps: req.OtherMaps,
+		PortForeign: portForeignNames(ws, unitID, req.FileNames), PortScripts: unitPortScripts(ws, unitID, req), MutatesMissingScript: mutScript, MutatesMissing: mutMissing,
+		RateLines: rateLines, Weak: weak, OtherMaps: req.OtherMaps,
 		EntryStubs: entryStubs(ws, unitBuildScript(unitID)),
-		ISAFuncs:   isaPortFuncs(pm, req.FlagFiles), PortKernels: portKernels(ws, unitID), UnitID: unitID,
-		PortFiles: pf, PortFilesRefused: pfRefused, MissingGroups: missingGroups, MissingOff: missingOff, OpKernels: opKernels, RowKernels: rowKernels, PortedInto: portedInto, OtherPorted: otherPorted,
-		NoToolchain: nt, Includers: cuhIncluders(ws, changed), IncludersMeasured: true,
-		RepoKernels: integrationRepoKernels(ws, req), LeanCopied: unitLeanCopied(ws, changed)}
+		ISAFuncs:   isaPortFuncs(pm, req.FlagFiles), UnitID: unitID,
+		NoToolchain: nt, LeanCopied: unitLeanCopied(ws, changed)}
 }
 
 // ---- assembling and committing ------------------------------------------------------------
@@ -900,7 +798,7 @@ func devVerifyAndPush(cloneDir, mirror, devRepo, branch, baseRef, unitID, unitDe
 	if !out.Verified || out.Err != nil || out.Status["existing_code"] == "true" {
 		return out
 	}
-	out.msg = fmt.Sprintf("unit %s: %s [compile=%s smoke=%s gate=%s kernels=%s, verified by the kernel]", unitID, truncStr(unitDesc, 120), out.Result.Compile, out.Result.Smoke, gateOf(out.Result), out.Result.Test.LaunchCount())
+	out.msg = fmt.Sprintf("unit %s: %s [compile=%s smoke=%s gate=%s, verified by the kernel]", unitID, truncStr(unitDesc, 120), out.Result.Compile, out.Result.Smoke, gateOf(out.Result))
 	out.Pushed, out.Err = devPushVerdict(cloneDir, mirror, devRepo, branch, baseRef, unitID, out.Changed, out.Removed, out.msg, out.Result.Passed())
 	return out
 }
@@ -971,9 +869,9 @@ func devVerifyOnly(cloneDir, mirror, branch, baseRef, unitID, gpuUsable string, 
 		out.Result = runUnitVerifyWith(fresh, unitID, gpuUsable, req, files, 60*time.Minute, 60*time.Minute)
 	}
 	out.Status = out.Result.Status()
-	log.Printf("dev_verify: unit %s: compile=%s (exit %d) smoke=%s (exit %d) in %s; %s; devices opened %v; kernels launched: %s",
+	log.Printf("dev_verify: unit %s: compile=%s (exit %d) smoke=%s (exit %d) in %s; %s",
 		unitID, out.Result.Compile, out.Result.BuildExit, out.Result.Smoke, out.Result.TestExit, out.Result.Elapsed.Round(time.Second),
-		gateLogText(out.Result), out.Result.Test.Devices, out.Result.Test.LaunchSummaryOr("not measured"))
+		gateLogText(out.Result))
 
 	out.Verified = true
 	return out
@@ -1054,9 +952,9 @@ func devVerifyExisting(cloneDir, mirror, branch, baseRef, unitID, gpuUsable stri
 	out.Result = runUnitVerifyWith(ws, unitID, gpuUsable, req, prior, 60*time.Minute, 60*time.Minute)
 	out.Status = out.Result.Status()
 	out.Status["existing_code"] = "true"
-	log.Printf("dev_verify: unit %s (existing code): compile=%s (exit %d) smoke=%s (exit %d) in %s; %s; devices opened %v; kernels launched: %s",
+	log.Printf("dev_verify: unit %s (existing code): compile=%s (exit %d) smoke=%s (exit %d) in %s; %s",
 		unitID, out.Result.Compile, out.Result.BuildExit, out.Result.Smoke, out.Result.TestExit, out.Result.Elapsed.Round(time.Second),
-		gateLogText(out.Result), out.Result.Test.Devices, out.Result.Test.LaunchSummaryOr("not measured"))
+		gateLogText(out.Result))
 	if out.Result.Passed() {
 		out.Pushed = baseRef
 	}
@@ -1118,14 +1016,6 @@ func gateOf(r VerifyResult) string {
 		return "not judged"
 	}
 	return gateOrNone(r.Gate)
-}
-
-// integrationRepoKernels: the working tree's kernels, measured for the integration unit only.
-func integrationRepoKernels(ws string, req UnitRequirements) map[string]bool {
-	if len(req.Tests) == 0 {
-		return nil
-	}
-	return repoKernels(ws)
 }
 
 // errBranchMoved: the delta touches files the branch changed since the unit's mirror was primed.

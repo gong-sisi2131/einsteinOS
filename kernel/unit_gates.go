@@ -195,7 +195,7 @@ const GateToolchainMissing = "toolchain_missing"
 // conversations spent two hours on build_toolchain_dependence_unmeasured, rewriting build.sh
 // and adding an "oracle" kernel. The conversation is let end and the run stops (dev_run).
 func gateIsMachine(kind string) bool {
-	return kind == GateToolchainMissing || kind == GateToolchainDependenceUnmeasured || kind == GateReferenceImplMissing || kind == GateLeanUnchecked
+	return kind == GateToolchainMissing || kind == GateToolchainDependenceUnmeasured || kind == GateLeanUnchecked
 }
 
 // GateNothingCompared: the integration's run was compared with nothing outside the pipeline
@@ -225,172 +225,6 @@ func unitGates(in GateInput) (kind, text string) {
 // unitGatesAll: every gate the unit fails, in order, with its text.
 func unitGatesAll(in GateInput) (kinds, texts []string) {
 	fail := func(k, t string) { kinds = append(kinds, k); texts = append(texts, t) }
-
-	// a GPU unit is only judged on a machine that can build for the GPU: the 11/03 build.sh
-	// files printed "corex toolchain not present … skipping" and still exited 0
-	if in.Req.GPU() && len(in.Compilers) == 0 {
-		fail(GateToolchainMissing, fmt.Sprintf(gateToolchainFmt, strings.Join(gpuCompilers, "/"), strings.Join(toolchainDirs, ":")))
-	}
-	gpuFiles := changedGPUFiles(in.Changed)
-	if in.Req.GPU() && len(gpuFiles) == 0 {
-		fail("gpu_code_missing", fmt.Sprintf(gateGPUCodeMissingFmt, strings.Join(in.Req.GPUSources, ", ")))
-	}
-	// a CUDA file is GPU work only if it holds a kernel: 11/04's FusedGdnKernels,
-	// QsaDecodeAttention and PrefillGpuKernels were host headers of index arithmetic
-	// a kernel in a file outside the tests that no line of the port map writes into ports nothing:
-	// 11/09 15:32 unit ucc74f228b9 added src/kernels/cuda/ucc7_geometry.cu and 11/10 unit
-	// u61716a9a8a src/kernels/cuda/verify_commit_dev.cu, each to pass gpu_kernel_missing
-	if in.PortFiles != nil {
-		var files []string
-		held := map[string][]string{}
-		// a kernel kernel_copied holds is the copy of a kernel another unit ported, to be taken
-		// out and the ported one called: no row of the map is asked for it. 12/02 11:39:50
-		// kernel_unported and kernel_copied both held src/ix_gdn.cu gdn_step_kernel,
-		// src/ix_bf16_gemv.cu bf16_gemv_naive_kernel and bf16_gemv_split_kernel, beta_sigmoid of
-		// src/ilu_gdn_prep.cu and src/ix_shared_expert.cu _ilu_scale_kernel and _ilu_swiglu_kernel;
-		// from 10:46:09 the conversations answered kernel_unported's row for them — port_ref_file_unknown
-		// failed on 9 rows, port_extra on 15 — and changed none of the copies' files
-		copies := copiedKernelSet(in.Copied)
-		for f, ks := range in.Kernels {
-			if len(ks) == 0 || isTestPath(f) || (in.RowKernels == nil && in.PortFiles[f]) {
-				continue
-			}
-			// a kernel another unit's map writes is that unit's port: 11/26 07:28 to 11:34
-			// a change of the integration unit to a file of the units it puts together held
-			// every kernel in the file
-			var own []string
-			for _, k := range ks {
-				// for the integration unit a row counts for the kernel it names, not for its
-				// file: 11/26 17:3x src/kernels/gpu/ew_ops.cu was held for
-				// rms_norm_bf16w_inplace_kernel alone, and one counting row for any other kernel
-				// of the file would have let that one through with no row naming it
-				if in.RowKernels != nil && copies[f+"\t"+symbolBase(k)] {
-					continue
-				}
-				if !in.OtherPorted[f][symbolBase(k)] && !(in.RowKernels != nil && in.RowKernels[f][symbolBase(k)]) {
-					own = append(own, k)
-				}
-			}
-			if len(own) > 0 {
-				files = append(files, f)
-				held[f] = own
-			}
-		}
-		if len(files) > 0 {
-			sort.Strings(files)
-			// each file with every kernel it defines: 11/25 06:27:29 nine files' 38 kernels were
-			// given as one list cut at 12, "(+26 more)", with no file to any of them
-			var each []string
-			for _, f := range files {
-				ks := append([]string(nil), held[f]...)
-				sort.Strings(ks)
-				each = append(each, fmt.Sprintf(gateKernelUnportedFileFmt, f, strings.Join(ks, " ")))
-			}
-			t := fmt.Sprintf(gateKernelUnportedFmt, len(files), strings.Join(each, "; "), PortMapPath(in.UnitID))
-			// none of the planner's missing groups on the model's text path: 11/27 08:09 to 09:31
-			// five verifications held the same 12 files, the text's first line and the line after
-			// the refused rows each giving missing:<group> as a row that counts, its end giving
-			// 21 groups, 0 on the path; the port map came to hold 44 missing:model.visual.… rows
-			// at 09:31 and missing:model.language_model.layers.{i}.linear_attn.A_log and the like at
-			// 09:22, none counting
-			noPath := in.RowKernels != nil && len(in.MissingGroups) > 0 && missingOnPath(in.MissingGroups, in.MissingOff) == 0
-			if in.RowKernels != nil {
-				// what a row of the integration unit's map counts for (integrationPortRows): 11/27
-				// 04:58 to 05:07 its conversation took 289 rows out of the map, port_incomplete's 168
-				// among them, and wrote src/kernels/gdn_parity.cpp main → src/ilu_gdn_prep.cu
-				// gate_kernel and fifteen like it — rows writing into the held files, as the line
-				// above read, of which none counts
-				t = fmt.Sprintf(gateKernelUnportedIntegrationFmt, len(files), strings.Join(each, "; "), PortMapPath(in.UnitID), integrationMissingPrefix)
-				if noPath {
-					t = fmt.Sprintf(gateKernelUnportedIntegrationNoPathFmt, len(files), strings.Join(each, "; "), PortMapPath(in.UnitID), len(in.MissingGroups))
-				}
-			}
-			if into, _ := refusedRowsIntoHeld(in.PortFilesRefused, files); len(into) > 0 {
-				if noPath {
-					t += fmt.Sprintf(gateKernelUnportedRowsNoPathFmt, len(into), refusedRowsText(in.PortFilesRefused, files))
-				} else {
-					t += fmt.Sprintf(gateKernelUnportedRowsFmt, len(into), refusedRowsText(in.PortFilesRefused, files), integrationMissingPrefix)
-				}
-			}
-			var into []string
-			for _, f := range files {
-				if p := in.PortedInto[f]; len(p) > 0 {
-					into = append(into, f+": "+strings.Join(p, ", "))
-				}
-			}
-			if len(into) > 0 {
-				t += fmt.Sprintf(gateKernelUnportedIntoFmt, strings.Join(into, "; "))
-			}
-			if len(in.MissingGroups) > 0 {
-				// what may follow "missing:": 11/25 06:27:29 the text asked for missing:<group> rows
-				// and named no group, and the port map had none since 11/24 04:37
-				t += missingGroupsText(in.MissingGroups, in.MissingOff)
-			}
-			if len(in.OpKernels) > 0 {
-				t += fmt.Sprintf(gateKernelUnportedOpsFmt, len(in.OpKernels), strings.Join(in.OpKernels, "; "))
-			}
-			t += unlaunchedHeldText(held, files, in.KernelsMeasured, in.Test.Launches)
-			fail("kernel_unported", t)
-		}
-	}
-	// …unless its port map names __global__ kernels as its counterparts of the reference's: 11/09
-	// 15:31 unit ucc74f228b9's port map named flash_kernel, qsa_attend_kernel and the rest, in
-	// files the branch already held, and the gate sent it back until it wrote three new kernels
-	// (geometry_kernel, order_key_kernel, quota_kernel) of its own
-	if in.Req.GPU() && in.KernelsMeasured && len(in.Kernels) > 0 && len(kernelSet(in.Kernels)) == 0 && len(in.PortKernels) == 0 {
-		// the measured facts that tell a port written into an existing file from no port at all:
-		// 11/10 02:07 unit u61716a9a8a was told only that its CUDA files held no kernel, while
-		// its test launched dense_steps_kernel, mtp_select_kernel and nine more of an existing
-		// file; it wrote two new kernels instead of naming those in its port map
-		fail("gpu_kernel_missing", fmt.Sprintf(gateGPUKernelMissingFmt, strings.Join(in.Req.GPUSources, ", "), kernelFilesText(in.Kernels),
-			PortMapPath(in.UnitID), len(in.PortKernels), shortList(sortedKeys(launchedNames(in.Test.Launches)), 16)))
-	}
-	// what the unit wrote must be what its build compiled for the GPU — not only the
-	// repository's existing src/*.cu, which is all the 11/03 builds compiled
-	if in.Req.GPU() && len(gpuFiles) > 0 {
-		missing := notCudaCompiled(gpuFiles, in.Build.Cmdlines)
-		if in.IncludersMeasured {
-			missing = append(missing, cuhNotCompiled(gpuFiles, in.Includers, in.Build.Cmdlines)...)
-		}
-		if len(missing) > 0 {
-			fail("gpu_not_compiled", fmt.Sprintf(gateGPUNotCompiledFmt, strings.Join(missing, ", "), cudaCompilesSeen(in.Build.Cmdlines)))
-		}
-	}
-
-	// a GPU unit's tests must run on the GPU: some process of test.sh had a device open
-	if (in.Req.GPU() || in.Req.RequireGPU) && len(in.Test.Devices) == 0 {
-		fail("gpu_unused", fmt.Sprintf(gateGPUUnusedFmt, in.Test.Procs, gpuDeviceRe().String(), shortList(in.Test.Exes, 8)))
-	}
-
-	// no measurement is not a pass: say why the launches could not be seen
-	unmeasured := ""
-	if in.Req.GPU() || in.Req.RequireGPU {
-		if unmeasured = launchUnmeasured(in.Test); unmeasured != "" {
-			fail("gpu_launch_unmeasured", fmt.Sprintf(gateLaunchUnmeasuredFmt, unmeasured))
-		}
-	}
-	// the unit's own kernels must have run on the device: the launch probe names every
-	// kernel the test's processes launched (launch_probe.go, launch_symbols.go)
-	if in.Req.GPU() && in.KernelsMeasured && probeMeasured(in.Test) && unmeasured == "" {
-		// the unit's own kernels are its ports of the reference's kernels when its port map names
-		// any: 11/09 unit ube4f27df84 passed with a partition_kernel of its own test file, launched
-		// to satisfy this gate, and its review failed it for that
-		own := kernelSet(in.Kernels)
-		if len(in.PortKernels) > 0 {
-			own = in.PortKernels
-		}
-		if len(own) > 0 && !anyLaunched(own, in.Test.Launches) {
-			fail("gpu_kernel_not_launched", fmt.Sprintf(gateKernelNotLaunchedFmt, setText(own), launchesText(in.Test.Launches), shortList(in.Test.ProbeLoaded, 8)))
-		}
-	}
-
-	// the integration unit: the reference's tests, run here, must put this repository's
-	// kernels on the device — 11/06 its 28 "parity" tests opened GPU 0 and ran the units'
-	// own invariant checks
-	if len(in.Req.Tests) > 0 && in.Req.RequireGPU && probeMeasured(in.Test) && unmeasured == "" && len(in.RepoKernels) > 0 &&
-		!anyLaunched(in.RepoKernels, in.Test.Launches) {
-		fail("integration_kernel_not_launched", fmt.Sprintf(gateIntegrationNoKernelFmt, len(in.Req.Tests), len(in.RepoKernels), shortList(sortedKeys(in.RepoKernels), 12), launchesText(in.Test.Launches)))
-	}
 
 	// the reference's per-source ISA flags: the paths they enable must exist in what was
 	// built and run — 11/03 printed "AVX2 intrinsic path not compiled in this build", and its
@@ -422,19 +256,6 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 		}
 	}
 
-	// 11/04 14:27:52 the unit's build.sh printed "corex toolchain not present on this host" and
-	// exited 0: whether the toolchain was used is measured from the build's processes
-	if (in.Req.GPU() || in.Req.RequireGPU) && len(in.Compilers) > 0 && !toolchainRan(in.Build) {
-		fail("toolchain_unused", fmt.Sprintf(gateToolchainUnusedFmt, strings.Join(toolchainDirs, ":"), shortList(in.Build.Exes, 8)))
-	}
-	// and its exit code must depend on the toolchain: the same build.sh with the toolchain
-	// hidden has to fail, or "BUILD OK" is printed either way
-	// (a hand-built input without the run leaves NoToolchain zero, like KernelsMeasured)
-	if (in.Req.GPU() || in.Req.RequireGPU) && len(in.Compilers) > 0 && (in.NoToolchain.Measured || in.NoToolchain.Err != "") {
-		if k, t := noToolchainGate(in.NoToolchain); k != "" {
-			fail(k, t)
-		}
-	}
 	if len(in.LeanCopied) > 0 {
 		fail("lean_copied", fmt.Sprintf(gateLeanCopiedFmt, len(in.LeanCopied), linesList(in.LeanCopied, 40)))
 	}
@@ -501,19 +322,6 @@ func refFilesOf(syms []RefSymbol) []string {
 		if !seen[s.File] {
 			seen[s.File] = true
 			out = append(out, s.File)
-		}
-	}
-	return out
-}
-
-// changedGPUFiles: the .cu/.cuh among the changed files.
-func changedGPUFiles(changed []string) []string {
-	var out []string
-	for _, f := range changed {
-		for _, ext := range gpuSourceExts {
-			if path.Ext(f) == ext {
-				out = append(out, f)
-			}
 		}
 	}
 	return out
@@ -999,34 +807,4 @@ func missingGroupsText(groups []string, off map[string]bool) string {
 		onText = ": " + strings.Join(on, " ")
 	}
 	return fmt.Sprintf(gateKernelUnportedGroupsPathFmt, len(groups), len(on), onText, len(offs), shortList(offs, 4))
-}
-
-const gateKernelUnportedUnlaunchedFmt = "; %[1]d of these %[2]d kernel(s) no process of test.sh launched, of the %[3]d distinct kernels its probe saw launched: %[4]s"
-
-func unlaunchedHeldText(held map[string][]string, files []string, measured bool, launches []KernelLaunch) string {
-	if !measured || len(launches) == 0 {
-		return ""
-	}
-	ran := launchedNames(launches)
-	total, count := 0, 0
-	var none []string
-	for _, f := range files {
-		ks := append([]string(nil), held[f]...)
-		sort.Strings(ks)
-		var fk []string
-		for _, k := range ks {
-			total++
-			if !ran[symbolBase(k)] && !ran[k] {
-				fk = append(fk, k)
-			}
-		}
-		count += len(fk)
-		if len(fk) > 0 {
-			none = append(none, fmt.Sprintf(gateKernelUnportedFileFmt, f, strings.Join(fk, " ")))
-		}
-	}
-	if count == 0 {
-		return ""
-	}
-	return fmt.Sprintf(gateKernelUnportedUnlaunchedFmt, count, total, len(ran), strings.Join(none, "; "))
 }

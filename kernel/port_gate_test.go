@@ -57,7 +57,7 @@ func TestAKernelsCounterpartIsNotADeclaration(t *testing.T) {
 		os.MkdirAll(filepath.Dir(filepath.Join(ws, p)), 0o755)
 		os.WriteFile(filepath.Join(ws, p), []byte(s), 0o644)
 	}
-	syms := []RefSymbol{{File: "src/prefill/kernels.cu", Kind: "kernel", Name: "gr_norm_kernel"}}
+	syms := []RefSymbol{{File: "src/prefill/kernels.cu", Kind: "func", Name: "gr_norm_kernel"}}
 	put(PortMapPath("uaa158d17c5"), "src/prefill/kernels.cu\tgr_norm_kernel\tsrc/prefill/kernels_api.cuh\tgr_norm_kernel\n")
 	put("src/prefill/kernels_api.cuh", "// so the port checker sees these __global__ kernels in a .cuh file\n"+
 		"__global__ void gr_norm_kernel(const float* __restrict__ x, float* out, int n, float eps);\n")

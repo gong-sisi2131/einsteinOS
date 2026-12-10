@@ -36,7 +36,7 @@ func TestTheDefinitionsOfAReferenceFileAreMeasured(t *testing.T) {
 		}
 	}
 	dev := symNames(SymbolsOf("src/core/device.cu", read("device.cu")))
-	for n, kind := range map[string]string{"poison_kernel": "kernel", "DeviceArena::alloc": "func", "device_info": "func"} {
+	for n, kind := range map[string]string{"poison_kernel": "func", "DeviceArena::alloc": "func", "device_info": "func"} {
 		if dev[n] != kind {
 			t.Errorf("device.cu: %s want %s, got %q", n, kind, dev[n])
 		}
@@ -56,7 +56,7 @@ func TestALaunchBoundedKernelIsMeasuredByItsName(t *testing.T) {
 	for _, s := range SymbolsOf("src/prefill/kernels.cu", src) {
 		got[s.Name] = s.Kind
 	}
-	if got["gr_norm_kernel"] != "kernel" || got["sigm_kernel"] != "kernel" || got["__launch_bounds__"] != "" {
+	if got["gr_norm_kernel"] != "func" || got["sigm_kernel"] != "func" || got["__launch_bounds__"] != "" {
 		t.Fatalf("symbols: %v", got)
 	}
 }

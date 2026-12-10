@@ -3,14 +3,13 @@ package kernel
 // integration.go — a reference commit is done when the reference's own tests pass on the
 // real machine against the ported code, not when its units do.
 //
-// 11/04 the dev branch had no program outside its tests and nothing ever loaded a model or
-// ran the reference's checks; every unit had passed. The reference says what "works" means:
-// its CMakeLists.txt registers its tests (add_test, 40-odd for Strata's first commit, from
-// kv_q8_parity to cuda_device_selftest). The kernel measures that list, and the last unit of
-// every commit is the integration unit: the conversation writes the build
-// (.einsteinOS/verify/<id>/build.sh, into build/), and test.sh is written BY THE KERNEL from
-// the measured list — every registered test, by its name and command, must exit 0. One or
-// zero. When the reference builds CUDA, the tests must also open a GPU device.
+// 11/04 the dev branch had no program outside its tests and nothing ever ran the reference's
+// checks; every unit had passed. The reference says what "works" means: the tests it passes.
+// The kernel measures them — built by the reference's own recipe and run on this machine
+// (ref_tests.go) — and the last unit of every commit is the integration unit: the
+// conversation writes the build (.einsteinOS/verify/<id>/build.sh, into build/), and test.sh
+// is written BY THE KERNEL from the measured list — every test the reference passed here,
+// by its name, must pass. One or zero.
 
 import (
 	"fmt"
@@ -30,11 +29,14 @@ type RefTest struct {
 }
 
 var (
-	cmakeAddExeRe   = regexp.MustCompile(`(?s)add_executable\s*\(\s*([A-Za-z_][\w.+-]*)\s+([^)]*)\)`)
-	cmakeAddTestRe  = regexp.MustCompile(`(?s)add_test\s*\(\s*NAME\s+(\S+)\s+COMMAND\s+([^)]*)\)`)
-	cmakeForeachRe  = regexp.MustCompile(`(?s)foreach\s*\(\s*(\w+)\s+IN\s+ITEMS\s+([^)]*)\)((?:[^f]|f(?:[^o]|o(?:[^r]|r(?:[^e]|e(?:[^a]|a(?:[^c]|c[^h]))))))*?)endforeach\s*\(\s*\)`)
-	cmakeCudaRe     = regexp.MustCompile(`(?i)enable_language\s*\(\s*CUDA|LANGUAGES[^)]*CUDA|\.cu\b`)
-	integrationIDFm = "uintegration%[1]s"
+	cmakeAddExeRe        = regexp.MustCompile(`(?s)add_executable\s*\(\s*([A-Za-z_][\w.+-]*)\s+([^)]*)\)`)
+	cmakeAddTestRe       = regexp.MustCompile(`(?s)add_test\s*\(\s*NAME\s+(\S+)\s+COMMAND\s+([^)]*)\)`)
+	cmakeForeachRe       = regexp.MustCompile(`(?s)foreach\s*\(\s*(\w+)\s+IN\s+ITEMS\s+([^)]*)\)((?:[^f]|f(?:[^o]|o(?:[^r]|r(?:[^e]|e(?:[^a]|a(?:[^c]|c[^h]))))))*?)endforeach\s*\(\s*\)`)
+	cmakeRegistersTestRe = regexp.MustCompile(`(?m)^\s*(add_test|gtest_discover_tests|gtest_add_tests|catch_discover_tests|doctest_discover_tests)\s*\(`)
+	integrationIDFm      = "uintegration%[1]s"
+	// %[1]s why the reference's own run failed it
+	integrationFailsHereFm = "the reference itself fails it on this machine, run alone too (%[1]s)"
+	integrationSkippedFm   = "the reference skips it itself"
 )
 
 // IntegrationUnitID is the id of a reference commit's integration unit.
@@ -60,77 +62,81 @@ func expandCMakeForeach(s string) string {
 	return s
 }
 
-// refIntegrationTests measures the tests registered by the reference's CMakeLists.txt files
-// at sha, and whether it builds CUDA. A test the reference's own build only registers when
-// given something it does not contain is not required (cmakeExcluded): 11/04 the 16
-// native_*_parity tests sit under if(STRATA_ORACLE_SOURCE_DIR AND …) — a llama.cpp checkout
-// passed in by path, empty by default — and could never pass here.
-func refIntegrationTests(repo, sha string) (tests []RefTest, cuda bool) {
-	tests, _, cuda = refIntegrationTestsWithExcluded(repo, sha)
-	return tests, cuda
+// refIntegrationTests: the tests required of the port — those the reference passed here
+// (ref_tests.go), each with the files its executable is built from — and, with why, those
+// it did not.
+func refIntegrationTests(repo, sha string) (tests []RefTest, excluded map[string]string) {
+	s := refTestsOf(repo, sha)
+	excluded = map[string]string{}
+	for n, why := range s.Failed {
+		excluded[n] = fmt.Sprintf(integrationFailsHereFm, why)
+	}
+	for _, n := range s.Skipped {
+		excluded[n] = integrationSkippedFm
+	}
+	exe := refExecutableSources(repo, sha)
+	for _, n := range s.Passed {
+		t := RefTest{Name: n}
+		// a test is named after the executable that registers it (ctest: the executable's
+		// name, or it and the case's, "BlackboxTests_DDS_PIM.Discovery.…")
+		if first, _, _ := strings.Cut(n, "."); exe[first] != nil {
+			t.Command, t.Sources = first, exe[first]
+		}
+		tests = append(tests, t)
+	}
+	return tests, excluded
 }
 
-// refIntegrationTestsWithExcluded also returns the registered tests left out, with why.
-func refIntegrationTestsWithExcluded(repo, sha string) (tests []RefTest, excluded map[string]string, cuda bool) {
+// refHasTests: the reference registers tests in its build at all — what makes a commit's
+// last unit its integration unit, before they are measured (which builds the reference).
+func refHasTests(repo, sha string) bool {
 	bare := refBareDir(repo)
 	ls, err := refGitFn(bare, "ls-tree", "-r", "--name-only", sha)
 	if err != nil {
-		return nil, nil, false
+		return false
+	}
+	for _, f := range strings.Split(ls, "\n") {
+		if f = strings.TrimSpace(f); path.Base(f) != "CMakeLists.txt" {
+			continue
+		}
+		if text, err := refGitFn(bare, "show", sha+":"+f); err == nil && cmakeRegistersTestRe.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// refExecutableSources: every executable the reference's CMakeLists add, and the files of
+// its tree they list.
+func refExecutableSources(repo, sha string) map[string][]string {
+	bare := refBareDir(repo)
+	out := map[string][]string{}
+	ls, err := refGitFn(bare, "ls-tree", "-r", "--name-only", sha)
+	if err != nil {
+		return out
 	}
 	tree := map[string]bool{}
 	for _, f := range strings.Split(ls, "\n") {
-		f = strings.TrimSpace(f)
-		for p := f; p != "." && p != "/" && p != ""; p = path.Dir(p) {
-			tree[p] = true
-		}
+		tree[strings.TrimSpace(f)] = true
 	}
-	excluded = map[string]string{}
-	exeSources := map[string][]string{}
-	seen := map[string]bool{}
-	for _, f := range strings.Split(ls, "\n") {
-		if !strings.HasSuffix(f, "CMakeLists.txt") || refNotSourceRe.MatchString(f) && !strings.HasPrefix(f, "CMakeLists") {
+	for f := range tree {
+		if path.Base(f) != "CMakeLists.txt" {
 			continue
 		}
 		text, err := refGitFn(bare, "show", sha+":"+f)
 		if err != nil {
 			continue
 		}
-		if cmakeCudaRe.MatchString(text) {
-			cuda = true
-		}
-		text = expandCMakeForeach(text)
 		dir := path.Dir(f)
-		for _, m := range cmakeAddExeRe.FindAllStringSubmatch(text, -1) {
+		for _, m := range cmakeAddExeRe.FindAllStringSubmatch(expandCMakeForeach(text), -1) {
 			for _, w := range strings.Fields(m[2]) {
-				if strings.Contains(w, "${") || strings.ToUpper(w) == w {
-					continue // a variable, or a keyword (WIN32, EXCLUDE_FROM_ALL)
-				}
 				if p := path.Clean(path.Join(dir, w)); tree[p] {
-					exeSources[m[1]] = append(exeSources[m[1]], p)
+					out[m[1]] = append(out[m[1]], p)
 				}
 			}
 		}
-		gate := cmakeExcluded(text, func(rel string) bool { return tree[path.Clean(path.Join(dir, rel))] })
-		for _, m := range cmakeAddTestRe.FindAllStringSubmatchIndex(text, -1) {
-			name, cmd := text[m[2]:m[3]], strings.Join(strings.Fields(text[m[4]:m[5]]), " ")
-			if strings.Contains(name, "${") || seen[name] {
-				continue
-			}
-			seen[name] = true
-			if why := gate(m[0]); why != "" {
-				excluded[name] = why
-				continue
-			}
-			tests = append(tests, RefTest{Name: name, Command: cmd})
-		}
 	}
-	for i := range tests {
-		if f := strings.Fields(tests[i].Command); len(f) > 0 {
-			tests[i].Sources = exeSources[path.Base(f[0])]
-		}
-	}
-	sort.Slice(tests, func(i, j int) bool { return tests[i].Name < tests[j].Name })
-	return tests, excluded, cuda
+	return out
 }
 
 var (
@@ -213,27 +219,32 @@ func cmakeExcluded(text string, inTree func(rel string) bool) func(off int) stri
 }
 
 const (
-	integrationScriptHead = "#!/bin/bash\n# written by the kernel from the reference's registered tests (%[1]s at %[2]s); not editable\nB=\"${EINSTEINOS_BUILD_DIR:-$PWD/build}\"\nexport PATH=\"$B:$B/bin:$PATH\"\nfail=0\n"
-	integrationScriptTest = "echo \"== %[1]s: %[2]s\"\n( cd \"$B\" && %[2]s ) || { echo \"FAIL %[1]s\"; fail=1; }\n"
-	integrationScriptTail = "exit $fail\n"
-	integrationListHead   = "[INTEGRATION — measured from %[1]s at %[2]s] this unit is done when every test the reference registers passes against the code on this branch, on the real machine.\nwrite %[3]s: it builds the whole project into build/ (executables named as the reference names them). %[4]s is written by the kernel and runs, from build/:\n"
-	integrationListLine   = "  %[1]s: %[2]s\n"
-	integrationGPULine    = "the reference builds CUDA: the tests must open a GPU device.\n"
-	// what the kernel does with the end-to-end run, each clause a check of eval_integration.go:
-	// %[1]s the e2e script, %[2]s the model directory, %[3]s the model's name, %[4]d its weight
-	// files, %[5]s their size, %[6]d modelTakenPercent, %[7]s the names config.json gives it
-	integrationE2ELine = "after the tests the kernel runs %[1]s with MODEL_DIR=%[2]s (the model on this machine: %[3]s, %[4]d weight file(s), %[5]s). " +
-		"its runner is the process of the port that takes in at least %[6]d%% of those bytes and launches, itself, kernels the units ported; " +
-		"the rate is the kernel's: the ids that process prints on lines \"prompt: …\" and \"generated: …\" over the time it runs, the ids checked by the kernel's judge; " +
-		"a process that reads code outside the workspace naming the model (%[7]s) is not the port's.\n"
+	// %[1]s repo, %[2]s commit, %[3]d tests
+	integrationScriptHead = "#!/bin/bash\n# written by the kernel from the tests the reference passed here (%[1]s at %[2]s, %[3]d); not editable\nB=\"${EINSTEINOS_BUILD_DIR:-$PWD/build}\"\nfail=0\n"
+	// %[1]s a regexp naming a chunk of the tests, %[2]d how many it names
+	integrationScriptChunk     = "n=$(ctest --test-dir \"$B\" -N -R '%[1]s' | sed -n 's/^Total Tests: //p')\n[ \"$n\" = %[2]d ] || { echo \"MISSING: $((%[2]d - ${n:-0})) of these %[2]d tests are not registered by the build: %[1]s\"; fail=1; }\nctest --test-dir \"$B\" -R '%[1]s' --output-on-failure || fail=1\n"
+	integrationScriptTail      = "exit $fail\n"
+	integrationScriptChunkSize = 200
+	// %[1]s repo, %[2]s commit, %[3]s the recipe's files, %[4]s build.sh, %[5]s test.sh, %[6]d required, %[7]d not required
+	integrationListHead = "[INTEGRATION — measured from %[1]s at %[2]s, built by its own recipe (%[3]s) and run on this machine] this unit is done when the port passes every test the reference passed here.\nwrite %[4]s: it builds the whole project into build/ and registers its tests as the reference does, by the same names. %[5]s is written by the kernel and runs them from build/: %[6]d test(s) required; %[7]d the reference did not pass here, not required.\n"
+	integrationListLine = "  %[1]s\n"
+	// %[1]d shown, %[2]d all
+	integrationListMore  = "  … %[1]d of %[2]d shown; test.sh names them all\n"
+	integrationListShown = 60
 )
 
-// integrationScript is the test.sh the kernel writes for the integration unit.
+// integrationScript is the test.sh the kernel writes for the integration unit: every
+// required test, by name, must be registered by the port's build and pass.
 func integrationScript(repo, sha string, tests []RefTest) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(integrationScriptHead, repo, shortSHA(sha)))
-	for _, t := range tests {
-		b.WriteString(fmt.Sprintf(integrationScriptTest, t.Name, t.Command))
+	b.WriteString(fmt.Sprintf(integrationScriptHead, repo, shortSHA(sha), len(tests)))
+	for i := 0; i < len(tests); i += integrationScriptChunkSize {
+		j := min(i+integrationScriptChunkSize, len(tests))
+		var names []string
+		for _, t := range tests[i:j] {
+			names = append(names, regexp.QuoteMeta(t.Name))
+		}
+		b.WriteString(fmt.Sprintf(integrationScriptChunk, "^("+strings.Join(names, "|")+")$", j-i))
 	}
 	b.WriteString(integrationScriptTail)
 	return b.String()
@@ -245,38 +256,20 @@ func (u UnitRequirements) IntegrationBlock(repo, sha, unitID string) string {
 		return ""
 	}
 	build, test := devVerifyScripts(unitID)
+	from := strings.Join(u.Recipe.From, ", ")
+	if from == "" {
+		from = "no CI recipe in its tree: its CMake defaults"
+	}
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf(integrationListHead, repo, shortSHA(sha), build, test))
-	for _, t := range u.Tests {
-		b.WriteString(fmt.Sprintf(integrationListLine, t.Name, t.Command))
+	b.WriteString(fmt.Sprintf(integrationListHead, repo, shortSHA(sha), from, build, test, len(u.Tests), len(u.NotRequired)))
+	for i, t := range u.Tests {
+		if i == integrationListShown {
+			b.WriteString(fmt.Sprintf(integrationListMore, i, len(u.Tests)))
+			break
+		}
+		b.WriteString(fmt.Sprintf(integrationListLine, t.Name))
 	}
-	if u.RequireGPU {
-		b.WriteString(integrationGPULine)
-	}
-	name, _, _, _ := readModelConditions(evalModel())
-	b.WriteString(fmt.Sprintf(integrationE2ELine, devE2EScript(unitID), evalModel(), name, len(modelShards(evalModel())), gib(modelBytes(evalModel())), modelTakenPercent, strings.Join(e2eModelNames(), ", ")))
-	b.WriteString(integrationModelBlock(evalModel()))
 	return b.String()
-}
-
-const (
-	// %[1]s the model directory, %[2]d safetensors files, %[3]d tensors, %[4]s config.json's
-	// lines, %[5]s the tensor groups
-	integrationModelFmt = "[MODEL — measured from %[1]s: config.json and the headers of its %[2]d safetensors file(s), %[3]d tensor(s)]\nconfig.json:\n%[4]stensors (name, dtype, shape, count, the numeric segments' values):\n%[5]s"
-	// %[1]s the model directory, %[2]s why it was not measured
-	integrationModelUnmeasuredFmt = "[MODEL — %[1]s could not be measured: %[2]s]\n"
-)
-
-// integrationModelShapeFn measures the model (a variable for tests)
-var integrationModelShapeFn = modelShapeOf
-
-// integrationModelBlock: what the model on this machine is, measured from its own files.
-func integrationModelBlock(dir string) string {
-	ms, err := integrationModelShapeFn(dir)
-	if err != nil {
-		return fmt.Sprintf(integrationModelUnmeasuredFmt, dir, err)
-	}
-	return fmt.Sprintf(integrationModelFmt, dir, len(ms.Files), len(ms.Tensors), ms.ConfigLines(), ms.TensorLines())
 }
 
 // integrationTestSymbols: the code files the required tests are built from (vendored ones

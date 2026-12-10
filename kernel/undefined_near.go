@@ -149,7 +149,7 @@ func multipleDefNear(ws, out string) string {
 			}
 			return nil
 		}
-		if !kernelSourceExts[strings.ToLower(filepath.Ext(p))] {
+		if !portSourceExts[strings.ToLower(filepath.Ext(p))] {
 			return nil
 		}
 		if st, err := e.Info(); err != nil || st.Size() > 4<<20 {
@@ -170,10 +170,7 @@ func multipleDefNear(ws, out string) string {
 		if i == undefinedNearMax {
 			break
 		}
-		defs := kernelDefiningFiles(ws, n)
-		if len(defs) == 0 {
-			defs = definingFiles(ws, n, false)
-		}
+		defs := definingFiles(ws, n, false)
 		if len(defs) == 0 {
 			b.WriteString(fmt.Sprintf(multipleDefNoneLineFmt, n))
 			continue

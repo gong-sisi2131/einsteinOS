@@ -33,7 +33,6 @@ var (
 	refIdentMaxFiles = 8  // an identifier in more files says nothing about one module
 	refIdentMax      = 80 // identifiers looked up per module
 	refSourceExts    = []string{"*.cu", "*.cuh", "*.cpp", "*.cc", "*.c", "*.h", "*.hpp"}
-	gpuSourceExts    = []string{".cu", ".cuh"}
 	refNotSourceRe   = regexp.MustCompile(`(_test|_parity|_bench)\.|(^|/)(tests?|bench)/`)
 	// refVendoredRe: code the reference vendors from elsewhere (third_party/ggml/ggml-common.h
 	// in Strata's first commit, 78 definitions). It is not the reference's own code: a port may
@@ -47,7 +46,7 @@ var (
 	theoryFileHeadRe  = regexp.MustCompile(`(?m)^## (?:FILE|MODULE): (\S+)\n`)
 	refGitFn          = func(dir string, args ...string) (string, error) { return gitDirOut(dir, args...) }
 	refBareDirFmt     = "/tmp/ref_%[1]s_%[2]s.git"
-	requirementLogFmt = "dev_requirements: %[1]s unit %[2]s: sources %[3]v; gpu %[4]v; isa %[5]v; unmeasured modules %[6]v; definitions to port %[7]d"
+	requirementLogFmt = "dev_requirements: %[1]s unit %[2]s: sources %[3]v; isa %[4]v; unmeasured modules %[5]v; definitions to port %[6]d"
 )
 
 func gitDirOut(dir string, args ...string) (string, error) {
@@ -161,7 +160,6 @@ type UnitRequirements struct {
 	// the lines it puts in and takes out (otherMapsChanged) — set for one verification
 	OtherMaps  []string
 	Sources    []string            // reference files the unit's modules come from
-	GPUSources []string            // the .cu/.cuh among them
 	ISAFlags   []string            // compile options the reference's build gives them (-m…)
 	FlagFiles  map[string][]string // source → its options, from the reference's build files
 	Unmeasured []string            // modules for which no identifier was found
@@ -176,14 +174,15 @@ type UnitRequirements struct {
 	// include/strata/…) — set by maskRequirements; a file there is the reference's, under its
 	// name, not a port that happens to sit where the reference keeps its own (src/core/layer.cpp)
 	MaskedPaths []string
-	// Tests: the reference's registered tests, for the integration unit (integration.go);
-	// RequireGPU: the reference builds CUDA, so they must open a GPU device
-	Tests []RefTest
+	// Tests: the tests the reference passed on this machine, required of the integration unit
+	// (integration.go); NotRequired: those it did not, with why; Recipe: how it was built
+	Tests       []RefTest
+	NotRequired map[string]string
+	Recipe      RefRecipe
 	// Benches: the reference's own benchmarks at the commit (eval_bench.go), for the
 	// integration unit: the port has to build and run their counterparts (eval_port.go)
-	Benches    []EvalBench
-	RequireGPU bool
-	Repo, SHA  string
+	Benches   []EvalBench
+	Repo, SHA string
 	// RefRead: the reference commit could be read here, so an empty measurement means the
 	// reference really holds nothing for the unit (not that it was not looked at)
 	RefRead bool
@@ -195,7 +194,6 @@ type UnitRequirements struct {
 }
 
 // GPU: the unit's sources include CUDA.
-func (u UnitRequirements) GPU() bool { return len(u.GPUSources) > 0 }
 
 // measureUnitRequirements measures a unit from its theory text and the reference commit.
 func measureUnitRequirements(repo, sha, unitTheory string) UnitRequirements {
@@ -240,15 +238,13 @@ func measureUnitRequirements(repo, sha, unitTheory string) UnitRequirements {
 
 // logUnitRequirements writes the measurement and its evidence.
 func logUnitRequirements(repo, unitID string, req UnitRequirements) {
-	log.Printf(requirementLogFmt, repo, unitID, req.Sources, req.GPUSources, req.ISAFlags, req.Unmeasured, len(req.Symbols))
+	log.Printf(requirementLogFmt, repo, unitID, req.Sources, req.ISAFlags, req.Unmeasured, len(req.Symbols))
 }
 
 const (
 	reqHeadFmt     = "[UNIT REQUIREMENTS — measured from the reference %[1]s at %[2]s]\nyour modules' identifiers are defined in these reference files:\n"
-	reqSourceFmt   = "  %[1]s%[2]s%[3]s\n"
-	reqGPUTag      = " (CUDA)"
+	reqSourceFmt   = "  %[1]s%[2]s\n"
 	reqFlagsFmt    = " built by the reference with %[1]s"
-	reqGPUCheckFmt = "the kernel checks: your changes include a .cu/.cuh; build.sh compiles each .cu you write with the CUDA toolchain in %[1]s; a process of test.sh opens a GPU device (%[2]s).\n"
 	reqISACheckFmt = "the kernel checks: the binaries build.sh produces (-o) or test.sh runs contain the instructions of %[1]s (EINSTEINOS_ISA_FLAGS holds them).\n"
 	reqUnmeasFmt   = "no reference file was found for: %[1]s\n"
 )
@@ -261,19 +257,11 @@ func (u UnitRequirements) Block(repo, sha string) string {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf(reqHeadFmt, repo, shortSHA12(sha)))
 	for _, f := range u.Sources {
-		gpu, flags := "", ""
-		for _, g := range u.GPUSources {
-			if g == f {
-				gpu = reqGPUTag
-			}
-		}
+		flags := ""
 		if fl := u.FlagFiles[f]; len(fl) > 0 {
 			flags = fmt.Sprintf(reqFlagsFmt, strings.Join(fl, " "))
 		}
-		b.WriteString(fmt.Sprintf(reqSourceFmt, f, gpu, flags))
-	}
-	if u.GPU() {
-		b.WriteString(fmt.Sprintf(reqGPUCheckFmt, strings.Join(toolchainDirs, ":"), gpuDeviceRe().String()))
+		b.WriteString(fmt.Sprintf(reqSourceFmt, f, flags))
 	}
 	if len(u.ISAFlags) > 0 {
 		b.WriteString(fmt.Sprintf(reqISACheckFmt, strings.Join(u.ISAFlags, " ")))
@@ -290,9 +278,6 @@ func (u UnitRequirements) Status() map[string]string {
 	st := map[string]string{}
 	if len(u.Sources) > 0 {
 		st["reference_sources"] = strings.Join(u.Sources, " ")
-	}
-	if u.GPU() {
-		st["reference_gpu_sources"] = strings.Join(u.GPUSources, " ")
 	}
 	if len(u.ISAFlags) > 0 {
 		st["reference_isa_flags"] = strings.Join(u.ISAFlags, " ")
@@ -332,11 +317,6 @@ func finishRequirements(bare, sha string, req *UnitRequirements) {
 	flags := refPerSourceFlags(bare, sha)
 	isa := map[string]bool{}
 	for _, f := range req.Sources {
-		for _, ext := range gpuSourceExts {
-			if strings.HasSuffix(f, ext) {
-				req.GPUSources = append(req.GPUSources, f)
-			}
-		}
 		if fl := flags[f]; len(fl) > 0 {
 			req.FlagFiles[f] = fl
 			for _, x := range fl {

@@ -192,9 +192,7 @@ func devModulesFromSections(sections []devFileSection) []DevModule {
 			continue
 		}
 		seen[name] = true
-		// the kernel's program facts are not the module's theory: a module is the same module with
-		// or without them (theory_program_facts.go)
-		c := withoutProgramFacts(s.content)
+		c := s.content
 		out = append(out, DevModule{Name: name, Hash: shortHash(c), Bytes: len(c)})
 	}
 	return out
@@ -443,7 +441,7 @@ func (p *DevPlan) SetIntegrationUnit(id string) bool {
 	if p.IntegrationUnit != nil && p.IntegrationUnit.ID == id {
 		return false
 	}
-	p.IntegrationUnit = &DevPlanNode{ID: id, Integration: true, Reason: "integration: the reference's registered tests"}
+	p.IntegrationUnit = &DevPlanNode{ID: id, Integration: true, Reason: "integration: the tests the reference passes here"}
 	return true
 }
 

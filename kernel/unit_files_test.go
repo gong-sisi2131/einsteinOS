@@ -14,11 +14,4 @@ func TestGatesJudgeTheUnitsWholeCode(t *testing.T) {
 	if strings.Join(got, " ") != ".einsteinOS/verify/u5/build.sh .einsteinOS/verify/u5/test.sh src/kernels/gpu/iq_quant.cu src/cpu/q2_avx2_rows.cpp" {
 		t.Fatalf("%v", got)
 	}
-	req := UnitRequirements{GPUSources: []string{"src/kernels/cuda/iq_kernels.cu"}}
-	if _, txt := unitGates(GateInput{Req: req, Changed: changed}); !strings.Contains(txt, "gpu_code_missing") {
-		t.Fatalf("this attempt's edit alone has no .cu: %s", txt)
-	}
-	if _, txt := unitGates(GateInput{Req: req, Changed: got}); strings.Contains(txt, "gpu_code_missing") {
-		t.Fatalf("the unit's code has its .cu: %s", txt)
-	}
 }

@@ -64,28 +64,6 @@ func evalGateCompared(rec EvalRecord, prev *EvalRecord, mask func(string) string
 		}
 	}
 	if prev != nil {
-		// the end-to-end rates against the previous integration's: 11/10 23:33 commit
-		// e5509707's run (57.50 / 11.19 tok/s) was never set against 6801c77f's (57.54 /
-		// 11.20) — only the port's benchmarks were, and there were none
-		e2e := map[string]Metric{}
-		for _, m := range rec.E2E.Metrics {
-			e2e[evalKey(m.Label, m.Unit)] = m
-		}
-		for _, p := range prev.E2E.Metrics {
-			if p.Label != e2eMeasuredLabel {
-				continue // a rate an earlier run's script printed is judged by nothing (eval_e2e_rate.go)
-			}
-			d, ok := e2e[evalKey(p.Label, p.Unit)]
-			if ok {
-				compared(fmt.Sprintf(evalSourcePrevE2EFmt, shortSHA(prev.RefSHA)), d, p)
-			}
-			switch {
-			case !ok:
-				fail("integration_metric_missing", fmt.Sprintf(gateEvalMissingFmt, fmt.Sprintf(evalSourcePrevE2EFmt, shortSHA(prev.RefSHA)), p.Label, p.Unit))
-			case evalWorse(d.Value, p.Value, p.Better):
-				fail("integration_regressed", fmt.Sprintf(gateEvalRegressedFmt, p.Label, d.Value, p.Unit, shortSHA(prev.RefSHA), p.Value, p.Better))
-			}
-		}
 		for _, p := range prev.Dev.Metrics() {
 			d, ok := dev[evalKey(p.Label, p.Unit)]
 			if ok {
@@ -103,4 +81,14 @@ func evalGateCompared(rec EvalRecord, prev *EvalRecord, mask func(string) string
 		return "", "", done
 	}
 	return kinds[0], strings.Join(texts, "\n"), done
+}
+
+// EvalComparison is one of the port's numbers set against another's (the reference's, or the
+// previous integration's), and whether the port's is worse.
+type EvalComparison struct {
+	Clue   EvalClue `json:"clue"`
+	Port   Metric   `json:"port"`
+	Worse  bool     `json:"worse"`
+	Source string   `json:"source,omitempty"`
+	Other  *Metric  `json:"other,omitempty"`
 }

@@ -18,7 +18,7 @@ import (
 // RefSymbol is one top-level definition of a file.
 type RefSymbol struct {
 	File string // repo-relative path
-	Kind string // type, func, kernel (a __global__ function of a .cu/.cuh), const, macro, alias
+	Kind string // type, func, const, macro, alias
 	Name string // as written: "PleTable", "ngram_rows", "Engine::step"
 }
 
@@ -40,27 +40,7 @@ var (
 // SymbolsOf measures the top-level definitions of one file's text.
 func SymbolsOf(file, text string) []RefSymbol {
 	out := symbolsOfText(file, text)
-	// a __global__ function of a CUDA file is a kernel, not a host function: its counterpart
-	// must be a kernel too (port_gate.go). 11/03 FusedGdnKernels, QsaDecodeAttention and
-	// PrefillGpuKernels were ported as host headers of index arithmetic "about" the kernels.
-	if isCUDAFile(file) {
-		kern := map[string]bool{}
-		for _, k := range kernelNamesIn(text) {
-			kern[k] = true
-		}
-		for i := range out {
-			if out[i].Kind == "func" && kern[symbolBase(out[i].Name)] {
-				out[i].Kind = "kernel"
-			}
-		}
-	}
 	return out
-}
-
-// isCUDAFile: a .cu or .cuh path.
-func isCUDAFile(file string) bool {
-	ext := strings.ToLower(path.Ext(file))
-	return ext == ".cu" || ext == ".cuh"
 }
 
 func symbolsOfText(file, text string) []RefSymbol {
@@ -85,11 +65,7 @@ func symbolsOfText(file, text string) []RefSymbol {
 				add("macro", m[1])
 			}
 		}
-		// "__global__ void __launch_bounds__(256) k(…)": the name before the first "(" of the
-		// head is the kernel's, not the attribute's — 11/14 09:23–10:01 unit uaa158d17c5 was
-		// told to port a definition named __launch_bounds__ of src/prefill/kernels.cu and mapped
-		// it, with the 28 others it was given, to declarations in a header
-		for _, st := range topLevelStatements(launchBoundsRe.ReplaceAllString(stripCComments(text), " ")) {
+		for _, st := range topLevelStatements(dialectQualifierRe.ReplaceAllString(stripCComments(text), " ")) {
 			switch {
 			case symTypeRe.MatchString(st.head):
 				add("type", symTypeRe.FindStringSubmatch(st.head)[1])

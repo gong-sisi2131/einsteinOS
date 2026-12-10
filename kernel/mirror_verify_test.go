@@ -201,37 +201,6 @@ func TestNoConversationOfTheUnitChangesAnotherUnitsMap(t *testing.T) {
 	}
 }
 
-// 12/03 01:50:44 weight_loader appended to src/ilu_gdn_prep.cu kernels the file already defined
-// with the same parameters, and the compiles of 01:52:37 and 01:57:49 failed on six
-// redefinitions: such a command is written back and told so; an overload with other parameter
-// types, or a declaration, is kept
-func TestACommandRedefiningAKernelOfTheFileIsWrittenBack(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	dir := t.TempDir()
-	orig := "__global__ void _ilu_l2_norm(float* __restrict__ x, int cols, float eps, int /*_tag*/ = 0) {\n  x[0] = 0;\n}\n"
-	putTree(t, dir, map[string]string{"src/ilu_gdn_prep.cu": orig})
-	noteMirrorConv("uint", dir, "fb2a8fd3", "")
-	noteMirrorConv("uint", dir, "0d21b174", "weight_loader: loads")
-	p := filepath.Join(dir, "src/ilu_gdn_prep.cu")
-	out := MirrorCommand("0d21b174", func() string {
-		os.WriteFile(p, []byte(orig+"// ADD-ONLY\n__global__ void _ilu_l2_norm(float* x, int cols, float eps, int _t = 0) {\n  x[1] = 0;\n}\n"), 0o644)
-		return ""
-	})
-	if b, _ := os.ReadFile(p); string(b) != orig {
-		t.Fatalf("kept: %q", b)
-	}
-	if !strings.Contains(out, "src/ilu_gdn_prep.cu (it would define 1 kernel(s) or file-scope variable(s) the file already defines — a kernel with the same parameter types, a variable with the same name in the same namespace — which does not compile: _ilu_l2_norm(float*, int, float, int))") {
-		t.Fatalf("%q", out)
-	}
-	// an overload of other parameter types and a declaration are kept, by the unit's conversation
-	more := orig + "__global__ void _ilu_l2_norm(float* x, int cols);\n__global__ void _ilu_l2_norm(double* x, int cols) {\n}\n"
-	MirrorCommand("fb2a8fd3", func() string { os.WriteFile(p, []byte(more), 0o644); return "" })
-	if b, _ := os.ReadFile(p); string(b) != more {
-		t.Fatalf("an overload written back: %q", b)
-	}
-}
-
 // 12/03 04:14:07 the compile failed on src/core/weights.cpp defining _pkc_wl_gdn_a_log and six
 // more static constexpr names a second time: a command defining again a variable the file defines
 // at file or namespace scope is written back; the same name in another namespace, or a local of
@@ -255,40 +224,6 @@ func TestACommandRedefiningAFileScopeVariableIsWrittenBack(t *testing.T) {
 	MirrorCommand("fb2a8fd3", func() string { os.WriteFile(p, []byte(kept), 0o644); return "" })
 	if b, _ := os.ReadFile(p); string(b) != kept {
 		t.Fatalf("written back: %q", b)
-	}
-}
-
-// 12/03 05:55:01 the end-to-end run, measured while only kernel_unported and kernel_copied failed,
-// sat after kernel_copied's text, and a part whose files no gate named was given none of it: each
-// part is given the run's heading and verdict, and the run whole when it names one of its files
-func TestThePartsAreGivenTheEndToEndRun(t *testing.T) {
-	resetMirrorUnits()
-	defer resetMirrorUnits()
-	defer registerMirrorVerify("uint", nil)
-	dir := t.TempDir()
-	registerMirrorVerify("uint", func() (bool, string) { return false, "" })
-	noteMirrorConv("uint", dir, "8c680f2c", "")
-	noteMirrorConv("uint", dir, "6c9da839", "generate_driver: decode loop")
-	noteMirrorConv("uint", dir, "0d21b174", "weight_loader: loads")
-	noteMirrorPartFiles("uint", map[string][]string{"generate_driver": {"src/driver/generate_cli.cpp"}, "weight_loader": {"src/core/weights.cpp"}})
-	report := "compile=pass smoke=pass gate=kernel_unported\n" +
-		"kernel_unported: 1 file(s): src/ix_gdn.cu (gdn_step_kernel)\n" +
-		"kernel_copied: src/ix_shared_expert.cu _ilu_scale_kernel\n" +
-		e2ePreviewHead + "kernel_unported, kernel_copied FAIL — the unit does not pass on it]\n" +
-		"no rate measured; the evaluation would fail integration_e2e_loader_not_port: no process of the port took in the weights\n" +
-		"  pid 7723 build/ref-device: took in 0.00 GiB\n" +
-		"src/driver/generate_cli.cpp, in the port the counterpart of the program of the theory's module strata, ran as no executable of the run's processes\n" +
-		"the 3 file(s) this was run on, the only ones the kernel has from you:\na\nb\nc\n"
-	noteMirrorVerifyGates("uint", []string{"kernel_unported", "kernel_copied"})
-	mirrorVerifyShare("uint", report)
-	drv := MirrorCommand("6c9da839", func() string { return "" })
-	if !strings.Contains(drv, "pid 7723 build/ref-device") || !strings.Contains(drv, "src/driver/generate_cli.cpp, in the port the counterpart") || strings.Contains(drv, "src/ix_gdn.cu") {
-		t.Fatalf("generate_driver: %q", drv)
-	}
-	wl := MirrorCommand("0d21b174", func() string { return "" })
-	if !strings.Contains(wl, e2ePreviewHead) || !strings.Contains(wl, "no rate measured; the evaluation would fail integration_e2e_loader_not_port") || strings.Contains(wl, "pid 7723") ||
-		!strings.HasSuffix(wl, "the 3 file(s) this was run on, the only ones the kernel has from you:\na\nb\nc\n") {
-		t.Fatalf("weight_loader: %q", wl)
 	}
 }
 

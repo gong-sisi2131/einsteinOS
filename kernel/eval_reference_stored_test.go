@@ -28,10 +28,9 @@ func TestTheReferenceAnEarlierRunMeasuredIsReadFromTheStateBranch(t *testing.T) 
 
 	// given it, the evaluation does not build the reference (a build here would fail: the
 	// reference has no clone) and keeps what was stored
-	resetEvalSearch()
-	oa := evalAskFn
-	defer func() { evalAskFn = oa }()
-	evalAskFn = func(string) (string, error) { return "", nil }
+	evalBaseMu.Lock()
+	evalBaseCache = map[string]evalBase{}
+	evalBaseMu.Unlock()
 	b := evalBaseFor(repo, sha, nil, got)
 	if b.reference.BuildTail != ref.BuildTail || b.reference.BuildExit != 0 {
 		t.Fatalf("the evaluation built the reference again: %+v", b.reference)

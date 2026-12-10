@@ -70,7 +70,7 @@ func evalPortCommand(ws string, b EvalBench) string {
 		}
 	case "script":
 		if _, err := os.Stat(filepath.Join(ws, b.File)); err == nil {
-			return evalBenchCommand(ws, b)
+			return evalBenchCommand(ws, filepath.Join(ws, "build"), b)
 		}
 	}
 	return ""
@@ -84,8 +84,8 @@ func evalRunPort(ws string, benches []EvalBench) EvalRun {
 		if cmd := evalPortCommand(ws, b); cmd == "" {
 			br.Tail = "the port has no " + b.Kind + " " + b.Name
 		} else {
-			code, out, tr, err := runWatched(cmd, ws, evalBenchTimeout)
-			br.Exit, br.Metrics, br.Tail, br.Devices = code, metricsIn(out), tailText(out, 1500), tr.Devices
+			code, out, _, err := runWatched(cmd, ws, evalBenchTimeout)
+			br.Exit, br.Metrics, br.Tail = code, metricsIn(out), tailText(out, 1500)
 			if err != nil {
 				br.Tail = err.Error()
 			}

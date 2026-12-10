@@ -105,44 +105,6 @@ func cmakeBenchmarks(file, text string, tree map[string]bool) []EvalBench {
 	return out
 }
 
-// evalAcceptRepo: the clone check eval_discover applies — the repository's default branch
-// holds at least one benchmark the kernel can run.
-func evalAcceptRepo(repo string) (bool, string) {
-	b, err := evalBenchmarks(evalBareDir(repo), "HEAD")
-	if err != nil {
-		return false, "its tree could not be read: " + err.Error()
-	}
-	if len(b) == 0 {
-		return false, "no benchmark the kernel can run (no bench/perf/perplexity CMake target or test, no runnable script under a benchmark directory)"
-	}
-	var names []string
-	for _, x := range b {
-		names = append(names, x.Kind+":"+x.Name)
-	}
-	// what a searched repository adds to the evaluation is its published numbers compared with
-	// the port's end-to-end rates (eval_compare.go): one that publishes none in the port's
-	// unit adds nothing. 11/10 triton-lang/triton was taken for bench_dense_matmul.py and
-	// three other scripts, and the planner found none of the numbers comparable.
-	if n := evalCluesInUnit(evalClues(repo, evalBareDir(repo), "HEAD"), evalPortUnit); n == 0 {
-		return false, fmt.Sprintf("%d runnable benchmark(s) (%s) but no published number in %s, the unit of the port's end-to-end run", len(b), shortList(names, 4), evalPortUnit)
-	}
-	return true, fmt.Sprintf("%d runnable benchmark(s): %s", len(b), shortList(names, 8))
-}
-
-// evalPortUnit: the unit the port's end-to-end run is measured in (e2eGate: prefill and decode).
-const evalPortUnit = "tok/s"
-
-// evalCluesInUnit: how many of clues are in unit.
-func evalCluesInUnit(clues []EvalClue, unit string) int {
-	n := 0
-	for _, c := range clues {
-		if c.Metric.Unit == unit {
-			n++
-		}
-	}
-	return n
-}
-
 // cmakeSources: the source files an add_executable lists, relative to the repository.
 func cmakeSources(cmakeFile, list string) []string {
 	var out []string

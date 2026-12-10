@@ -145,9 +145,9 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 		return ""
 	}
 
-	// the mirror the unit's parts share is not removed here (kernel/parts_mirror_removal.go)
-	if m := kernel.PartsMirrorRemovedBy(command, s.runDir()); m != "" {
-		log.Printf(partsMirrorNotRemovedFmt, m)
+	// a running unit's mirror is not removed here (kernel/mirror_removal.go)
+	if m := kernel.MirrorRemovedBy(command, s.runDir()); m != "" {
+		log.Printf(mirrorNotRemovedFmt, m)
 		*why = "the removal of " + m
 		return ""
 	}
@@ -1164,7 +1164,7 @@ func truncateCmd(s string, n int) string {
 }
 
 // %[1]s the mirror the command removes
-const partsMirrorNotRemovedFmt = "[shadow] not run here: it removes %[1]s, the mirror the unit's parts share (the sandbox's result stands)"
+const mirrorNotRemovedFmt = "[shadow] not run here: it removes %[1]s, a running unit's mirror (the sandbox's result stands)"
 
 // kernelPlaces: what a command run here must not touch — the credentials this machine
 // holds and the directories the kernel works in (its twins and stores, and einsteinOS).
