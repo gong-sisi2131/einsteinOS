@@ -1,0 +1,49 @@
+mesg: ttyname failed: Inappropriate ioctl for device
+[[34m[1mINFO[0m] [33mNo NVIDIA GPU device found.[0m
+[[34m[1mINFO[0m] [33mNo rocm-smi found.[0m
+[33m[WARNING] [33mNo any GPU device found.[0m[0m
+[[34m[1mINFO[0m] [1;34;48mApollo Environment Settings:[0m
+[[34m[1mINFO[0m]     APOLLO_ROOT_DIR:   [32m/apollo[0m
+[[34m[1mINFO[0m]     APOLLO_CACHE_DIR:  [32m/apollo/.cache[0m
+[[34m[1mINFO[0m]     APOLLO_IN_DOCKER:  [32mtrue[0m
+[[34m[1mINFO[0m]     APOLLO_VERSION:    [32m@non-git[0m
+[[34m[1mINFO[0m]     DOCKER_IMG:        [32m[0m
+[[34m[1mINFO[0m]     APOLLO_ENV:        [32mSTAGE=dev USE_ESD_CAN=false[0m
+[[34m[1mINFO[0m]     USE_GPU_HOST:      [32m[0m
+[[34m[1mINFO[0m]     USE_GPU_TARGET:    [32m0[0m
+[[34m[1mINFO[0m]     GPU_PLATFORM:      [32mUNKNOWN[0m
+[[34m[1mINFO[0m] Configure [32m.apollo.bazelrc[0m in non-interactive mode
+[[1;34;48mINFO[0m] You have [32mbazel 5.2.0[0m installed.
+[[1;34;48mINFO[0m] Found possible [32mPython[0m library paths:
+       /usr/lib/python3/dist-packages
+       /usr/local/lib/python3.6/dist-packages
+[[1;34;48mINFO[0m] Found [32mCUDA 11.1[0m in:
+       /usr/local/cuda-11.1/targets/x86_64-linux/lib
+       /usr/local/cuda-11.1/targets/x86_64-linux/include
+[[1;34;48mINFO[0m] Found [32mcuDNN 8[0m in:
+       /usr/lib/x86_64-linux-gnu
+       /usr/include
+[[32m[1m OK [0m] Successfully configured [32m.apollo.bazelrc[0m in non-interactive mode.
+[[32m[1m OK [0m] Running [32mCPU[0m test on [32mx86_64[0m platform.
+[[34m[1mINFO[0m] [1;34;48mTest Overview:[0m
+[[34m[1mINFO[0m]     USE_GPU:           [32m0[0m  [ 0 for CPU, 1 for GPU ]
+[[34m[1mINFO[0m]     CPU arch:          [32mx86_64[0m
+[[34m[1mINFO[0m]     Bazel Options:     [32m--config=cpu --config=unit_test --define ENABLE_PROFILER=true[0m
+[[34m[1mINFO[0m]     Test Targets:      [32m//cyber/...[0m
+[[34m[1mINFO[0m]     Disabled:          [33m[0m
++ [[ Test == \T\e\s\t ]]
++ CMDLINE_OPTIONS='--config=cpu --config=unit_test --define ENABLE_PROFILER=true --action_env APOLLO_CONF_PATH=/apollo'
++ bazel test --config=cpu --config=unit_test --define ENABLE_PROFILER=true --action_env APOLLO_CONF_PATH=/apollo --copt=-mavx2 --host_copt=-mavx2 --jobs=128 '--local_ram_resources=HOST_RAM*0.7' -- //cyber/...
+Extracting Bazel installation...
+Starting local Bazel server and connecting to it...
+... still trying to connect to local Bazel server after 20 seconds ...
+(09:57:36) [32mINFO: [0mInvocation ID: b5f53019-746b-4f0b-b90b-247bc118f4db
+(10:13:34) [32mINFO: [0mCurrent date is 2026-12-11
+(10:13:34) [32mLoading:[0m 
+(10:13:51) [32mLoading:[0m 0 packages loaded
+(12:13:26) [32mLoading:[0m 0 packages loaded
+(12:35:26) [32mLoading:[0m 0 packages loaded
+(15:38:01) [32mLoading:[0m 0 packages loaded
+(17:51:01) [32mLoading:[0m 0 packages loaded
+(19:07:08) [32mLoading:[0m 0 packages loaded
+(19:48:26) [32mAnalyzing:[0m 1006 targets (50 packages loaded, 0 targets configured)

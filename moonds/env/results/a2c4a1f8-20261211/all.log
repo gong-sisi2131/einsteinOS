@@ -1,0 +1,22 @@
+== 2026-12-11T21:03:00Z rootfs: registry.baidubce.com/apolloauto/apollo:dev-x86_64-18.04-20240620_1444, run by proot
+proot: 5.1.0
+fetch_image: rootfs already unpacked: /root/cyber_baseline/image/rootfs
+measured without docker (cyber_baseline.sh rootfs), differences from Apollo's dev container:
+- image registry.baidubce.com/apolloauto/apollo:dev-x86_64-18.04-20240620_1444 sha256:035c8f90a88ead4b04f711bd9d80fccaa44aff9873abba522a264f52f6401f43 unpacked, run by proot 5.1.0 (ptrace), not docker
+- /dev/shm: a directory on disk (/root/cyber_baseline/shm), not dev_start.sh's 2G tmpfs (pod /dev/shm is 64M and cannot be resized)
+- bazel --spawn_strategy=local (written to /apollo/.custom.bazelrc by test): linux-sandbox needs mount
+- sudo: runs its command as it is (all is uid 0 here); the image's sudo cannot load its plugins under proot
+- network: the pod's own (dev_start.sh uses --net host too)
+mesg: ttyname failed: Inappropriate ioctl for device
+inside: Ubuntu 18.04.5 LTS | bazel bazel 5.2.0 | fast-rtps libfastrtps.so | in docker: yes
+== 2026-12-11T21:03:00Z fetch apollo d53aa3da47a06a08e6d0cd175d5623a34fa0d6aa (sources: gitee github)
+already fetched: /root/cyber_baseline/apollo
+== 2026-12-11T21:03:00Z test cyber in apollo_dev_root (Apollo's own entry: ./apollo.sh test cyber)
+== 2026-12-11T21:03:00Z fakechroot: preparing the image
+curl: (18) transfer closed with 242048 bytes remaining to read
+  http://mirrors.ustc.edu.cn/ubuntu/: no InRelease
+curl: (52) Empty reply from server
+  http://archive.ubuntu.com/ubuntu: no InRelease
+no libfakechroot
+== 2026-12-11T21:07:09Z fakechroot could not be prepared: RUNNER=proot runs it under proot
+== 2026-12-11T21:07:09Z stopped at test

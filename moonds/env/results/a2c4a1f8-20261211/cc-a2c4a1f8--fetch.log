@@ -1,0 +1,7 @@
+== 2026-12-11T09:41:55Z fetch apollo d53aa3da47a06a08e6d0cd175d5623a34fa0d6aa (sources: gitee github)
+  gitee archive try 1: http 200, curl exit 33, 955 MB
+  gitee archive: range not honoured, starting the file again
+  gitee archive try 2: http 200, curl exit 0, 985 MB
+  gitee archive: Apollo's tree
+apollo d53aa3da47a06a08e6d0cd175d5623a34fa0d6aa from gitee archive (direct): 12428 files at /root/cyber_baseline/apollo
+third_party links kept (third_party/grpc -> /opt/apollo/neo/packages/3rd-grpc/latest/src)

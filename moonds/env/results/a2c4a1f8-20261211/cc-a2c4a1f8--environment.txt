@@ -1,0 +1,5 @@
+measured without docker (cyber_baseline.sh rootfs), differences from Apollo's dev container:
+- image registry.baidubce.com/apolloauto/apollo:dev-x86_64-18.04-20240620_1444 sha256:035c8f90a88ead4b04f711bd9d80fccaa44aff9873abba522a264f52f6401f43 unpacked, run by proot 5.1.0 (ptrace), not docker
+- /dev/shm: a directory on disk (/root/cyber_baseline/shm), not dev_start.sh's 2G tmpfs (pod /dev/shm is 64M and cannot be resized)
+- bazel --spawn_strategy=local (written to /apollo/.custom.bazelrc by test): linux-sandbox needs mount
+- network: the pod's own (dev_start.sh uses --net host too)
