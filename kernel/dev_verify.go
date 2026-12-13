@@ -712,9 +712,18 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 			files := kernelFiles(ws, unitID, own, gi.Kernels, launchedNames(res.Test.Launches))
 			// what it takes is logged: 12/12 p67ab651d04's test.sh ended at 16:56:03 and its
 			// verdict came at 17:31:30, u4decb4e657's at 10:34:54 and 11:25:06, nothing between
-			unchecked, inconclusive, mt := resultUncheckedTimed(ws, build, test, env, files, buildTimeout, testTimeout)
-			if mt.copies > 0 {
-				log.Printf(mutationTimesFmt, unitID, test, mt.copies, mt.parallel, mt.build.Round(time.Second), mt.test.Round(time.Second))
+			key := mutationKey(ws, append(append([]string(nil), changed...), build, test), files)
+			var unchecked, inconclusive []string
+			if prev, ok := mutationReused(unitID, key); ok {
+				unchecked, inconclusive = prev.unchecked, prev.inconclusive
+				log.Printf(mutationReusedFmt, unitID, prev.at.Format("15:04:05"))
+			} else {
+				var mt mutationTimes
+				unchecked, inconclusive, mt = resultUncheckedTimed(ws, build, test, env, files, buildTimeout, testTimeout)
+				if mt.copies > 0 {
+					log.Printf(mutationTimesFmt, unitID, test, mt.copies, mt.parallel, mt.build.Round(time.Second), mt.test.Round(time.Second))
+				}
+				noteMutation(unitID, key, unchecked, inconclusive, time.Now())
 			}
 			if len(inconclusive) > 0 {
 				log.Printf("dev_verify: unit %s: whether its test checks %s could not be measured", unitID, strings.Join(inconclusive, ", "))
