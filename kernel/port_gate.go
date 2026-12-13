@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -306,11 +307,24 @@ func scriptsReadingPortMap(ws, unitID string) []string {
 		if err != nil {
 			continue
 		}
-		if len(portMapLines(string(b), unitID)) > 0 {
-			out = append(out, path.Join(path.Dir(build), e.Name()))
+		if lines := portMapLines(string(b), unitID); len(lines) > 0 {
+			// with the lines that name it: 12/12 u8d6745405d's conversation grep'd its scripts
+			// for the port map three times, told only that build.sh read it
+			out = append(out, fmt.Sprintf(portScriptLinesFmt, path.Join(path.Dir(build), e.Name()), joinInts(lines)))
 		}
 	}
 	return out
+}
+
+// %[1]s the file, %[2]s its lines naming the port map
+const portScriptLinesFmt = "%[1]s (line %[2]s)"
+
+func joinInts(ns []int) string {
+	parts := make([]string, len(ns))
+	for i, n := range ns {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // portMapLines: the numbers of the lines of a script that name a port map outside a comment —
