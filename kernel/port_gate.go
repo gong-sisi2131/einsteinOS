@@ -306,11 +306,42 @@ func scriptsReadingPortMap(ws, unitID string) []string {
 		if err != nil {
 			continue
 		}
-		if s := string(b); strings.Contains(s, ".einsteinOS/port") || strings.Contains(s, unitID+".tsv") {
+		if len(portMapLines(string(b), unitID)) > 0 {
 			out = append(out, path.Join(path.Dir(build), e.Name()))
 		}
 	}
 	return out
+}
+
+// portMapLines: the numbers of the lines of a script that name a port map outside a comment —
+// a line whose first word is #, or what follows a # after a blank, says nothing the script does.
+// 12/12 u8d6745405d's build.sh named .einsteinOS/port/u8d6745405d.tsv on line 4 alone, in its
+// heading comment; port_count_in_script held it from 11:33:17 on, the conversation grep'd its
+// scripts and was told three times nothing had changed, and the unit's third attempt failed on
+// it at 21:37:06.
+func portMapLines(script, unitID string) []int {
+	var out []int
+	for i, l := range strings.Split(script, "\n") {
+		if code := scriptCode(l); strings.Contains(code, ".einsteinOS/port") || strings.Contains(code, unitID+".tsv") {
+			out = append(out, i+1)
+		}
+	}
+	return out
+}
+
+// scriptCode: a shell or python line without its comment — none when the line starts with #
+// (a #! line too), else what precedes the first # that follows a blank.
+func scriptCode(line string) string {
+	t := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(t, "#") {
+		return ""
+	}
+	for i := 1; i < len(line); i++ {
+		if line[i] == '#' && (line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
 }
 
 // unitPortScripts: scriptsReadingPortMap for a unit the kernel measures a port of; the
