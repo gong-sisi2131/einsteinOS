@@ -354,3 +354,18 @@ func TestTheBelowBestTextSaysHowEachRateWasMeasured(t *testing.T) {
 		}
 	}
 }
+
+// 12/14 18:00:09 and 18:00:42 one build ran at 2.857 and 3.019 tok/s.
+func TestTheSameBuildsRunsAreSaidWithHowFarApart(t *testing.T) {
+	keep := e2eAgreedDir
+	d := t.TempDir()
+	e2eAgreedDir = func() string { return d }
+	defer func() { e2eAgreedDir = keep }()
+	unit := "uintegrationlife03"
+	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, time.Date(2026, 12, 14, 8, 36, 52, 0, time.UTC), 3.31)
+	br := EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: 3.019, Unit: "tok/s", Better: "higher"}}}
+	_, _, text, _ := evalAgainstBest(unit, br, 2.857)
+	if !strings.Contains(text, "(the build's runs in this verification: 3.019, 2.857 tok/s, the fastest compared, 5.4% apart)") {
+		t.Fatalf("%q", text)
+	}
+}

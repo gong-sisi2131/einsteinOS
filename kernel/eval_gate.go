@@ -26,8 +26,10 @@ const (
 	evalSourceBestFmt = "the unit's fastest end-to-end run whose tokens were the implementation's, at the verification of %[1]s"
 	// %[1]q the label, %[2]g the port, %[3]s the unit, %[4]s when the kept run was, %[5]g its rate, %[6]g the share
 	// %[1]s each run's rate of the build
-	gateEvalBelowBestRunsFmt = " (the build's runs in this verification: %[1]s tok/s, the fastest compared)"
-	gateEvalBelowBestFmt     = "integration_below_best: %[1]q: the port %[2]g %[3]s, the unit's fastest run whose tokens were the implementation's (the verification of %[4]s) %[5]g %[3]s — more than %[6]g%% slower"
+	gateEvalBelowBestRunsFmt = " (the build's runs in this verification: %[1]s tok/s, the fastest compared%[2]s)"
+	// %[1].1f how far apart the same build's runs are (%)
+	gateEvalBelowBestSpreadFmt = ", %.1[1]f%% apart"
+	gateEvalBelowBestFmt       = "integration_below_best: %[1]q: the port %[2]g %[3]s, the unit's fastest run whose tokens were the implementation's (the verification of %[4]s) %[5]g %[3]s — more than %[6]g%% slower"
 )
 
 // evalAgainstBest: when nothing else was compared, the end-to-end run's rate against the unit's
@@ -59,16 +61,26 @@ func evalAgainstBest(unitID string, br EvalBenchRun, also ...float64) (c EvalCom
 	if len(also) > 0 {
 		runs := []string{fmt.Sprintf("%g", port.Value)}
 		p := *port
+		lo := port.Value
 		for _, v := range also {
 			runs = append(runs, fmt.Sprintf("%g", v))
 			if v > p.Value {
 				p.Value = v
 			}
+			if v < lo {
+				lo = v
+			}
 		}
 		port = &p
+		// how far apart the same build's runs are: 12/14 18:00:09 and 18:00:42 one build ran at
+		// 2.857 and 3.019 tok/s, 5.4% apart, and the text gave the two numbers alone
+		spread := ""
+		if p.Value > 0 && lo < p.Value {
+			spread = fmt.Sprintf(gateEvalBelowBestSpreadFmt, (p.Value-lo)/p.Value*100)
+		}
 		defer func() {
 			if text != "" {
-				text += fmt.Sprintf(gateEvalBelowBestRunsFmt, strings.Join(runs, ", "))
+				text += fmt.Sprintf(gateEvalBelowBestRunsFmt, strings.Join(runs, ", "), spread)
 			}
 		}()
 	}
