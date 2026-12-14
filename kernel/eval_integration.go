@@ -266,6 +266,10 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 			// a closed direction is rejected as measured, its gates not run again
 			k, t := directionClosedGate(rec.E2E.Bench.File, book.Dirs[key])
 			t += sameText + rateRan + book.summary(rec.E2E.ModelBytes)
+			// the closed direction's last measure beside the other units' whose tokens agreed
+			if d := book.Dirs[key]; d.LastMeasured {
+				t += otherAgreedBeside(ws, key, d.Last.Tokens, d.Last.Rate, others)
+			}
 			log.Printf(evalE2EFirstFmt, repo, shortSHA(sha), devE2EScript(unitID), k)
 			log.Printf(evalE2EGateTextFmt, repo, shortSHA(sha), truncStr(t, evalE2EGateTextMax))
 			return k, t
