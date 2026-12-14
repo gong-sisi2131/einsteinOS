@@ -86,3 +86,38 @@ func mkTreeFile(t *testing.T, tree, p, body string) {
 		t.Fatal(err)
 	}
 }
+
+// 12/11 the tree of uintegration01529aaa82b9 whose tokens agreed held its generate_cli.cpp; a tree
+// of another reference commit holding another one is told which files differ.
+func TestOtherTreeIn(t *testing.T) {
+	keep := e2eAgreedDir
+	e2eAgreedDir = func() string { return t.TempDir() }
+	defer func() { e2eAgreedDir = keep }()
+	then := t.TempDir()
+	mkTreeFile(t, then, "src/driver/generate_cli.cpp", "int main(){ model_drive(); }\n")
+	mkTreeFile(t, then, "src/kernels/gdn.cu", "__global__ void gdn(){}\n")
+	mkTreeFile(t, then, "build.sh", "nvcc\n")
+	files, err := snapshotTree(then)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := "uintegrationtestother01"
+	at := time.Date(2026, 12, 11, 8, 55, 17, 0, time.UTC)
+	noteE2EAgreedTree(unit, files, at, 5.57)
+	noteE2EAgreedPark(unit, "einsteinOS/dev-c880662efd-wip-"+unit+"-best", "e63e1d99a8bc0000", at)
+	now := t.TempDir()
+	mkTreeFile(t, now, "src/driver/generate_cli.cpp", "int main(){ synthetic_drive(); }\n")
+	mkTreeFile(t, now, "build.sh", "nvcc\n")
+	got := otherTreeIn(now, unit)
+	for _, w := range []string{"kept 12/11 08:55:17, pushed to einsteinOS/dev-c880662efd-wip-" + unit + "-best as e63e1d99", "1 of its 3 file(s) differ in this unit's tree, 1 are not in it", "src/driver/generate_cli.cpp: differs", "src/kernels/gdn.cu: not in this unit's tree"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("lacks %q:\n%s", w, got)
+		}
+	}
+	if strings.Index(got, "generate_cli.cpp: differs") > strings.Index(got, "gdn.cu: not in") {
+		t.Errorf("differing files come first:\n%s", got)
+	}
+	if otherTreeIn(now, "uintegrationnonekept") != "" {
+		t.Error("no kept tree, nothing")
+	}
+}

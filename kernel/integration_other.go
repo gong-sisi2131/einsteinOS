@@ -94,6 +94,7 @@ func otherAgreedBlock(others []otherAgreed, tree string) string {
 	for _, o := range others {
 		b.WriteString(otherAgreedLine(o))
 		b.WriteString(otherProgramsIn(tree, o.Key))
+		b.WriteString(otherTreeIn(tree, o.Unit))
 	}
 	return b.String()
 }
@@ -188,4 +189,65 @@ func namesWord(l, w string) bool {
 		}
 		i = s + 1
 	}
+}
+
+const (
+	// %[1]d the files of the other unit's tree whose tokens agreed, %[2]d differing in this tree,
+	// %[3]d absent from it, %[4]s when it was kept, %[5]s where it was pushed (otherTreePushedFmt) or "",
+	// %[6]s the files (otherTreeFilesFmt) or ""
+	otherTreeFmt = "    its tree whose tokens agreed (kept %[4]s%[5]s): %[2]d of its %[1]d file(s) differ in this unit's tree, %[3]d are not in it%[6]s\n"
+	// %[1]s the branch, %[2]s the commit
+	otherTreePushedFmt = ", pushed to %[1]s as %[2]s"
+	// %[1]s the files
+	otherTreeFilesFmt = ":\n%[1]s"
+	otherTreeDiffers  = "      %[1]s: differs"
+	otherTreeAbsent   = "      %[1]s: not in this unit's tree"
+)
+
+// otherTreeIn: how this unit's tree (tree) stands to the other unit's tree whose tokens agreed, as
+// e2e_agreed_tree.go kept it ("" when it kept none for that unit, or the tree is not read). The
+// files differing are given before those absent, at most e2eAgreedShownMax. 12/11 08:21:45 the
+// tree of uintegration01529aaa82b9 whose tokens agreed held src/driver/generate_cli.cpp as its
+// conversation wrote it at 07:38:49; 12/13 22:11:33 the driver part of uintegration6801c77ff6f7
+// was started to load the model "through the model backend instead of the synthetic backend".
+func otherTreeIn(tree, unitID string) string {
+	t, ok := e2eAgreedTreeOf(unitID)
+	if !ok || tree == "" {
+		return ""
+	}
+	now, err := snapshotTree(tree)
+	if err != nil {
+		return ""
+	}
+	var differs, absent []string
+	for f, d := range t.Files {
+		c, has := now[f]
+		switch {
+		case !has:
+			absent = append(absent, f)
+		case c != d:
+			differs = append(differs, f)
+		}
+	}
+	sort.Strings(differs)
+	sort.Strings(absent)
+	var shown []string
+	for _, f := range differs {
+		shown = append(shown, fmt.Sprintf(otherTreeDiffers, f))
+	}
+	for _, f := range absent {
+		shown = append(shown, fmt.Sprintf(otherTreeAbsent, f))
+	}
+	if n := len(shown); n > e2eAgreedShownMax {
+		shown = append(shown[:e2eAgreedShownMax], fmt.Sprintf("      (+%d more)", n-e2eAgreedShownMax))
+	}
+	files := ""
+	if len(shown) > 0 {
+		files = fmt.Sprintf(otherTreeFilesFmt, strings.Join(shown, "\n"))
+	}
+	pushed := ""
+	if p, ok := e2eAgreedParkOf(unitID); ok && p.SHA != "" {
+		pushed = fmt.Sprintf(otherTreePushedFmt, p.Branch, shortSHA(p.SHA))
+	}
+	return fmt.Sprintf(otherTreeFmt, len(t.Files), len(differs), len(absent), t.At.UTC().Format("01/02 15:04:05"), pushed, files)
 }
