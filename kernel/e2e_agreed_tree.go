@@ -25,6 +25,44 @@ type e2eAgreedTree struct {
 	At    time.Time
 	Files map[string]string // path → sha256 of its contents, every file of the mirror (wholeTreeOf)
 	Rate  float64           // the tok/s the kernel measured for that verification's run
+	// RateLife: the seconds Rate was measured over when over its runner's life (EvalBenchRun.RateLife)
+	RateLife float64 `json:",omitempty"`
+	// Runs: the unit's runs whose tokens agreed, the kept one's and the slower ones, newest last
+	Runs []e2eAgreedRun `json:",omitempty"`
+}
+
+// e2eAgreedRun: a run whose tokens agreed — when, its rate, and the seconds of its runner's life the
+// rate was measured over (0: between token lines). 12/14 the integration unit's runs whose tokens
+// agreed measured 3.31 tok/s at 08:36:52 and 2.84 to 3.22 from 15:40 to 18:00, each over its
+// runner's life, and none but the fastest was kept.
+type e2eAgreedRun struct {
+	At   time.Time
+	Rate float64
+	Life float64 `json:",omitempty"`
+}
+
+// e2eAgreedRunsKept: how many of a unit's runs whose tokens agreed are kept, the newest.
+const e2eAgreedRunsKept = 32
+
+// noteE2EAgreedRun keeps a run whose tokens agreed among the unit's, and the seconds the kept
+// tree's rate was measured over when the run is the kept tree's; nothing before a tree is kept.
+func noteE2EAgreedRun(unitID string, at time.Time, rate, life float64) {
+	e2eAgreedMu.Lock()
+	defer e2eAgreedMu.Unlock()
+	e2eAgreedLoadLocked(unitID)
+	t, had := e2eAgreedBy[unitID]
+	if !had {
+		return
+	}
+	t.Runs = append(t.Runs, e2eAgreedRun{At: at, Rate: rate, Life: life})
+	if n := len(t.Runs); n > e2eAgreedRunsKept {
+		t.Runs = append([]e2eAgreedRun(nil), t.Runs[n-e2eAgreedRunsKept:]...)
+	}
+	if t.At.Equal(at) {
+		t.RateLife = life
+	}
+	e2eAgreedBy[unitID] = t
+	e2eAgreedWriteLocked(unitID)
 }
 
 var (
@@ -68,7 +106,8 @@ func noteE2EAgreedTree(unitID string, files map[string]string, at time.Time, rat
 	for f, c := range files {
 		kept[f] = c
 	}
-	e2eAgreedBy[unitID] = e2eAgreedTree{At: at, Files: kept, Rate: rate}
+	// the runs whose tokens agreed stay with the tree that replaces the kept one
+	e2eAgreedBy[unitID] = e2eAgreedTree{At: at, Files: kept, Rate: rate, Runs: e2eAgreedBy[unitID].Runs}
 	// where an earlier tree was parked is that tree's, not this one's
 	delete(e2eAgreedParkBy, unitID)
 	e2eAgreedWriteLocked(unitID)

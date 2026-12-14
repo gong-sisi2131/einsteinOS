@@ -45,6 +45,8 @@ type e2eMeasure struct {
 	// when it measured none. 12/09 15:57:48 and 12/10 01:56:26 the runs' tokens agreed at 5.28 and
 	// 1.88 tok/s, and what was kept of either held no rate to tell them apart by
 	Rate float64 `json:",omitempty"`
+	// RateLife: the seconds Rate was measured over its runner's life (EvalBenchRun.RateLife)
+	RateLife float64 `json:",omitempty"`
 }
 
 var (
@@ -56,7 +58,7 @@ var (
 // and the judge's values it left (evalTokensAgreed, evalJudgeModules, evalJudgeHidden) are br's;
 // otherwise only the kernels are kept.
 func noteE2EMeasure(unitID string, br EvalBenchRun, judged bool, at time.Time) {
-	m := e2eMeasure{At: at, Kernels: map[string]bool{}, Generated: len(br.GeneratedIDs), Modules: map[string]e2eModule{}, Pos: -1, Rate: e2eRateOf(br)}
+	m := e2eMeasure{At: at, Kernels: map[string]bool{}, Generated: len(br.GeneratedIDs), Modules: map[string]e2eModule{}, Pos: -1, Rate: e2eRateOf(br), RateLife: br.RateLife}
 	// the kernels the runner launched, whose tokens are judged — not another process of the
 	// run's: 12/11 the integration unit's e2e.sh ran build/pfexp_smoke, build/e2e_all_check and
 	// three more after generate_cli, each "|| true", "so the kernel tracker counts", launching

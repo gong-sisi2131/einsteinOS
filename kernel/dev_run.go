@@ -729,7 +729,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			// the tree whose tokens agreed, and what differs from it now (e2e_agreed_tree.go)
 			whole := wholeTreeOf(base, tree.files)
 			if m, had := e2eMeasureOf(unit.ID); had && m.TokensAgree && !m.At.Before(startedAt) {
-				if !noteE2EAgreedTree(unit.ID, whole, startedAt, m.Rate) {
+				keptNow := noteE2EAgreedTree(unit.ID, whole, startedAt, m.Rate)
+				noteE2EAgreedRun(unit.ID, startedAt, m.Rate, m.RateLife)
+				if !keptNow {
 					if t, ok := e2eAgreedTreeOf(unit.ID); ok {
 						log.Printf(e2eAgreedSlowerLogFmt, r.repo, unit.ID, m.Rate, t.At.Format("15:04:05"), t.Rate)
 					}

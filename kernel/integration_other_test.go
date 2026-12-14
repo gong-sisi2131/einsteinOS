@@ -267,3 +267,38 @@ func TestOtherAgreedListRegistered(t *testing.T) {
 		t.Fatal("none given, none")
 	}
 }
+
+// 12/14 08:36:52 3.31 tok/s kept; 15:40 to 18:00 2.84 to 3.22, each over its runner's life.
+func TestTheRunsWhoseTokensAgreedAreKept(t *testing.T) {
+	keep := e2eAgreedDir
+	d := t.TempDir()
+	e2eAgreedDir = func() string { return d }
+	defer func() { e2eAgreedDir = keep }()
+	unit := "uintegrationruns01"
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+	noteE2EAgreedRun(unit, at(8, 0, 0), 1, 20) // no tree kept yet: nothing
+	if noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(8, 36, 52), 3.31) {
+		noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0)
+	}
+	if noteE2EAgreedTree(unit, map[string]string{"a": "2"}, at(15, 40, 4), 3.16) {
+		t.Fatal("a slower run replaced the kept tree")
+	}
+	noteE2EAgreedRun(unit, at(15, 40, 4), 3.16, 20.2)
+	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4)
+	tr, _ := e2eAgreedTreeOf(unit)
+	if tr.Rate != 3.31 || tr.RateLife != 21.0 || len(tr.Runs) != 3 || tr.Runs[2].Rate != 2.86 || tr.Runs[2].Life != 22.4 {
+		t.Fatalf("%+v", tr)
+	}
+	e2eAgreedMu.Lock()
+	delete(e2eAgreedBy, unit)
+	delete(e2eAgreedLoaded, unit)
+	e2eAgreedMu.Unlock()
+	if tr, _ := e2eAgreedTreeOf(unit); len(tr.Runs) != 3 || tr.RateLife != 21.0 {
+		t.Fatalf("read back after a restart: %+v", tr)
+	}
+	if noteE2EAgreedTree(unit, map[string]string{"a": "3"}, at(18, 0, 0), 3.5) {
+		if tr, _ := e2eAgreedTreeOf(unit); len(tr.Runs) != 3 {
+			t.Fatalf("the runs go with the faster tree: %+v", tr.Runs)
+		}
+	}
+}
