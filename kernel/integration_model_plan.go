@@ -282,6 +282,10 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	}
 	// where the port's tree stands is the unit's to know too, not the planner's alone
 	p.Inventory = measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed + theoryModelConstants(string(theory), ms) + moduleReadsBlock(modReads)
+	// and what another reference commit's integration unit ran to the implementation's tokens:
+	// 12/13 19:41:54 uintegration6801c77ff6f7's conversation wrote in its e2e.sh that the tree had
+	// no real-model backend, build/generate_cli having agreed at 5.57 tok/s in uintegration01529aaa82b9
+	p.Inventory += otherAgreedBlock(others, tree)
 	// the text path's groups no part started names (model_path.go)
 	if u := unclaimedPathGroups(ms, p.Parts); len(u) > 0 && len(p.Parts) > 0 {
 		log.Printf(integrationUnclaimedLogFmt, unit.ID, len(u), len(p.Parts), strings.Join(u, " "))
