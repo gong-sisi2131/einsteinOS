@@ -265,3 +265,23 @@ func TestTwoRepositoriesWrittenTogetherAreReadAsTwo(t *testing.T) {
 		t.Fatalf("a path after the name is not a second repository: %v", got)
 	}
 }
+
+// 12/14 12:38:55 a clone killed after 2m directly: the machine's proxy is tried after it.
+func TestTheEvalCloneTriesTheProxyAfterTheDirectRoute(t *testing.T) {
+	t.Setenv("ALL_PROXY", "socks5://127.0.0.1:9")
+	keep := evalCloneTimeout
+	evalCloneTimeout = 5 * time.Second
+	defer func() { evalCloneTimeout = keep }()
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file") // no network: both routes fail at once
+	err := evalCloneFn("nobody", "nothing", filepath.Join(t.TempDir(), "bare"))
+	if err == nil {
+		t.Fatal("cloned nothing")
+	}
+	for _, w := range []string{"directly: ", "; through socks5h://127.0.0.1:9: "} {
+		if !strings.Contains(err.Error(), w) {
+			t.Fatalf("lacks %q: %v", w, err)
+		}
+	}
+}

@@ -11,6 +11,7 @@ package kernel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -69,14 +70,23 @@ var (
 		if exec.Command("git", "--git-dir", dir, "rev-parse", "HEAD").Run() == nil {
 			return nil
 		}
-		os.RemoveAll(dir)
-		out, err := runKillingGroup(evalCloneTimeout, "git", "clone", "--bare", "--filter=blob:none",
-			fmt.Sprintf("https://github.com/%s/%s.git", owner, name), dir)
-		if err != nil {
+		// each route the reference's fetches are tried on, directly then through the machine's
+		// proxy (ref_proxy.go): 12/14 12:38:55 and 12:42:27 kvcache-ai/ktransformers and
+		// EfficientMoE/MoE-Infinity were killed after 2m cloning directly, and no other route
+		// was tried
+		var whys []string
+		for _, route := range refFetchRoutes() {
 			os.RemoveAll(dir)
-			return fmt.Errorf("%v: %s", err, tailText(out, 200))
+			args := append(refProxyArgs(route), "clone", "--bare", "--filter=blob:none",
+				fmt.Sprintf("https://github.com/%s/%s.git", owner, name), dir)
+			out, err := runKillingGroup(evalCloneTimeout, "git", args...)
+			if err == nil {
+				return nil
+			}
+			whys = append(whys, fmt.Sprintf("%s: %v: %s", refRouteName(route), err, tailText(out, 200)))
 		}
-		return nil
+		os.RemoveAll(dir)
+		return errors.New(strings.Join(whys, "; "))
 	}
 	evalTaskMu sync.Mutex
 	evalTask   string // the task ref_discover was given (PRSetup)
