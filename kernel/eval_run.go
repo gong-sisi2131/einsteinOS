@@ -65,6 +65,11 @@ type EvalBenchRun struct {
 	RateWhy string   `json:"rate_why,omitempty"`
 	// RateHow: over what time the kernel's rate was measured (eval_e2e_rate.go)
 	RateHow string `json:"rate_how,omitempty"`
+	// RateLife: the seconds the runner's process was seen running when the rate was measured over
+	// them, the loading of the model among them — no two token lines of a kind with a time; 0
+	// when it was measured between token lines. 12/14 the integration unit's runs measured 2.84 to
+	// 3.31 tok/s over 20 to 23 s, 15 s of loading among them, the same build 3.02 and 2.86 at 18:00
+	RateLife float64 `json:",omitempty"`
 	// MachineChanged: files and directories of this machine's Python package directories the
 	// run changed (machine_changes.go)
 	MachineChanged []string `json:"machine_changed,omitempty"`

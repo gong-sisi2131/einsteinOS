@@ -219,3 +219,21 @@ func e2eRateGate(br EvalBenchRun) (kind, text string) {
 	}
 	return "integration_e2e_unmeasured", fmt.Sprintf(gateE2ERateUnmeasuredFmt, br.Bench.File, why, br.Tail)
 }
+
+// e2eRateLifeSeconds: the seconds e2eMeasureRate measured the rate over when it measured it over
+// the runner's life — no kind of token line written twice with a time — and 0 when between token
+// lines. 12/14 15:40:26 to 18:00:42 the integration unit's rate was measured over 20 to 23 s, the
+// model's 15 s of loading among them, each time.
+func e2eRateLifeSeconds(br EvalBenchRun, perUnit map[string][]string) float64 {
+	r, ok := e2eRunner(br, perUnit)
+	if !ok {
+		return 0
+	}
+	if n, span, _ := e2eTokenSpan(br, r.PID); n > 0 && span > 0 {
+		return 0
+	}
+	if r.Seconds <= 0 {
+		return procWatchTick.Seconds()
+	}
+	return r.Seconds
+}

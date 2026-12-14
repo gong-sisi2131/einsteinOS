@@ -198,3 +198,20 @@ func TestARateWithoutTimedTokenLinesSaysTheLoadingIsInIt(t *testing.T) {
 		t.Fatalf("%q", how)
 	}
 }
+
+// 12/14 15:40 to 18:00 the integration unit's rate was measured over its runner's 20 to 23 s, the
+// model's loading among them: the seconds are kept; a rate between token lines keeps none.
+func TestARateOverTheRunnersLifeKeepsItsSeconds(t *testing.T) {
+	perUnit := map[string][]string{"u1": {"gdn_rec_kernel"}}
+	br := EvalBenchRun{GeneratedIDs: make([]int, 64), Loaders: []E2ELoader{
+		{PID: 2, Exe: "/ws/build/generate_cli", Port: true, Weights: 26, PortKernels: []string{"gdn_rec_kernel"}, Seconds: 22.5},
+	}}
+	if got := e2eRateLifeSeconds(br, perUnit); got != 22.5 {
+		t.Fatalf("over its life: %v", got)
+	}
+	br.TokensBy = map[int][]string{2: {"logits: 1:2", "logits: 3:4", "logits: 5:6"}}
+	br.TokensAt = map[int][]int64{2: {1e9, 2e9, 3e9}}
+	if got := e2eRateLifeSeconds(br, perUnit); got != 0 {
+		t.Fatalf("between token lines: %v", got)
+	}
+}
