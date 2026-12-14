@@ -228,8 +228,10 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 		}
 		// the run's direction, as its processes measured it (eval_direction.go)
 		var book *DirectionBook
+		var others []otherAgreed
 		if dir, err := evalStateDir(devRepo); err == nil {
 			book = loadDirections(dir, unitID)
+			others = otherAgreedDirections(dir, unitID)
 		}
 		rateRan := e2eRateCounterpartText(ws, integrationRatePrograms(unitID), rec.E2E, lastUnitBuild(unitID))
 		perUnit := e2eUsedPortKernels(ws, unitID)
@@ -294,6 +296,10 @@ func evalIntegration(pid int64, repo, sha, devRepo, unitID string, benches []Eva
 			}
 			if k != "" {
 				t += book.summary(rec.E2E.ModelBytes) // the conversation and the next attempt are told
+				if beside := otherAgreedBeside(ws, key, m.Tokens, m.Rate, others); beside != "" {
+					log.Printf(otherBesideLogFmt, repo, shortSHA(sha), unitID, strings.TrimSpace(fmt.Sprintf(otherBesideRunFmt, key, m.Tokens, m.Rate)), otherAgreedLog(others))
+					t += beside
+				}
 			}
 		}
 		if k != "" {

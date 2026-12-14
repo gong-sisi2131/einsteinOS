@@ -277,3 +277,30 @@ func otherAgreedOf(unitID string) string {
 	defer otherAgreedMu.Unlock()
 	return otherAgreedFor[unitID]
 }
+
+const (
+	otherBesideHead = "\n[THIS RUN BESIDE THE INTEGRATION UNITS OF OTHER REFERENCE COMMITS WHOSE END-TO-END RUNS GENERATED THE IMPLEMENTATION'S TOKENS — measured]\n"
+	// %[1]s this run's direction, %[2]d its tokens agreeing, %[3].2f its rate
+	otherBesideRunFmt = "  this run: %[1]s — %[2]d generated token(s) agreed, at %.2[3]f tok/s\n"
+	// %[1]s the repo, %[2]s the commit, %[3]s the unit, %[4]s this run's line, %[5]s the others'
+	otherBesideLogFmt = "eval: %[1]s %[2]s: unit %[3]s: %[4]s; beside %[5]s"
+)
+
+// otherAgreedBeside: an evaluated run's direction, tokens agreeing and rate, with the other units'
+// directions whose tokens agreed and how their programs stand in the run's tree ws ("" when none).
+// 12/13 20:17:55 and 20:32:53 uintegration6801c77ff6f7's build/generate_model took in the whole
+// model, no token agreeing, at 0.33 and 0.23 tok/s, and the gate's text sent back gave this unit's
+// directions alone.
+func otherAgreedBeside(ws, key string, tokens int, rate float64, others []otherAgreed) string {
+	if len(others) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(otherBesideHead)
+	fmt.Fprintf(&b, otherBesideRunFmt, key, tokens, rate)
+	for _, o := range others {
+		b.WriteString(otherAgreedLine(o))
+		b.WriteString(otherProgramsIn(ws, o.Key))
+	}
+	return b.String()
+}

@@ -133,3 +133,24 @@ func TestOtherAgreedRegistered(t *testing.T) {
 		t.Fatal("a planner given none leaves the parts none")
 	}
 }
+
+// 12/13 20:17:55 uintegration6801c77ff6f7's build/generate_model: 0 tokens agreeing at 0.33 tok/s.
+func TestOtherAgreedBeside(t *testing.T) {
+	ws := t.TempDir()
+	mkTreeFile(t, ws, ".einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh", "build/generate_model --model /tmp/model --bench\n")
+	others := otherAgreedDirections(writeOtherBooks(t), "uintegration6801c77ff6f7")
+	got := otherAgreedBeside(ws, "build/generate_model [port]", 0, 0.33, others)
+	for _, w := range []string{
+		"  this run: build/generate_model [port] — 0 generated token(s) agreed, at 0.33 tok/s\n",
+		"uintegration01529aaa82b9 (reference commit 01529aaa82b9): build/generate_cli [port]",
+		"7 generated token(s) agreed, at 5.57 tok/s",
+		"build/generate_cli in this unit's tree: built by no build.sh under .einsteinOS/verify; run by no e2e.sh under .einsteinOS/verify",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("lacks %q:\n%s", w, got)
+		}
+	}
+	if otherAgreedBeside(ws, "k", 0, 0, nil) != "" {
+		t.Error("no other unit, nothing")
+	}
+}
