@@ -135,8 +135,16 @@ func otherProgramsIn(tree, key string) string {
 	var b strings.Builder
 	for _, prog := range directionProgramPaths(key) {
 		exe := filepath.Base(prog)
-		built := verifyScriptsNaming(tree, "build.sh", exe)
-		ran := verifyScriptsNaming(tree, "e2e.sh", exe)
+		// a direction named by its runner's source (runnerSource): the executable is the
+		// source's name without its extension, which an e2e.sh runs — 12/14 03:26:11
+		// uintegration01529aaa82b9's direction was src/driver/generate_cli.cpp [port], and
+		// e2e.sh runs build/generate_cli
+		names := []string{exe}
+		if ext := filepath.Ext(exe); ext != "" && sourceExt[ext] {
+			names = append(names, strings.TrimSuffix(exe, ext))
+		}
+		built := verifyScriptsNaming(tree, "build.sh", names...)
+		ran := verifyScriptsNaming(tree, "e2e.sh", names...)
 		bs, rs := otherProgramNotBuilt, otherProgramNotRun
 		if len(built) > 0 {
 			bs = strings.Join(built, ", ")
@@ -149,9 +157,12 @@ func otherProgramsIn(tree, key string) string {
 	return b.String()
 }
 
+// sourceExt: the extensions of a source a program is compiled from.
+var sourceExt = map[string]bool{".cpp": true, ".cc": true, ".cxx": true, ".c": true, ".cu": true}
+
 // verifyScriptsNaming: the tree's .einsteinOS/verify/*/<name> whose lines, a line starting with #
 // aside, name exe as a word.
-func verifyScriptsNaming(tree, name, exe string) []string {
+func verifyScriptsNaming(tree, name string, exes ...string) []string {
 	files, _ := filepath.Glob(filepath.Join(tree, ".einsteinOS", "verify", "*", name))
 	sort.Strings(files)
 	var out []string
@@ -164,7 +175,11 @@ func verifyScriptsNaming(tree, name, exe string) []string {
 			if strings.HasPrefix(strings.TrimSpace(l), "#") {
 				continue
 			}
-			if namesWord(l, exe) {
+			hit := false
+			for _, exe := range exes {
+				hit = hit || namesWord(l, exe)
+			}
+			if hit {
 				rel, _ := filepath.Rel(tree, f)
 				out = append(out, filepath.ToSlash(rel))
 				break

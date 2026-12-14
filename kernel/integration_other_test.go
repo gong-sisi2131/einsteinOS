@@ -180,3 +180,15 @@ func TestE2EAgreedMergedNamesTheDevBranch(t *testing.T) {
 	}
 	noteE2EAgreedMerged("uintegrationnopark", "b") // no park, nothing
 }
+
+// 12/14 03:26:11 the direction kept was src/driver/generate_cli.cpp [port]; e2e.sh runs build/generate_cli.
+func TestOtherProgramsInBySource(t *testing.T) {
+	tree := t.TempDir()
+	mkTreeFile(t, tree, ".einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh", "build/generate_cli --model /tmp/model\n")
+	mkTreeFile(t, tree, ".einsteinOS/verify/uintegration6801c77ff6f7/build.sh", "clang++ -o build/generate_cli src/driver/generate_cli.cpp\n")
+	got := otherProgramsIn(tree, "src/driver/generate_cli.cpp [port]")
+	want := "    src/driver/generate_cli.cpp in this unit's tree: built by .einsteinOS/verify/uintegration6801c77ff6f7/build.sh; run by .einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh\n"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
