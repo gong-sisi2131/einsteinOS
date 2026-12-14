@@ -91,3 +91,18 @@ func quotaSameVerdict(prev *preVerifyResult, o UnitVerifyOutcome, startedAt time
 	}
 	return fmt.Sprintf(quotaSameVerdictFmt, prev.at.Format("15:04:05"), verdictOf(o), w.From.Format("15:04:05"), w.Until.Format("15:04:05"))
 }
+
+// %[1]s when the text was written, %[2]s when the wait began, %[3]s when it ends
+const quotaWrittenInWaitFmt = "\n[THIS TEXT WAS WRITTEN WHILE A CONVERSATION OF THIS PROCESS WAITED FOR ITS ACCOUNT'S QUOTA — measured]\nwritten at %[1]s, in the wait from %[2]s until %[3]s\n"
+
+// quotaWrittenInWait: when a quota wait runs at now, the time the text was written and the wait
+// ("" otherwise) — the conversation reads it once the wait is over. 12/14 09:27:24 the
+// verification's text was written with a conversation of uintegration6801c77ff6f7 waiting for its
+// account's quota until 09:31, and nothing in it said when it had been written.
+func quotaWrittenInWait(now time.Time) string {
+	w, ok := quotaWaitOver(now, now)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(quotaWrittenInWaitFmt, now.Format("15:04:05"), w.From.Format("15:04:05"), w.Until.Format("15:04:05"))
+}

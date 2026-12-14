@@ -59,3 +59,23 @@ func TestTheSameVerdictOverAQuotaWaitIsSaid(t *testing.T) {
 		t.Fatal("the wait over before this start: nothing")
 	}
 }
+
+// 12/14 09:27:24 the text was written in a wait until 09:31.
+func TestATextWrittenInAQuotaWaitSaysSo(t *testing.T) {
+	quotaWaitMu.Lock()
+	keep := quotaWaits
+	quotaWaits = nil
+	quotaWaitMu.Unlock()
+	defer func() { quotaWaitMu.Lock(); quotaWaits = keep; quotaWaitMu.Unlock() }()
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+	if quotaWrittenInWait(at(9, 27, 24)) != "" {
+		t.Fatal("no wait: nothing")
+	}
+	NoteQuotaWait(at(8, 43, 23), 47*time.Minute+37*time.Second)
+	if got := quotaWrittenInWait(at(9, 27, 24)); !strings.Contains(got, "written at 09:27:24, in the wait from 08:43:23 until 09:31:00") {
+		t.Fatalf("%q", got)
+	}
+	if quotaWrittenInWait(at(9, 31, 1)) != "" {
+		t.Fatal("after the wait: nothing")
+	}
+}

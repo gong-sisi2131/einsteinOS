@@ -874,7 +874,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			if callsGone != "" {
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(callsGone), "\n", "; "))
 			}
-			report := preVerifyReport(o) + sameOverWait + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
+			report := preVerifyReport(o) + quotaWrittenInWait(time.Now()) + sameOverWait + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
 			if o.Result.Compile != "fail" {
 				compileRepeatReset(unit.ID)
 			}
