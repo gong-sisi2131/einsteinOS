@@ -47,11 +47,27 @@ const (
 	refPathKernelsAmongFmt = "%[1]s are reference kernels those rows name"
 	refPathKernelsNone     = "none is a reference kernel those rows name"
 	refPathRowsShown       = 4
+	// %[1]s whose the port's file is in the unit's mirror
+	refPathWhoseFmt = "; the port's file there is %[1]s"
 )
+
+// mirrorWhoseOf: whose f is in unitID's mirror ("" when the unit has no mirror). 12/14 08:42:30
+// src/kernels/cuda/moe_expert.cu was written by the attention part, conversation d5b06566.
+func mirrorWhoseOf(unitID, f string) string {
+	mirrorUnitsMu.Lock()
+	u := mirrorUnits[unitID]
+	mirrorUnitsMu.Unlock()
+	if u == nil {
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.whose(f)
+}
 
 // refPathRowsText: for each held file at the path of a reference file other units port from, how
 // many rows port from it, a few of them, and which of its held kernels are reference names they give.
-func refPathRowsText(rows map[string][]string, held map[string][]string, files []string) string {
+func refPathRowsText(unitID string, rows map[string][]string, held map[string][]string, files []string) string {
 	var b strings.Builder
 	for _, f := range files {
 		rs := rows[f]
@@ -79,6 +95,9 @@ func refPathRowsText(rows map[string][]string, held map[string][]string, files [
 			k = fmt.Sprintf(refPathKernelsAmongFmt, strings.Join(among, " "))
 		}
 		fmt.Fprintf(&b, refPathRowsFmt, f, len(rs), strings.Join(shown, "; "), k)
+		if w := mirrorWhoseOf(unitID, f); w != "" {
+			fmt.Fprintf(&b, refPathWhoseFmt, w)
+		}
 	}
 	return b.String()
 }

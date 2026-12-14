@@ -326,7 +326,7 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 			if in.RowKernels != nil {
 				// a held file at the path of a reference file other units port from
 				// (ref_path_rows.go)
-				t += refPathRowsText(in.RefFileRows, held, files)
+				t += refPathRowsText(in.UnitID, in.RefFileRows, held, files)
 			}
 			if into, _ := refusedRowsIntoHeld(in.PortFilesRefused, files); len(into) > 0 {
 				if noPath {
