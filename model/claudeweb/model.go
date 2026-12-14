@@ -837,6 +837,8 @@ rounds:
 					m.effort = other
 					m.mu.Unlock()
 					webReq.Effort = other // only the effort: thinking stays as the client sends it
+					// the kernel sets the wait beside its verifications (quota_wait.go)
+					kernel.NoteQuotaWait(time.Now(), wait)
 					rateLimitSleep(wait)
 					continue
 				} else {
@@ -844,6 +846,8 @@ rounds:
 					wait := time.Until(curReady)
 					log.Printf("claudeweb: rate limit on effort=%s, waiting %v", curEffort, wait.Truncate(time.Second))
 					m.mu.Unlock()
+					// the kernel sets the wait beside its verifications (quota_wait.go)
+					kernel.NoteQuotaWait(time.Now(), wait)
 					rateLimitSleep(wait)
 					continue
 				}
