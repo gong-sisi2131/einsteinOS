@@ -116,12 +116,14 @@ func e2eAgreedLoadLocked(unitID string) {
 	if _, had := e2eAgreedBy[unitID]; had {
 		return
 	}
-	d := e2eAgreedDir()
-	if d == "" {
-		return
+	var b []byte
+	if d := e2eAgreedDir(); d != "" {
+		b, _ = os.ReadFile(filepath.Join(d, unitID+".json"))
 	}
-	b, err := os.ReadFile(filepath.Join(d, unitID+".json"))
-	if err != nil {
+	if len(b) == 0 {
+		b = readE2EAgreedState(e2eAgreedStateDir(), unitID)
+	}
+	if len(b) == 0 {
 		return
 	}
 	var k e2eAgreedKept
@@ -428,4 +430,37 @@ func writeE2EAgreedState(dir, unitID string, b []byte) error {
 		return err
 	}
 	return os.WriteFile(p, b, 0o644)
+}
+
+// e2eAgreedStateDir: the directory the state branch was last checked out in (evalStateDir), where
+// a unit's record is read from when the crash directory holds none — a machine other than the
+// one the tokens agreed on. 12/14 a2c4a1f8 began with no e2e_agreed directory.
+var e2eAgreedStateDir = func() string {
+	e2eStateDirMu.Lock()
+	defer e2eStateDirMu.Unlock()
+	return e2eStateDirLast
+}
+
+var (
+	e2eStateDirMu   sync.Mutex
+	e2eStateDirLast string
+)
+
+func noteE2EStateDir(dir string) {
+	e2eStateDirMu.Lock()
+	e2eStateDirLast = dir
+	e2eStateDirMu.Unlock()
+}
+
+// readE2EAgreedState: the unit's record as the state branch holds it in dir, read from the branch
+// and not the files checked out — the directory is checked out on other branches too.
+func readE2EAgreedState(dir, unitID string) []byte {
+	if dir == "" {
+		return nil
+	}
+	out, err := exec.Command("git", "-C", dir, "show", devStateBranch+":"+filepath.ToSlash(e2eAgreedStatePath(unitID))).Output()
+	if err != nil {
+		return nil
+	}
+	return out
 }

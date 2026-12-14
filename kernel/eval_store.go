@@ -163,6 +163,7 @@ func evalStateDir(devRepo string) (string, error) {
 	if err := gitUseBranchFromRemote(dir, devStateBranch, devNewBranchBase(devRepo)); err != nil {
 		return "", err
 	}
+	noteE2EStateDir(dir) // where a tree whose tokens agreed is read back from (e2e_agreed_tree.go)
 	return dir, nil
 }
 

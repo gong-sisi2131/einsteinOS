@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -202,5 +203,39 @@ func TestWriteE2EAgreedState(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(dir, ".einsteinOS", "eval", "e2e_agreed", "uintegration01529aaa82b9.json"))
 	if err != nil || string(b) != `{"Tree":{}}` {
 		t.Fatalf("got %q %v", b, err)
+	}
+}
+
+// 12/14 a2c4a1f8: no crash-dir record; the state branch's is read back.
+func TestE2EAgreedReadFromStateBranch(t *testing.T) {
+	keepDir, keepState := e2eAgreedDir, e2eAgreedStateDir
+	empty := t.TempDir()
+	repo := t.TempDir()
+	e2eAgreedDir = func() string { return empty }
+	e2eAgreedStateDir = func() string { return repo }
+	defer func() { e2eAgreedDir, e2eAgreedStateDir = keepDir, keepState }()
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", devStateBranch)
+	unit := "uintegrationtestst01"
+	rec := `{"Tree":{"At":"2026-12-11T08:55:17Z","Files":{"src/driver/generate_cli.cpp":"ab"},"Rate":5.57},"Park":{"Branch":"einsteinOS/dev-c880662efd","SHA":"e63e1d99a8bc","At":"2026-12-11T08:55:17Z"}}`
+	if err := writeE2EAgreedState(repo, unit, []byte(rec)); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "s")
+	git("checkout", "-q", "-b", "other")
+	os.RemoveAll(filepath.Join(repo, ".einsteinOS"))
+	tr, ok := e2eAgreedTreeOf(unit)
+	if !ok || tr.Rate != 5.57 || tr.Files["src/driver/generate_cli.cpp"] != "ab" {
+		t.Fatalf("got %+v %v", tr, ok)
+	}
+	if p, ok := e2eAgreedParkOf(unit); !ok || p.Branch != "einsteinOS/dev-c880662efd" {
+		t.Fatalf("park %+v", p)
 	}
 }
