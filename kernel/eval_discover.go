@@ -182,12 +182,14 @@ func evalDiscover(task string, exclude []string, accept func(repo string) (bool,
 				why = evalNotTakenNamedBefore
 			}
 			if why != "" {
+				log.Printf(evalNotTakenLogFmt, key, why)
 				tr.NotTaken = append(tr.NotTaken, key+": "+why)
 				notCompared = append(notCompared, key)
 				continue
 			}
 			skip[strings.ToLower(key)] = true
 			if why, ok := evalNotTakenBefore(key); ok {
+				log.Printf(evalNotTakenLogFmt, key, why+" (measured before in this run)")
 				tr.NotTaken = append(tr.NotTaken, key+": "+why+" (measured before in this run)")
 				failed = append(failed, key)
 				continue
@@ -272,3 +274,8 @@ func evalCloneArgs(route, owner, name, dir string) []string {
 	return append(refProxyArgs(route), "clone", "--bare", "--filter=blob:none", "--depth", "1",
 		fmt.Sprintf("https://github.com/%s/%s.git", owner, name), dir)
 }
+
+// %[1]s the candidate, %[2]s why it is not taken: the reference, a dev repository, named before in
+// this search or measured before in this run, said as every other candidate not taken is. 12/14
+// 12:42:54 attempt 2 named 4 candidates, and the log said of one of them alone what became of it.
+const evalNotTakenLogFmt = "eval_discover: %[1]s not taken: %[2]s"

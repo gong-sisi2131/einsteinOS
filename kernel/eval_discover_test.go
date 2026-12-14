@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -292,5 +294,20 @@ func TestTheEvalCloneTakesTheLastCommitAlone(t *testing.T) {
 	want := "-c http.proxy=socks5h://127.0.0.1:1080 clone --bare --filter=blob:none --depth 1 https://github.com/kvcache-ai/ktransformers.git /tmp/b"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
+// 12/14 12:42:54 attempt 2 named 4 candidates and the log said of one alone what became of it.
+func TestACandidateNamedBeforeIsSaidNotTaken(t *testing.T) {
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	keepAsk, keepClone := evalAskFn, evalCloneFn
+	defer func() { evalAskFn, evalCloneFn = keepAsk, keepClone }()
+	evalAskFn = func(string) (string, error) { return "1. Niko1221/Strata\n", nil }
+	evalCloneFn = func(_, _, _ string) error { return errors.New("not reached") }
+	evalDiscover("task", []string{"Niko1221/Strata"}, func(string) (bool, string) { return false, "" })
+	if !strings.Contains(buf.String(), "eval_discover: Niko1221/Strata not taken: ") {
+		t.Fatalf("%q", buf.String())
 	}
 }
