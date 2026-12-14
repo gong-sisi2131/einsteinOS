@@ -285,3 +285,12 @@ func TestTheEvalCloneTriesTheProxyAfterTheDirectRoute(t *testing.T) {
 		}
 	}
 }
+
+// 12/14 12:38:55 a clone of the whole history killed after 2m: the last commit alone is cloned.
+func TestTheEvalCloneTakesTheLastCommitAlone(t *testing.T) {
+	got := strings.Join(evalCloneArgs("socks5h://127.0.0.1:1080", "kvcache-ai", "ktransformers", "/tmp/b"), " ")
+	want := "-c http.proxy=socks5h://127.0.0.1:1080 clone --bare --filter=blob:none --depth 1 https://github.com/kvcache-ai/ktransformers.git /tmp/b"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}

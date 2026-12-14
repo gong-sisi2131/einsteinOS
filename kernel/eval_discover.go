@@ -77,9 +77,7 @@ var (
 		var whys []string
 		for _, route := range refFetchRoutes() {
 			os.RemoveAll(dir)
-			args := append(refProxyArgs(route), "clone", "--bare", "--filter=blob:none",
-				fmt.Sprintf("https://github.com/%s/%s.git", owner, name), dir)
-			out, err := runKillingGroup(evalCloneTimeout, "git", args...)
+			out, err := runKillingGroup(evalCloneTimeout, "git", evalCloneArgs(route, owner, name, dir)...)
 			if err == nil {
 				return nil
 			}
@@ -263,4 +261,14 @@ type EvalDiscoverTrace struct {
 	Named    []string `json:"named"`               // every owner/name it replied
 	Taken    []string `json:"taken"`               // "<repo>: <why>"
 	NotTaken []string `json:"not_taken"`           // "<repo>: <why>"
+}
+
+// evalCloneArgs: git's arguments cloning owner/name into dir on route — bare, blobless and of the
+// default branch's last commit alone, the evaluation reading HEAD (evalBenchmarks, evalClues,
+// evalRunRepo). 12/14 12:38:55 and 12:42:27 kvcache-ai/ktransformers and EfficientMoE/MoE-Infinity
+// were killed after 2m cloning their whole history, and after them `git ls-remote` of
+// EfficientMoE/MoE-Infinity answered at once, directly, through the proxy and over SSH.
+func evalCloneArgs(route, owner, name, dir string) []string {
+	return append(refProxyArgs(route), "clone", "--bare", "--filter=blob:none", "--depth", "1",
+		fmt.Sprintf("https://github.com/%s/%s.git", owner, name), dir)
 }
