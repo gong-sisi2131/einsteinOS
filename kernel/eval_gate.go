@@ -8,6 +8,7 @@ package kernel
 
 import (
 	"fmt"
+	"log"
 	"strings"
 )
 
@@ -73,12 +74,76 @@ func evalAgainstBest(unitID string, br EvalBenchRun, also ...float64) (c EvalCom
 	}
 	at := t.At.Format("01/02 15:04:05")
 	other := Metric{Label: e2eMeasuredLabel, Value: t.Rate, Unit: port.Unit, Better: "higher"}
-	worse := port.Value < t.Rate*(1-directionRateShare)
+	// a rate over the runner's life: the share its runs whose tokens agreed spread over, when wider
+	share, lifeText := directionRateShare, ""
+	if br.RateLife > 0 {
+		share, lifeText = lifeRateShare(t, br.RateLife)
+	}
+	worse := port.Value < t.Rate*(1-share)
 	c = EvalComparison{Source: fmt.Sprintf(evalSourceBestFmt, at), Port: *port, Other: &other, Worse: worse}
+	if lifeText != "" {
+		log.Printf(evalLifeShareLogFmt, unitID, port.Value, t.Rate, share*100, worse)
+	}
 	if worse {
-		return c, "integration_below_best", fmt.Sprintf(gateEvalBelowBestFmt, port.Label, port.Value, port.Unit, at, t.Rate, directionRateShare*100), true
+		return c, "integration_below_best", fmt.Sprintf(gateEvalBelowBestFmt, port.Label, port.Value, port.Unit, at, t.Rate, share*100), true
 	}
 	return c, "", "", true
+}
+
+const (
+	// %[1].1f this run's seconds, %[2]s the kept run's (lifeKeptFmt) or lifeKeptUnknown, %[3]d runs,
+	// %[4].2f the slowest, %[5].2f the fastest, %[6].1f how far apart (%)
+	lifeRateFmt = "\nthis run's rate was measured over the %.1[1]f s its runner's process was seen running, the loading of the model among them — it wrote no kind of token line twice with a time, so no time between its tokens was measured; the kept run's %[2]s; the unit's %[3]d run(s) whose tokens agreed measured over their runner's life ran %.2[4]f to %.2[5]f tok/s, %.1[6]f%% apart, the share taken as the bound"
+	// %[1].1f the kept run's seconds
+	lifeKeptFmt     = "over its runner's %.1[1]f s"
+	lifeKeptUnknown = "measured as no record of it says"
+	lifeKeptBetween = "between its runner's token lines"
+	// %[1]s the unit, %[2]g this rate, %[3]g the kept, %[4].1f the share (%), %[5]v worse
+	evalLifeShareLogFmt = "eval: unit %[1]s: a rate over its runner's life, %[2]g tok/s against the kept %[3]g, the bound %.1[4]f%% — worse: %[5]v"
+)
+
+// lifeRateShare: for a run whose rate was measured over its runner's life (secs), the share below the
+// kept rate a run may be: the spread of the unit's runs whose tokens agreed measured over their
+// runner's life, (fastest − slowest) / fastest, when two or more are kept and it is wider than
+// directionRateShare; and the text saying so. 12/14 from 15:40 to 18:00 the integration unit's
+// runs whose tokens agreed measured 2.84 to 3.31 tok/s over their runner's 20 to 23 s, 15 s of
+// the model's loading among them, the same build 3.02 and 2.86 within one verification, and each
+// was below the kept 3.31 by more than 2%: integration_below_best seven times.
+func lifeRateShare(t e2eAgreedTree, secs float64) (float64, string) {
+	var lo, hi float64
+	n := 0
+	for _, r := range t.Runs {
+		if r.Life <= 0 || r.Rate <= 0 {
+			continue
+		}
+		if n == 0 || r.Rate < lo {
+			lo = r.Rate
+		}
+		if r.Rate > hi {
+			hi = r.Rate
+		}
+		n++
+	}
+	kept := lifeKeptUnknown
+	switch {
+	case t.RateLife > 0:
+		kept = fmt.Sprintf(lifeKeptFmt, t.RateLife)
+	default:
+		for _, r := range t.Runs {
+			if r.At.Equal(t.At) {
+				kept = lifeKeptBetween // its run is kept, measured over no life
+			}
+		}
+	}
+	share := directionRateShare
+	spread := 0.0
+	if n >= 2 && hi > 0 {
+		spread = (hi - lo) / hi
+		if spread > share {
+			share = spread
+		}
+	}
+	return share, fmt.Sprintf(lifeRateFmt, secs, kept, n, lo, hi, spread*100)
 }
 
 func evalKey(label, unit string) string { return evalLabel(label) + "|" + unit }

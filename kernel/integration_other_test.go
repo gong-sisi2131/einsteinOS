@@ -302,3 +302,31 @@ func TestTheRunsWhoseTokensAgreedAreKept(t *testing.T) {
 		}
 	}
 }
+
+// 12/14 15:40 to 18:00: 2.84 to 3.31 tok/s over the runner's life against the kept 3.31.
+func TestARateOverTheRunnersLifeIsBoundByTheSpreadOfTheUnitsRuns(t *testing.T) {
+	keep := e2eAgreedDir
+	d := t.TempDir()
+	e2eAgreedDir = func() string { return d }
+	defer func() { e2eAgreedDir = keep }()
+	unit := "uintegrationlife01"
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(8, 36, 52), 3.31)
+	noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0)
+	br := func(rate, life float64) EvalBenchRun {
+		return EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: rate, Unit: "tok/s", Better: "higher"}}, RateLife: life}
+	}
+	if _, k, _, _ := evalAgainstBest(unit, br(3.16, 20.2)); k != "integration_below_best" {
+		t.Fatalf("one run over its life kept: the 2%% bound, got %q", k)
+	}
+	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4)
+	if _, k, _, _ := evalAgainstBest(unit, br(3.02, 21.6)); k != "" {
+		t.Fatalf("3.31 and 2.86 kept, 13.6%% apart: 3.02 is within, got %q", k)
+	}
+	if _, k, _, _ := evalAgainstBest(unit, br(2.5, 24)); k != "integration_below_best" {
+		t.Fatalf("2.5 is below the spread: %q", k)
+	}
+	if _, k, _, _ := evalAgainstBest(unit, br(3.02, 0)); k != "integration_below_best" {
+		t.Fatalf("a rate between token lines keeps the 2%% bound: %q", k)
+	}
+}
