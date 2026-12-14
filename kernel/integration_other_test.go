@@ -192,3 +192,15 @@ func TestOtherProgramsInBySource(t *testing.T) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
+
+// 12/14 a2c4a1f8 held no e2e_agreed directory: the record goes on the state branch.
+func TestWriteE2EAgreedState(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeE2EAgreedState(dir, "uintegration01529aaa82b9", []byte(`{"Tree":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".einsteinOS", "eval", "e2e_agreed", "uintegration01529aaa82b9.json"))
+	if err != nil || string(b) != `{"Tree":{}}` {
+		t.Fatalf("got %q %v", b, err)
+	}
+}

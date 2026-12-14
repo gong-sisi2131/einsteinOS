@@ -746,6 +746,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 						noteBestInProgress(plan, unit.ID, o.Result, best, sha)
 						devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: %s tree whose tokens agreed pushed to %s", unit.ID, best))
 					}
+					if err := storeE2EAgreed(r.devRepo, unit.ID); err != nil {
+						log.Printf(e2eAgreedStoreFailedLogFmt, unit.ID, err)
+					}
 				}
 			}
 			if held != "" && !passed {

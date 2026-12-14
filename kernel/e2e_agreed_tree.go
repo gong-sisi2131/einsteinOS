@@ -384,3 +384,48 @@ func noteE2EAgreedMerged(unitID, branch string) {
 	e2eAgreedParkBy[unitID] = p
 	e2eAgreedWriteLocked(unitID)
 }
+
+// e2eAgreedStatePath: where the state branch keeps a unit's tree whose tokens agreed and its park.
+func e2eAgreedStatePath(unitID string) string {
+	return filepath.Join(".einsteinOS", "eval", "e2e_agreed", unitID+".json")
+}
+
+// storeE2EAgreed commits what e2eAgreedDir holds for the unit onto the state branch and pushes it:
+// the crash directory is the machine's. 12/14 03:26 on a2c4a1f8 /root/shared-storage held no
+// e2e_agreed directory, uintegration01529aaa82b9's tree whose tokens agreed having been kept on
+// 58e31738's on 12/11, and the state branch held its directions alone.
+func storeE2EAgreed(devRepo, unitID string) error {
+	e2eAgreedMu.Lock()
+	e2eAgreedLoadLocked(unitID)
+	t, had := e2eAgreedBy[unitID]
+	k := e2eAgreedKept{Tree: t, Park: e2eAgreedParkBy[unitID]}
+	e2eAgreedMu.Unlock()
+	if !had {
+		return nil
+	}
+	b, err := json.Marshal(k)
+	if err != nil {
+		return err
+	}
+	dir, err := evalStateDir(devRepo)
+	if err != nil {
+		return err
+	}
+	if err := writeE2EAgreedState(dir, unitID, b); err != nil {
+		return err
+	}
+	GitCommit(dir, fmt.Sprintf("eval: tree whose tokens agreed of %s", unitID))
+	return devGitPush(dir, devRepo, devStateBranch, 20)
+}
+
+// %[1]s the unit, %[2]v why
+const e2eAgreedStoreFailedLogFmt = "dev_preverify: unit %[1]s: the tree whose tokens agreed was not stored on the state branch: %[2]v"
+
+// writeE2EAgreedState writes the unit's kept record into the state branch's directory.
+func writeE2EAgreedState(dir, unitID string, b []byte) error {
+	p := filepath.Join(dir, e2eAgreedStatePath(unitID))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, b, 0o644)
+}

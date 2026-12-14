@@ -1185,6 +1185,9 @@ func devPushVerdict(cloneDir, mirror, devRepo, branch, baseRef, unitID string, c
 			// the tree is the dev branch's now, where another reference commit's integration
 			// unit is told it stands (integration_other.go), not on the branch just deleted
 			noteE2EAgreedMerged(unitID, branch)
+			if err := storeE2EAgreed(devRepo, unitID); err != nil {
+				log.Printf(e2eAgreedStoreFailedLogFmt, unitID, err)
+			}
 		}
 		return branch, nil
 	}
