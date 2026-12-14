@@ -43,3 +43,25 @@ func TestCompileRepeatText(t *testing.T) {
 		t.Fatal("after a compile that passed, a first again")
 	}
 }
+
+// 12/14 08:43:23 to 09:31 a conversation waited for its account's quota: the same errors within the
+// wait are not counted as a repeat.
+func TestCompileRepeatNotCountedOverAQuotaWait(t *testing.T) {
+	quotaWaitMu.Lock()
+	keep := quotaWaits
+	quotaWaits = nil
+	quotaWaitMu.Unlock()
+	defer func() { quotaWaitMu.Lock(); quotaWaits = keep; quotaWaitMu.Unlock() }()
+	unit := "uintegrationrepeat02"
+	defer compileRepeatReset(unit)
+	day := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+	out := "x.cu:1:1: error: e\n"
+	compileRepeatText(unit, "", out, day(9, 10, 52))
+	NoteQuotaWait(day(8, 43, 23), 48*time.Minute)
+	if got := compileRepeatText(unit, "", out, day(9, 27, 24)); got != "" {
+		t.Fatalf("within the wait: %q", got)
+	}
+	if got := compileRepeatText(unit, "", out, day(9, 45, 0)); !strings.Contains(got, "LAST 1 FAILED COMPILE(S)") || !strings.Contains(got, "at 09:10:52;") {
+		t.Fatalf("after the wait, the one before it counts: %q", got)
+	}
+}

@@ -84,6 +84,11 @@ func compileRepeatText(unitID, mirror, out string, at time.Time) string {
 		compileRepeatBy[unitID] = &compileRepeat{errs: keys, at: []time.Time{at}, files: digests}
 		return ""
 	}
+	// the same errors with a quota wait over the whole time since the last of them: no conversation
+	// could have changed them, and the count is not added to (quota_wait.go)
+	if _, waited := quotaWaitOver(r.at[len(r.at)-1], at); waited {
+		return ""
+	}
 	var times []string
 	for _, t := range r.at {
 		times = append(times, t.UTC().Format("15:04:05"))
