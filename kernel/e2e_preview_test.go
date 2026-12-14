@@ -196,3 +196,28 @@ func TestTheEndToEndRunMeasuredWhileAGateFailsSaysWhetherItsTokensAreTheModels(t
 		}
 	}
 }
+
+// 12/14 05:24:37 build/generate_cli exited 3 at once, "--model needs the real-model build
+// (-DBALOON_REAL_MODEL with src/model linked)", its command having no -DBALOON_REAL_MODEL: the macros
+// the counterpart tests are said with which of them the command defined
+func TestTheMacrosTheCounterpartTestsAreSaidWithWhichTheCommandDefined(t *testing.T) {
+	ws := t.TempDir()
+	putTree(t, ws, map[string]string{
+		".einsteinOS/port/uint.tsv": "src/program/generate.cpp\tmain\tsrc/driver/generate_cli.cpp\tmain\n",
+		"build/generate_cli":        "elf",
+		"src/driver/generate_cli.cpp": "#define LOCAL_ONE 1\n#ifdef BALOON_REAL_MODEL\n#include \"model.hpp\"\n#endif\n" +
+			"#if defined(BALOON_FAST) && !defined(__CUDACC__)\n#endif\n#ifdef LOCAL_ONE\n#endif\n" +
+			"int main(){\n#ifndef BALOON_REAL_MODEL\n  return 3;\n#endif\n}\n",
+	})
+	progs := []RateProgram{{Target: "generate_driver", Sources: []string{"src/program/generate.cpp"}}}
+	build := ProcTrace{Cmdlines: []string{"clang++ -std=c++17 -DBALOON_FAST=1 -Iinclude src/driver/generate_cli.cpp -o build/generate_cli"}}
+	got := rateBuiltText(ws, progs, build)
+	want := "\n  its conditional compilation tests BALOON_REAL_MODEL (line 2, 10), BALOON_FAST (line 5); the command that compiled it defined BALOON_FAST, not BALOON_REAL_MODEL"
+	if !strings.HasSuffix(got, want) {
+		t.Fatalf("%q", got)
+	}
+	build = ProcTrace{Cmdlines: []string{"clang++ -Iinclude src/driver/generate_cli.cpp -o build/generate_cli"}}
+	if got := rateBuiltText(ws, progs, build); !strings.HasSuffix(got, "; the command that compiled it defined none of them") {
+		t.Fatalf("%q", got)
+	}
+}
