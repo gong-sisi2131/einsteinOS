@@ -33,6 +33,8 @@ type preVerifyResult struct {
 	// portMap: the unit's port map in the mirror as the verification started, and when
 	portMap string
 	at      time.Time
+	// ended: when the verification's verdict was had (quotaSameVerdict)
+	ended time.Time
 	// judged: the last verification before this one whose gates were judged
 	judged *preVerifyResult
 	// gateRuns: per gate that failed at this verification, how many judged verifications in a

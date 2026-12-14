@@ -7,6 +7,7 @@ package kernel
 // same smoke failure on the same tree, and nothing the kernel wrote set the wait beside them.
 
 import (
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -60,4 +61,33 @@ func quotaWaitOver(from, to time.Time) (quotaWait, bool) {
 		return cur, true
 	}
 	return quotaWait{}, false
+}
+
+const (
+	// %[1]s when the last verification started, %[2]s its verdict, %[3]s when the wait began,
+	// %[4]s when it ends
+	quotaSameVerdictFmt = "\n[THIS VERIFICATION'S VERDICT IS THE LAST ONE'S, A QUOTA WAIT BETWEEN THEM — measured]\nthe verification that started at %[1]s gave the same verdict (%[2]s); from %[3]s until %[4]s a conversation of this process waited for its account's quota, the whole time from that verification's end to this one's start\n"
+	// %[1]s the repo, %[2]s the unit, %[3]s the text
+	quotaSameVerdictLogFmt = "dev_preverify: %[1]s unit %[2]s: %[3]s"
+)
+
+// verdictOf: a verification's compile, smoke and gate.
+func verdictOf(o UnitVerifyOutcome) string {
+	return fmt.Sprintf("compile=%s smoke=%s gate=%q", o.Result.Compile, o.Result.Smoke, o.Result.Gate)
+}
+
+// quotaSameVerdict: when this verification (o, started at startedAt) gives the verdict of the last
+// one (prev), which ended at prev.ended, and a quota wait covers the whole time between that end and
+// this start, the two set beside the wait ("" otherwise). 12/14 the verifications of 09:10:52 and
+// 09:27:24 gave compile=pass smoke=fail on the same tree, a conversation of the unit waiting for its
+// account's quota from 08:43:23 until 09:31: the second was no answer of theirs.
+func quotaSameVerdict(prev *preVerifyResult, o UnitVerifyOutcome, startedAt time.Time) string {
+	if prev == nil || prev.ended.IsZero() || prev.ok || verdictOf(prev.out) != verdictOf(o) {
+		return ""
+	}
+	w, ok := quotaWaitOver(prev.ended, startedAt)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(quotaSameVerdictFmt, prev.at.Format("15:04:05"), verdictOf(o), w.From.Format("15:04:05"), w.Until.Format("15:04:05"))
 }

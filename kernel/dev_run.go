@@ -769,7 +769,12 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			filesNow := tree.files
 			onMap := gatesPassedOnMap(judged, o, filesNow, string(mapThen), PortMapPath(unit.ID))
 			runs := gateRunsFrom(judged, o, startedAt)
-			pre = &preVerifyResult{ok: passed, digest: tree.digest, out: o, portMap: string(mapThen), at: startedAt, judged: judged, files: filesNow, gateRuns: runs}
+			// the verdict of the last verification again, with a quota wait between them (quota_wait.go)
+			sameOverWait := quotaSameVerdict(pre, o, startedAt)
+			if sameOverWait != "" {
+				log.Printf(quotaSameVerdictLogFmt, r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(sameOverWait), "\n", " "))
+			}
+			pre = &preVerifyResult{ok: passed, digest: tree.digest, out: o, portMap: string(mapThen), at: startedAt, ended: time.Now(), judged: judged, files: filesNow, gateRuns: runs}
 			if passed && held != "" {
 				pre.held, pre.heldChanged, pre.heldRemoved = held, heldChanged, heldRemoved
 				if won == nil {
@@ -869,7 +874,7 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			if callsGone != "" {
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(callsGone), "\n", "; "))
 			}
-			report := preVerifyReport(o) + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
+			report := preVerifyReport(o) + sameOverWait + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
 			if o.Result.Compile != "fail" {
 				compileRepeatReset(unit.ID)
 			}
