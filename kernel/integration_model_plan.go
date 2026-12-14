@@ -240,7 +240,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	data := integrationModelDataFiles(ms, perUnit, sources, treeFiles) +
 		measurePortInventory(tree, ms).Block(len(ms.TensorGroups())) + closed +
 		integrationFeedback(r.plan.LastFailure[unit.ID], prev) + prevUnclaimedBlock(ms, prev, perUnit, treeHas) +
-		theoryModelConstants(string(theory), ms) + moduleReadsBlock(modReads) + otherAgreedBlock(others)
+		theoryModelConstants(string(theory), ms) + moduleReadsBlock(modReads) + otherAgreedBlock(others, tree)
 	out, fresh := askIntegrationModel(r.pid, r.repo, r.plan, data, string(theory), len(ms.TensorGroups()), len(perUnit), r.whileWaiting, takes)
 	if facts := rateCounterpartAbsent(tree, rateProgs, parseIntegrationModelIn(out, ms, perUnit, treeHas).PartFiles); takes(out) && facts != nil {
 		// an answer none of whose parts writes the port's counterpart of the reference's

@@ -85,7 +85,7 @@ const (
 )
 
 // otherAgreedBlock: the lines of otherAgreedDirections ("" when none).
-func otherAgreedBlock(others []otherAgreed) string {
+func otherAgreedBlock(others []otherAgreed, tree string) string {
 	if len(others) == 0 {
 		return ""
 	}
@@ -93,6 +93,7 @@ func otherAgreedBlock(others []otherAgreed) string {
 	b.WriteString(otherAgreedHead)
 	for _, o := range others {
 		b.WriteString(otherAgreedLine(o))
+		b.WriteString(otherProgramsIn(tree, o.Key))
 	}
 	return b.String()
 }
@@ -112,4 +113,79 @@ func otherAgreedLog(others []otherAgreed) string {
 		s = append(s, strings.TrimSpace(otherAgreedLine(o)))
 	}
 	return strings.Join(s, "; ")
+}
+
+const (
+	// %[1]s the program, %[2]s the build.sh files naming it or otherProgramNotBuilt, %[3]s the e2e.sh files or otherProgramNotRun
+	otherProgramFmt      = "    %[1]s in this unit's tree: built by %[2]s; run by %[3]s\n"
+	otherProgramNotBuilt = "no build.sh under .einsteinOS/verify"
+	otherProgramNotRun   = "no e2e.sh under .einsteinOS/verify"
+)
+
+// otherProgramsIn: for each program the direction's key names, which build.sh and e2e.sh under
+// tree's .einsteinOS/verify name its executable outside a comment. 12/13 19:41:54
+// uintegration6801c77ff6f7's e2e.sh said "no real-model backend in this tree" and ran
+// build/generate_model, generate_cli having agreed in the integration unit of 01529aaa82b9.
+func otherProgramsIn(tree, key string) string {
+	if tree == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, prog := range directionProgramPaths(key) {
+		exe := filepath.Base(prog)
+		built := verifyScriptsNaming(tree, "build.sh", exe)
+		ran := verifyScriptsNaming(tree, "e2e.sh", exe)
+		bs, rs := otherProgramNotBuilt, otherProgramNotRun
+		if len(built) > 0 {
+			bs = strings.Join(built, ", ")
+		}
+		if len(ran) > 0 {
+			rs = strings.Join(ran, ", ")
+		}
+		fmt.Fprintf(&b, otherProgramFmt, prog, bs, rs)
+	}
+	return b.String()
+}
+
+// verifyScriptsNaming: the tree's .einsteinOS/verify/*/<name> whose lines, a line starting with #
+// aside, name exe as a word.
+func verifyScriptsNaming(tree, name, exe string) []string {
+	files, _ := filepath.Glob(filepath.Join(tree, ".einsteinOS", "verify", "*", name))
+	sort.Strings(files)
+	var out []string
+	for _, f := range files {
+		body, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(body), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "#") {
+				continue
+			}
+			if namesWord(l, exe) {
+				rel, _ := filepath.Rel(tree, f)
+				out = append(out, filepath.ToSlash(rel))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// namesWord: whether w stands in l with no letter, digit, _ or - beside it.
+func namesWord(l, w string) bool {
+	word := func(c byte) bool {
+		return c == '_' || c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for i := 0; ; {
+		j := strings.Index(l[i:], w)
+		if j < 0 {
+			return false
+		}
+		s, e := i+j, i+j+len(w)
+		if (s == 0 || !word(l[s-1])) && (e == len(l) || !word(l[e])) {
+			return true
+		}
+		i = s + 1
+	}
 }

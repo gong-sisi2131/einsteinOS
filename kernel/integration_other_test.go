@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,7 @@ func writeOtherBooks(t *testing.T) string {
 	dir := t.TempDir()
 	at := time.Date(2026, 12, 11, 8, 55, 17, 0, time.UTC)
 	agreed := &DirectionBook{Unit: "uintegration01529aaa82b9", Dirs: map[string]*DirectionStat{
-		"build/generate_cli [port]": {Key: "build/generate_cli [port]", LastAt: at, BestTookPermille: 1000, BestUnits: 12, BestTokens: 7, BestRate: 5.57},
+		"build/generate_cli [port]":   {Key: "build/generate_cli [port]", LastAt: at, BestTookPermille: 1000, BestUnits: 12, BestTokens: 7, BestRate: 5.57},
 		"pytools/e2e_infer.py [port]": {Key: "pytools/e2e_infer.py [port]", BestTookPermille: 400},
 	}}
 	none := &DirectionBook{Unit: "uintegrationaaaaaaaaaaaa", Dirs: map[string]*DirectionStat{
@@ -40,16 +42,47 @@ func TestOtherAgreedDirections(t *testing.T) {
 	if o.Unit != "uintegration01529aaa82b9" || o.Ref != "01529aaa82b9" || o.Key != "build/generate_cli [port]" || o.Tokens != 7 || o.Rate != 5.57 {
 		t.Fatalf("got %+v", o)
 	}
-	b := otherAgreedBlock(got)
+	b := otherAgreedBlock(got, "")
 	for _, w := range []string{"uintegration01529aaa82b9 (reference commit 01529aaa82b9)", "build/generate_cli [port]", "100% of the model", "12 unit(s)", "7 generated token(s) agreed, at 5.57 tok/s", "12/11 08:55:17"} {
 		if !strings.Contains(b, w) {
 			t.Errorf("block lacks %q:\n%s", w, b)
 		}
 	}
-	if otherAgreedBlock(otherAgreedDirections(dir, "uintegration01529aaa82b9")) != "" {
+	if otherAgreedBlock(otherAgreedDirections(dir, "uintegration01529aaa82b9"), "") != "" {
 		t.Errorf("the unit whose tokens agreed is given no other unit's: no token of 6801c77ff6f7 agreed")
 	}
 	if otherAgreedDirections("", "u") != nil {
 		t.Error("no state dir, nothing")
+	}
+}
+
+// 12/13 19:41:54 uintegration6801c77ff6f7's e2e.sh ran build/generate_model and named no generate_cli.
+func TestOtherProgramsIn(t *testing.T) {
+	tree := t.TempDir()
+	write := func(p, body string) {
+		t.Helper()
+		mkTreeFile(t, tree, p, body)
+	}
+	write(".einsteinOS/verify/uintegration01529aaa82b9/build.sh", "# builds generate_cli\nnvcc -o build/generate_cli src/driver/generate_cli.cpp\n")
+	write(".einsteinOS/verify/uintegration6801c77ff6f7/build.sh", "nvcc -o build/generate_cli_old x.cpp\n")
+	write(".einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh", "# not generate_cli\nbuild/generate_model --model /tmp/model --bench\n")
+	got := otherProgramsIn(tree, "build/generate_cli [port]")
+	want := "    build/generate_cli in this unit's tree: built by .einsteinOS/verify/uintegration01529aaa82b9/build.sh; run by no e2e.sh under .einsteinOS/verify\n"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if !strings.Contains(otherAgreedBlock([]otherAgreed{{Unit: "u", Key: "build/generate_cli [port]"}}, tree), want) {
+		t.Error("the block gives the program's line under the unit's")
+	}
+}
+
+func mkTreeFile(t *testing.T, tree, p, body string) {
+	t.Helper()
+	f := filepath.Join(tree, filepath.FromSlash(p))
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
