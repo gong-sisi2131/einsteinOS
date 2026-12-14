@@ -867,7 +867,14 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(callsGone), "\n", "; "))
 			}
 			report := preVerifyReport(o) + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
+			if o.Result.Compile != "fail" {
+				compileRepeatReset(unit.ID)
+			}
 			if o.Result.Compile == "fail" {
+				if same := compileRepeatText(unit.ID, mirror, o.Result.BuildOut, time.Now()); same != "" {
+					log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(same), "\n", "; "))
+					report += same
+				}
 				// build.sh's output once: compile_error is "build.sh exit=N: " and the same output
 				if owners := compileErrorOwners(unit.ID, o.Result.BuildOut); owners != "" {
 					// what the conversation is told of the files, in the log too: 11/25 06:31-06:48 it
