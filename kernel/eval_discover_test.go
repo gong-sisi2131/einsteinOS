@@ -248,3 +248,20 @@ func TestTheEvaluationSearchIsNotGivenTheTasksToken(t *testing.T) {
 		t.Fatalf("the search's task: %q", got)
 	}
 }
+
+// 12/14 12:39:55 "EfficientMoE/MoE-InfinityDeep-Spark" was asked of GitHub as one repository.
+func TestTwoRepositoriesWrittenTogetherAreReadAsTwo(t *testing.T) {
+	raw := "1. Deep-Spark/DeepSparkInference\n2. kvcache-ai/ktransformers\n3. EfficientMoE/MoE-InfinityDeep-Spark/DeepSparkInference\n"
+	got := parseRefRepos(raw)
+	var keys []string
+	for _, r := range got {
+		keys = append(keys, r.Owner+"/"+r.Name)
+	}
+	want := "Deep-Spark/DeepSparkInference kvcache-ai/ktransformers EfficientMoE/MoE-Infinity"
+	if strings.Join(keys, " ") != want {
+		t.Fatalf("got  %v\nwant %s", keys, want)
+	}
+	if got := parseRefRepos("owner/repo/tree/main\n"); len(got) != 1 || got[0].Name != "repo" {
+		t.Fatalf("a path after the name is not a second repository: %v", got)
+	}
+}

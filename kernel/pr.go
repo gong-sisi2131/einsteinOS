@@ -202,6 +202,7 @@ func GetPR(pid int64) *PRProcess {
 func parseRefRepos(raw string) []RefRepo {
 	seen := make(map[string]bool)
 	var repos []RefRepo
+	tails := map[int]string{} // repo index -> what followed its name's '/' on the line
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		line = strings.TrimLeft(line, "0123456789.-*) ")
@@ -224,11 +225,54 @@ func parseRefRepos(raw string) []RefRepo {
 			key := owner + "/" + name
 			if !seen[key] && len(owner) > 1 && len(name) > 1 {
 				seen[key] = true
+				if len(parts) == 3 && name == strings.TrimSpace(parts[1]) {
+					tails[len(repos)] = githubNameRun(parts[2])
+				}
 				repos = append(repos, RefRepo{Owner: owner, Name: name})
 			}
 		}
 	}
-	return repos
+	return splitJoinedRepos(repos, tails)
+}
+
+// splitJoinedRepos: a name that ends in an owner the answer names, its line going on with '/' and a
+// name, is two repositories written together — the name without that owner, and the owner with
+// what followed. 12/14 12:39:55 "EfficientMoE/MoE-InfinityDeep-Spark" was asked of GitHub as one
+// repository, EfficientMoE/MoE-Infinity and Deep-Spark/DeepSparkInference having been named.
+func splitJoinedRepos(repos []RefRepo, tails map[int]string) []RefRepo {
+	if len(tails) == 0 {
+		return repos
+	}
+	owners := map[string]bool{}
+	for _, r := range repos {
+		owners[r.Owner] = true
+	}
+	seen := map[string]bool{}
+	var out []RefRepo
+	add := func(r RefRepo) {
+		if k := r.Owner + "/" + r.Name; !seen[k] && len(r.Owner) > 1 && len(r.Name) > 1 {
+			seen[k] = true
+			out = append(out, r)
+		}
+	}
+	for i, r := range repos {
+		tail, joined := tails[i]
+		split := false
+		if joined && tail != "" {
+			for o := range owners {
+				if o != r.Owner && len(o) > 1 && len(r.Name) > len(o) && strings.HasSuffix(r.Name, o) {
+					add(RefRepo{Owner: r.Owner, Name: strings.TrimSuffix(r.Name, o)})
+					add(RefRepo{Owner: o, Name: strings.TrimRight(tail, ".,;:!?")})
+					split = true
+					break
+				}
+			}
+		}
+		if !split {
+			add(r)
+		}
+	}
+	return out
 }
 
 // githubNameRun: s up to the first character a GitHub owner or repository name cannot hold
