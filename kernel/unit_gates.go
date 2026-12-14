@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // cudaCompileRe: a command line that compiles CUDA (clang -x cuda / --cuda-gpu-arch, nvcc).
@@ -287,6 +288,10 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 				files = append(files, f)
 				held[f] = own
 			}
+		}
+		if in.RowKernels != nil {
+			// what the integration unit's gate holds, none clearing it (parts_by_held.go)
+			noteKernelUnportedHeld(in.UnitID, sortedCopy(files), time.Now())
 		}
 		if len(files) > 0 {
 			sort.Strings(files)

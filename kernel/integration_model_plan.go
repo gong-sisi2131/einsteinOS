@@ -859,6 +859,13 @@ func startIntegrationParts(unitID, parent string, parts []string, body string, f
 	if parent == "" || len(parts) == 0 {
 		return nil
 	}
+	// a tree whose tokens agree: the parts writing a file kernel_unported holds (parts_by_held.go)
+	if kept, why := partsByHeld(unitID, parts, files); why != "" {
+		log.Print(why)
+		if parts = kept; len(parts) == 0 {
+			return nil
+		}
+	}
 	key := unitID + "|" + strings.Join(parts, "\n")
 	integrationPartsMu.Lock()
 	if integrationPartsStarted[key] {
