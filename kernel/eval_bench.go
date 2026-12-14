@@ -35,6 +35,12 @@ func evalBenchmarks(bare, sha string) ([]EvalBench, error) {
 	if err != nil {
 		return nil, err
 	}
+	// the commit's blobs first, in one request (prefetchCommitBlobs: its archive, or by id), as
+	// a run of the repository has them (evalRunRepo) — not each file read below fetched on its
+	// own: 12/14 from about 12:58 to 13:35 the CMakeLists.txt files of SJTU-IPADS/PowerInfer were
+	// read from its blobless clone one `git show` at a time, each fetching its blob from GitHub
+	// alone, about one every 2 minutes, and nothing came of the candidate for over half an hour
+	evalPrefetchFn(bare, sha)
 	tree := map[string]bool{}
 	for _, f := range strings.Split(ls, "\n") {
 		tree[strings.TrimSpace(f)] = true

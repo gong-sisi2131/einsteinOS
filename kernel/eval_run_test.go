@@ -80,3 +80,23 @@ func TestABloblessCloneIsPrefetchedBeforeItsCheckout(t *testing.T) {
 		t.Fatalf("prefetched %v before the checkout; run %+v", asked, run)
 	}
 }
+
+// 12/14 12:58-13:35 PowerInfer's CMakeLists.txt files were fetched one `git show` at a time: the
+// commit's blobs are prefetched before evalBenchmarks reads any file.
+func TestEvalBenchmarksPrefetchesBeforeItReads(t *testing.T) {
+	var order []string
+	oldP, oldG := evalPrefetchFn, refGitFn
+	defer func() { evalPrefetchFn, refGitFn = oldP, oldG }()
+	evalPrefetchFn = func(dir, s string) { order = append(order, "prefetch "+dir+"@"+s) }
+	refGitFn = func(dir string, args ...string) (string, error) {
+		order = append(order, strings.Join(args, " "))
+		if args[0] == "ls-tree" {
+			return "CMakeLists.txt\nsrc/a.cpp\n", nil
+		}
+		return "add_executable(bench_x bench/x.cpp)\n", nil
+	}
+	evalBenchmarks("/tmp/eval_SJTU-IPADS_PowerInfer.git", "abc")
+	if len(order) < 3 || order[1] != "prefetch /tmp/eval_SJTU-IPADS_PowerInfer.git@abc" || !strings.HasPrefix(order[2], "show abc:") {
+		t.Fatalf("%v", order)
+	}
+}
