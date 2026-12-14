@@ -147,7 +147,11 @@ func otherProgramsIn(tree, key string) string {
 		ran := verifyScriptsNaming(tree, "e2e.sh", names...)
 		bs, rs := otherProgramNotBuilt, otherProgramNotRun
 		if len(built) > 0 {
-			bs = strings.Join(built, ", ")
+			var each []string
+			for _, f := range built {
+				each = append(each, f+scriptDefinesNaming(tree, f, names...))
+			}
+			bs = strings.Join(each, ", ")
 		}
 		if len(ran) > 0 {
 			rs = strings.Join(ran, ", ")
@@ -318,4 +322,54 @@ func otherAgreedBeside(ws, key string, tokens int, rate float64, others []otherA
 		b.WriteString(otherProgramsIn(ws, o.Key))
 	}
 	return b.String()
+}
+
+const (
+	// %[1]s the lines, %[2]s the macros they define, or otherDefinesNone
+	otherDefinesFmt  = " (line %[1]s, defining %[2]s)"
+	otherDefinesNone = "no macro"
+)
+
+// scriptDefinesNaming: the lines of the script f under tree that name one of exes outside a comment,
+// and the macros those lines define (-DX). 12/14 05:24:37 uintegration6801c77ff6f7's build/generate_cli
+// ran without -DBALOON_REAL_MODEL and exited 3; the build.sh of uintegration01529aaa82b9, whose
+// generate_cli generated 8 tokens agreeing on 12/11, is in its tree, the dev branch having started
+// from einsteinOS/dev-c880662efd.
+func scriptDefinesNaming(tree, f string, exes ...string) string {
+	body, err := os.ReadFile(filepath.Join(tree, filepath.FromSlash(f)))
+	if err != nil {
+		return ""
+	}
+	var nos, defs []string
+	seen := map[string]bool{}
+	for i, l := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		hit := false
+		for _, exe := range exes {
+			hit = hit || namesWord(l, exe)
+		}
+		if !hit {
+			continue
+		}
+		nos = append(nos, fmt.Sprint(i+1))
+		for _, m := range cmdDefineRe.FindAllStringSubmatch(l, -1) {
+			if !seen[m[1]] {
+				seen[m[1]] = true
+				defs = append(defs, m[1])
+			}
+		}
+	}
+	if len(nos) == 0 {
+		return ""
+	}
+	if len(nos) > 6 {
+		nos = append(nos[:6], "…")
+	}
+	d := otherDefinesNone
+	if len(defs) > 0 {
+		d = strings.Join(defs, ", ")
+	}
+	return fmt.Sprintf(otherDefinesFmt, strings.Join(nos, ", "), d)
 }
