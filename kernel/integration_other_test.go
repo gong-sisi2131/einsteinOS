@@ -68,7 +68,7 @@ func TestOtherProgramsIn(t *testing.T) {
 	write(".einsteinOS/verify/uintegration6801c77ff6f7/build.sh", "nvcc -o build/generate_cli_old x.cpp\n")
 	write(".einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh", "# not generate_cli\nbuild/generate_model --model /tmp/model --bench\n")
 	got := otherProgramsIn(tree, "build/generate_cli [port]")
-	want := "    build/generate_cli in this unit's tree: built by .einsteinOS/verify/uintegration01529aaa82b9/build.sh (line 2, defining no macro); run by no e2e.sh under .einsteinOS/verify\n"
+	want := "    build/generate_cli in this unit's tree: built by 1 build.sh more whose lines naming it define no macro; run by no e2e.sh under .einsteinOS/verify\n"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
@@ -188,7 +188,7 @@ func TestOtherProgramsInBySource(t *testing.T) {
 	mkTreeFile(t, tree, ".einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh", "build/generate_cli --model /tmp/model\n")
 	mkTreeFile(t, tree, ".einsteinOS/verify/uintegration6801c77ff6f7/build.sh", "clang++ -o build/generate_cli src/driver/generate_cli.cpp\n")
 	got := otherProgramsIn(tree, "src/driver/generate_cli.cpp [port]")
-	want := "    src/driver/generate_cli.cpp in this unit's tree: built by .einsteinOS/verify/uintegration6801c77ff6f7/build.sh (line 1, defining no macro); run by .einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh\n"
+	want := "    src/driver/generate_cli.cpp in this unit's tree: built by 1 build.sh more whose lines naming it define no macro; run by .einsteinOS/verify/uintegration6801c77ff6f7/e2e.sh\n"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
@@ -249,7 +249,7 @@ func TestOtherProgramsInGivesTheMacrosEachBuildDefines(t *testing.T) {
 	got := otherProgramsIn(tree, "src/driver/generate_cli.cpp [port]")
 	for _, w := range []string{
 		".einsteinOS/verify/uintegration01529aaa82b9/build.sh (line 3, defining BALOON_REAL_MODEL, BALOON_GPU)",
-		".einsteinOS/verify/uintegration6801c77ff6f7/build.sh (line 1, defining no macro)",
+		"1 build.sh more whose lines naming it define no macro",
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("lacks %q: %q", w, got)

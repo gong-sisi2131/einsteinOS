@@ -819,7 +819,7 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 	if len(req.Tests) > 0 {
 		portMissingText = portMissingByFile(ws, unitID, portMissingLines)
 	}
-	return GateInput{Req: req, Changed: changed, Build: build, Test: test, Compilers: presentGPUCompilers(),
+	in := GateInput{Req: req, Changed: changed, Build: build, Test: test, Compilers: presentGPUCompilers(),
 		PortMissing: portMissingLines, PortMissingText: portMissingText, PortExtra: portExtra(ws, unitID, req.Symbols), PortRefFiles: portRefFiles(ws, unitID, req.Symbols), RefPathsWritten: refPathsWritten(withRefPathsPresent(ws, changed, req), req),
 		PortForeign: portForeignNames(ws, unitID, req.FileNames), PortScripts: unitPortScripts(ws, unitID, req), MutatesMissingScript: mutScript, MutatesMissing: mutMissing, Kernels: unitKernels(ws, changed), KernelsMeasured: true,
 		Shadowed: shadowedKernels(unitKernels(ws, changed), portKernels(ws, unitID)), Copied: copied, CopiedCalls: kernelCopiedCalls(ws, copied), RateLines: rateLines, Weak: weak, OtherMaps: req.OtherMaps,
@@ -828,6 +828,10 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 		PortFiles: pf, PortFilesRefused: pfRefused, MissingGroups: missingGroups, MissingOff: missingOff, OpKernels: opKernels, RowKernels: rowKernels, PortedInto: portedInto, OtherPorted: otherPorted,
 		NoToolchain: nt, Includers: cuhIncluders(ws, changed), IncludersMeasured: true,
 		RepoKernels: integrationRepoKernels(ws, req), LeanCopied: unitLeanCopied(ws, changed)}
+	if in.RowKernels != nil {
+		in.RefFileRows = otherRefFileRows(ws, unitID)
+	}
+	return in
 }
 
 // ---- assembling and committing ------------------------------------------------------------

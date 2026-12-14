@@ -147,9 +147,20 @@ func otherProgramsIn(tree, key string) string {
 		ran := verifyScriptsNaming(tree, "e2e.sh", names...)
 		bs, rs := otherProgramNotBuilt, otherProgramNotRun
 		if len(built) > 0 {
+			// the build.sh files whose lines define a macro, each; those defining none counted:
+			// 12/14 06:54:18 41 build.sh were given, 40 of them the parts' and defining no macro
 			var each []string
+			plain := 0
 			for _, f := range built {
-				each = append(each, f+scriptDefinesNaming(tree, f, names...))
+				d := scriptDefinesNaming(tree, f, names...)
+				if strings.HasSuffix(d, otherDefinesNone+")") {
+					plain++
+					continue
+				}
+				each = append(each, f+d)
+			}
+			if plain > 0 {
+				each = append(each, fmt.Sprintf(otherDefinesPlainFmt, plain))
 			}
 			bs = strings.Join(each, ", ")
 		}
@@ -328,6 +339,8 @@ const (
 	// %[1]s the lines, %[2]s the macros they define, or otherDefinesNone
 	otherDefinesFmt  = " (line %[1]s, defining %[2]s)"
 	otherDefinesNone = "no macro"
+	// %[1]d the build.sh files naming the program whose lines define no macro
+	otherDefinesPlainFmt = "%[1]d build.sh more whose lines naming it define no macro"
 )
 
 // scriptDefinesNaming: the lines of the script f under tree that name one of exes outside a comment,

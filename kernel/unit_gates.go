@@ -94,6 +94,9 @@ type GateInput struct {
 	// PortRefFiles: port map lines whose reference file is not one of the unit's
 	// (portRefFiles)
 	PortRefFiles []string
+	// RefFileRows: for the integration unit, each reference file other units' port maps port from,
+	// with their rows (otherRefFileRows)
+	RefFileRows map[string][]string
 	// RefPathsWritten: files the unit wrote at a path of one of its reference files as the
 	// conversation is shown it (refPathsWritten)
 	RefPathsWritten []string
@@ -319,6 +322,11 @@ func unitGatesAll(in GateInput) (kinds, texts []string) {
 				if noPath {
 					t = fmt.Sprintf(gateKernelUnportedIntegrationNoPathFmt, len(files), strings.Join(each, "; "), PortMapPath(in.UnitID), len(in.MissingGroups))
 				}
+			}
+			if in.RowKernels != nil {
+				// a held file at the path of a reference file other units port from
+				// (ref_path_rows.go)
+				t += refPathRowsText(in.RefFileRows, held, files)
 			}
 			if into, _ := refusedRowsIntoHeld(in.PortFilesRefused, files); len(into) > 0 {
 				if noPath {
