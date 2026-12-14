@@ -373,3 +373,25 @@ func scriptDefinesNaming(tree, f string, exes ...string) string {
 	}
 	return fmt.Sprintf(otherDefinesFmt, strings.Join(nos, ", "), d)
 }
+
+// otherAgreedListFor: the other units the unit's planner was last given, for the end-to-end runs
+// measured while a gate fails (e2e_preview.go), given with their programs as the run's workspace
+// holds them. 12/14 05:24:37 and 05:57:07 uintegration6801c77ff6f7's build/generate_cli exited 3 and
+// the text sent back held nothing of the run whose tokens agreed in uintegration01529aaa82b9.
+var otherAgreedListFor = map[string][]otherAgreed{}
+
+func registerOtherAgreedList(unitID string, others []otherAgreed) {
+	otherAgreedMu.Lock()
+	defer otherAgreedMu.Unlock()
+	if len(others) == 0 {
+		delete(otherAgreedListFor, unitID)
+		return
+	}
+	otherAgreedListFor[unitID] = others
+}
+
+func otherAgreedListOf(unitID string) []otherAgreed {
+	otherAgreedMu.Lock()
+	defer otherAgreedMu.Unlock()
+	return otherAgreedListFor[unitID]
+}

@@ -287,6 +287,7 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	// no real-model backend, build/generate_cli having agreed at 5.57 tok/s in uintegration01529aaa82b9
 	othersText := otherAgreedBlock(others, tree)
 	registerOtherAgreed(unit.ID, othersText)
+	registerOtherAgreedList(unit.ID, others)
 	p.Inventory += othersText
 	// the text path's groups no part started names (model_path.go)
 	if u := unclaimedPathGroups(ms, p.Parts); len(u) > 0 && len(p.Parts) > 0 {

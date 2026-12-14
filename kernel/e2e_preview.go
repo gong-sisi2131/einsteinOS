@@ -133,6 +133,10 @@ func e2ePreview(ws, unitID string, res VerifyResult) string {
 	if !res.BuildReused && len(res.Build.Processes) > 0 { // a build not run this time says nothing of it
 		measured += rateBuiltText(ws, integrationRatePrograms(unitID), res.Build)
 	}
+	// a run whose tokens did not agree, beside the other units' whose did (integration_other.go)
+	if m, ok := e2eMeasureOf(unitID); !(judged && ok && m.TokensAgree) {
+		measured += otherAgreedBlock(otherAgreedListOf(unitID), ws)
+	}
 	gates := strings.Join(res.Gates, ", ")
 	log.Printf(e2ePreviewLogFmt, unitID, gates, measured)
 	return fmt.Sprintf(e2ePreviewTextFmt, gates, measured)

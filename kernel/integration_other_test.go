@@ -256,3 +256,14 @@ func TestOtherProgramsInGivesTheMacrosEachBuildDefines(t *testing.T) {
 		}
 	}
 }
+
+func TestOtherAgreedListRegistered(t *testing.T) {
+	registerOtherAgreedList("uintegrationreg02", []otherAgreed{{Unit: "u"}})
+	if len(otherAgreedListOf("uintegrationreg02")) != 1 {
+		t.Fatal("the planner's list is the end-to-end runs'")
+	}
+	registerOtherAgreedList("uintegrationreg02", nil)
+	if otherAgreedListOf("uintegrationreg02") != nil {
+		t.Fatal("none given, none")
+	}
+}
