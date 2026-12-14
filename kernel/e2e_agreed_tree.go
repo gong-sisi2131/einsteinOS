@@ -367,3 +367,20 @@ func e2eAgreedParkOf(unitID string) (e2eAgreedPark, bool) {
 	p, ok := e2eAgreedParkBy[unitID]
 	return p, ok && p.Branch != ""
 }
+
+// noteE2EAgreedMerged: the unit's tree whose tokens agreed went into the dev branch with the unit,
+// its best branch deleted — the park keeps its commit and names the dev branch. 12/11 08:35:56
+// einsteinOS/dev-c880662efd-wip-uintegration01529aaa82b9-best was deleted, the unit merged into
+// einsteinOS/dev-c880662efd, and what was kept of the park named the deleted branch.
+func noteE2EAgreedMerged(unitID, branch string) {
+	e2eAgreedMu.Lock()
+	defer e2eAgreedMu.Unlock()
+	e2eAgreedLoadLocked(unitID)
+	p, ok := e2eAgreedParkBy[unitID]
+	if !ok || p.Branch == "" {
+		return
+	}
+	p.Branch = branch
+	e2eAgreedParkBy[unitID] = p
+	e2eAgreedWriteLocked(unitID)
+}

@@ -154,3 +154,29 @@ func TestOtherAgreedBeside(t *testing.T) {
 		t.Error("no other unit, nothing")
 	}
 }
+
+// 12/11 08:35:56 the best branch of uintegration01529aaa82b9 was deleted as the unit merged.
+func TestE2EAgreedMergedNamesTheDevBranch(t *testing.T) {
+	keep := e2eAgreedDir
+	d := t.TempDir()
+	e2eAgreedDir = func() string { return d }
+	defer func() { e2eAgreedDir = keep }()
+	unit := "uintegrationtestmerged1"
+	at := time.Date(2026, 12, 11, 8, 35, 24, 0, time.UTC)
+	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at, 5.55)
+	noteE2EAgreedPark(unit, devBestBranch("einsteinOS/dev-c880662efd", unit), "e63e1d99a8bc", at)
+	noteE2EAgreedMerged(unit, "einsteinOS/dev-c880662efd")
+	p, ok := e2eAgreedParkOf(unit)
+	if !ok || p.Branch != "einsteinOS/dev-c880662efd" || p.SHA != "e63e1d99a8bc" {
+		t.Fatalf("got %+v", p)
+	}
+	e2eAgreedMu.Lock()
+	delete(e2eAgreedBy, unit)
+	delete(e2eAgreedParkBy, unit)
+	delete(e2eAgreedLoaded, unit)
+	e2eAgreedMu.Unlock()
+	if p, _ := e2eAgreedParkOf(unit); p.Branch != "einsteinOS/dev-c880662efd" {
+		t.Fatalf("a restart reads the dev branch back, got %+v", p)
+	}
+	noteE2EAgreedMerged("uintegrationnopark", "b") // no park, nothing
+}
