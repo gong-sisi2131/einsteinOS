@@ -697,6 +697,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			startedAt := time.Now()
 			mapThen, _ := os.ReadFile(filepath.Join(mirror, PortMapPath(unit.ID)))
 			tree := verifiedTreeOf(mirror, base)
+			if l := filesSinceLastLog(r.repo, unit.ID, pre, tree.files); l != "" {
+				log.Print(l)
+			}
 			// the files this verification builds, as they are now: pushed to the unit's best
 			// branch if its run's tokens agree (e2e_agreed_tree.go), and, if it passes, what the
 			// attempt pushes (devPushWon)

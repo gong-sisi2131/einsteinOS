@@ -133,3 +133,21 @@ func TestAFailedBuildsWholeOutputIsWritten(t *testing.T) {
 		t.Fatalf("%v %q", err, line)
 	}
 }
+
+// 12/14 09:20:58 a verification started whose build.sh read no changed file; the delta's files that
+// differ from the last verification's are said.
+func TestTheFilesThatDifferFromTheLastVerificationAreSaid(t *testing.T) {
+	at := time.Date(2026, 12, 14, 9, 4, 27, 0, time.UTC)
+	prev := &preVerifyResult{at: at, files: map[string]string{
+		".einsteinOS/port/u.tsv": "a", "src/kernels/gpu/x.cu": "b", "src/gone.cu": "c",
+	}}
+	now := map[string]string{".einsteinOS/port/u.tsv": "a2", "src/kernels/gpu/x.cu": "b", "src/new.cu": "d"}
+	got := filesSinceLastLog("Niko1221/Strata", "u", prev, now)
+	want := "dev_preverify: Niko1221/Strata unit u: the delta this verification takes differs from the last verification's (started 09:04:27) in 3 file(s): .einsteinOS/port/u.tsv (changed), src/gone.cu (gone from the delta), src/new.cu (new to the delta)"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if filesSinceLastLog("r", "u", prev, prev.files) != "" || filesSinceLastLog("r", "u", nil, now) != "" {
+		t.Fatal("nothing differs or nothing known: no line")
+	}
+}
