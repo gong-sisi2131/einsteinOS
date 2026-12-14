@@ -330,3 +330,27 @@ func TestARateOverTheRunnersLifeIsBoundByTheSpreadOfTheUnitsRuns(t *testing.T) {
 		t.Fatalf("a rate between token lines keeps the 2%% bound: %q", k)
 	}
 }
+
+// 12/14 the text sent back said 3.16 against 3.31, nothing of the 15 s of loading in each.
+func TestTheBelowBestTextSaysHowEachRateWasMeasured(t *testing.T) {
+	keep := e2eAgreedDir
+	d := t.TempDir()
+	e2eAgreedDir = func() string { return d }
+	defer func() { e2eAgreedDir = keep }()
+	unit := "uintegrationlife02"
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(8, 36, 52), 3.31)
+	noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0)
+	noteE2EAgreedRun(unit, at(15, 40, 4), 3.16, 20.2)
+	br := EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: 2.5, Unit: "tok/s", Better: "higher"}}, RateLife: 24}
+	_, k, text, _ := evalAgainstBest(unit, br)
+	for _, w := range []string{
+		"this run's rate was measured over the 24.0 s its runner's process was seen running, the loading of the model among them",
+		"the kept run's over its runner's 21.0 s",
+		"2 run(s) whose tokens agreed measured over their runner's life ran 3.16 to 3.31 tok/s, 4.5% apart",
+	} {
+		if k != "integration_below_best" || !strings.Contains(text, w) {
+			t.Fatalf("lacks %q: %q %q", w, k, text)
+		}
+	}
+}

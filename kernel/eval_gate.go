@@ -85,7 +85,7 @@ func evalAgainstBest(unitID string, br EvalBenchRun, also ...float64) (c EvalCom
 		log.Printf(evalLifeShareLogFmt, unitID, port.Value, t.Rate, share*100, worse)
 	}
 	if worse {
-		return c, "integration_below_best", fmt.Sprintf(gateEvalBelowBestFmt, port.Label, port.Value, port.Unit, at, t.Rate, share*100), true
+		return c, "integration_below_best", fmt.Sprintf(gateEvalBelowBestFmt, port.Label, port.Value, port.Unit, at, t.Rate, share*100) + lifeText, true
 	}
 	return c, "", "", true
 }
