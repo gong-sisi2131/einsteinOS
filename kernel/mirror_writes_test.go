@@ -1674,3 +1674,28 @@ func TestTheFilesOfAPartWaitingToStartAgainAreNotItsAloneUntilItStarts(t *testin
 		t.Fatalf("started again, its file was not kept: %q", out)
 	}
 }
+
+// 12/14 04:11:29 to 04:18:28 the errors of include/baloon/gdn_vwin_fwd.hpp came through hdr_check.cpp,
+// a file build.sh wrote outside the workspace and compiled: the include is given with build.sh's
+// lines naming it
+func TestAnIncludeThroughAFileBuildShWroteIsSaidWithBuildShLines(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"include/baloon/gdn_vwin_fwd.hpp":  "#pragma once\n__global__ void gdn_ab_multi_kernel();\n",
+		".einsteinOS/verify/uint/build.sh": "set -e\nfor h in include/baloon/*.hpp; do echo \"#include \\\"$h\\\"\" > $W/hdr_check.cpp\n  clang++ -std=c++17 -Iinclude -c $W/hdr_check.cpp -o /dev/null\ndone\n",
+	})
+	noteMirrorConv("uint", dir, "9721adb9", "")
+	out := "[header] include/baloon/gdn_vwin_fwd.hpp\n" +
+		"In file included from /tmp/einsteinos_tmp_uint/baloon_integration_whole/hdr_check.cpp:1:\n" +
+		"include/baloon/gdn_vwin_fwd.hpp:2:1: error: unknown type name '__global__'\n" +
+		"__global__ void gdn_ab_multi_kernel();\n"
+	got := includeLinesOf("uint", out)
+	if !strings.Contains(got, "  /tmp/einsteinos_tmp_uint/baloon_integration_whole/hdr_check.cpp:1 — not a file of the unit's mirror\n") {
+		t.Fatalf("%q", got)
+	}
+	if !strings.Contains(got, ".einsteinOS/verify/uint/build.sh") || !strings.Contains(got, "2, 3") {
+		t.Fatalf("build.sh's lines 2 and 3 name hdr_check: %q", got)
+	}
+}

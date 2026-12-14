@@ -2129,6 +2129,11 @@ const (
 	includeLineHeldFmt = "the mirror held it when the conversations began"
 	// %[1]s the conversation that put it in
 	includeLinePutInFmt = "put in by %[1]s"
+	// %[1]s the file as the compiler named it, %[2]s the line number: 12/14 04:11:29 to 04:18:28
+	// the errors of include/baloon/gdn_vwin_fwd.hpp came through
+	// /tmp/einsteinos_tmp_uintegration6801c77ff6f7/baloon_integration_whole/hdr_check.cpp:1, a file
+	// build.sh wrote and compiled, and the includes given were none
+	includeLineOutsideFmt = "  %[1]s:%[2]s — not a file of the unit's mirror\n"
 )
 
 // includeLinesOf: each line of a file of the unit's mirror through which an error the failed
@@ -2168,8 +2173,20 @@ func includeLinesOf(unitID, out string) string {
 		}
 		for _, c := range chain {
 			file := u.mirrorFileOf(filepath.ToSlash(c[0]))
+			if file == "" {
+				// a file build.sh made outside the workspace, with the lines of build.sh naming it
+				key := path.Base(c[0]) + ":" + c[1]
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				b.WriteString(fmt.Sprintf(includeLineOutsideFmt, filepath.ToSlash(c[0]), c[1]))
+				b.WriteString(u.buildLinesNaming(path.Base(c[0])))
+				n++
+				continue
+			}
 			key := file + ":" + c[1]
-			if file == "" || seen[key] {
+			if seen[key] {
 				continue
 			}
 			seen[key] = true
