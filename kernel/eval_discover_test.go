@@ -311,3 +311,14 @@ func TestACandidateNamedBeforeIsSaidNotTaken(t *testing.T) {
 		t.Fatalf("%q", buf.String())
 	}
 }
+
+// 12/14 12:42:54 to 13:04:16 nothing said what had taken 21 minutes.
+func TestEvalStageTimesAreSaid(t *testing.T) {
+	s := evalStageTimes{size: 2300 * time.Millisecond, clone: 95 * time.Second, measure: 19 * time.Minute}
+	if got := s.String(); got != " [its size read in 2s, cloned in 1m35s, measured in 19m0s]" {
+		t.Fatalf("%q", got)
+	}
+	if (evalStageTimes{}).String() != "" {
+		t.Fatal("nothing timed: nothing said")
+	}
+}

@@ -194,26 +194,36 @@ func evalDiscover(task string, exclude []string, accept func(repo string) (bool,
 				failed = append(failed, key)
 				continue
 			}
-			if why := evalTooLarge(r.Owner, r.Name); why != "" {
-				log.Printf("eval_discover: %s not taken: %s", key, why)
+			var st evalStageTimes
+			began := time.Now()
+			whyLarge := evalTooLarge(r.Owner, r.Name)
+			st.size = time.Since(began)
+			if why := whyLarge; why != "" {
+				log.Printf("eval_discover: %s not taken: %s%s", key, why, st)
 				tr.NotTaken = append(tr.NotTaken, key+": "+why)
 				evalRecordNotTaken(key, why)
 				continue
 			}
-			if err := evalCloneFn(r.Owner, r.Name, evalBareDir(key)); err != nil {
-				log.Printf("eval_discover: %s not taken: does not clone (%v)", key, err)
+			began = time.Now()
+			errClone := evalCloneFn(r.Owner, r.Name, evalBareDir(key))
+			st.clone = time.Since(began)
+			if err := errClone; err != nil {
+				log.Printf("eval_discover: %s not taken: does not clone (%v)%s", key, err, st)
 				tr.NotTaken = append(tr.NotTaken, fmt.Sprintf("%s: does not clone (%v)", key, err))
 				evalRecordNotTaken(key, fmt.Sprintf("does not clone (%v)", err))
 				failed = append(failed, key)
 				continue
 			}
-			if ok, why := accept(key); !ok {
-				log.Printf("eval_discover: %s not taken: %s", key, why)
+			began = time.Now()
+			ok, why := accept(key)
+			st.measure = time.Since(began)
+			if !ok {
+				log.Printf("eval_discover: %s not taken: %s%s", key, why, st)
 				tr.NotTaken = append(tr.NotTaken, key+": "+why)
 				evalRecordNotTaken(key, why)
 				continue
 			} else {
-				log.Printf("eval_discover: %s taken: %s", key, why)
+				log.Printf("eval_discover: %s taken: %s%s", key, why, st)
 				tr.Taken = append(tr.Taken, key+": "+why)
 			}
 			good = append(good, r)
@@ -279,3 +289,25 @@ func evalCloneArgs(route, owner, name, dir string) []string {
 // this search or measured before in this run, said as every other candidate not taken is. 12/14
 // 12:42:54 attempt 2 named 4 candidates, and the log said of one of them alone what became of it.
 const evalNotTakenLogFmt = "eval_discover: %[1]s not taken: %[2]s"
+
+// evalStageTimes: how long a candidate's size, clone and measuring took, said after what came of it.
+// 12/14 12:42:54 attempt 2 named 4 candidates, and the log said nothing until 13:04:16, when
+// efeslab/fiddler was not taken — of the 21 minutes nothing said what had taken them, nor what
+// had become of the other three.
+type evalStageTimes struct{ size, clone, measure time.Duration }
+
+func (s evalStageTimes) String() string {
+	var p []string
+	for _, x := range []struct {
+		name string
+		d    time.Duration
+	}{{"its size read in", s.size}, {"cloned in", s.clone}, {"measured in", s.measure}} {
+		if x.d > 0 {
+			p = append(p, x.name+" "+x.d.Round(time.Second).String())
+		}
+	}
+	if len(p) == 0 {
+		return ""
+	}
+	return " [" + strings.Join(p, ", ") + "]"
+}
