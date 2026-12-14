@@ -285,7 +285,9 @@ func (r *devRun) integrationModelAnswer(unit DevPlanNode, baseRef string) Integr
 	// and what another reference commit's integration unit ran to the implementation's tokens:
 	// 12/13 19:41:54 uintegration6801c77ff6f7's conversation wrote in its e2e.sh that the tree had
 	// no real-model backend, build/generate_cli having agreed at 5.57 tok/s in uintegration01529aaa82b9
-	p.Inventory += otherAgreedBlock(others, tree)
+	othersText := otherAgreedBlock(others, tree)
+	registerOtherAgreed(unit.ID, othersText)
+	p.Inventory += othersText
 	// the text path's groups no part started names (model_path.go)
 	if u := unclaimedPathGroups(ms, p.Parts); len(u) > 0 && len(p.Parts) > 0 {
 		log.Printf(integrationUnclaimedLogFmt, unit.ID, len(u), len(p.Parts), strings.Join(u, " "))
@@ -877,7 +879,7 @@ func startIntegrationParts(unitID, parent string, parts []string, body string, f
 	prompts := map[string]string{}    // addr -> the prompt its part was started with
 	start := func(part string) (SpawnResult, bool) {
 		// read at each start: a part started again after a run whose tokens agreed is told of it
-		prompt := spawnPrompt(parent, "work", part, body+partFilesOf(unitID, part, files)+partSharedBlock(unitID)+e2eAgreedPartBlock(unitID, mirror))
+		prompt := spawnPrompt(parent, "work", part, body+partFilesOf(unitID, part, files)+partSharedBlock(unitID)+e2eAgreedPartBlock(unitID, mirror)+otherAgreedOf(unitID))
 		res, err := spawnConvWith(parent, "work", prompt, kernelPartPolicy(parent))
 		if err != nil {
 			log.Printf(integrationPartsLogFmt, unitID, 0, len(parts), shortID(parent), fmt.Sprintf("%q: %v", part, err))

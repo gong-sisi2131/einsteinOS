@@ -121,3 +121,15 @@ func TestOtherTreeIn(t *testing.T) {
 		t.Error("no kept tree, nothing")
 	}
 }
+
+// 12/13 22:11:33 the parts of uintegration6801c77ff6f7 started with nothing of uintegration01529aaa82b9's run.
+func TestOtherAgreedRegistered(t *testing.T) {
+	registerOtherAgreed("uintegrationreg01", "block")
+	if otherAgreedOf("uintegrationreg01") != "block" {
+		t.Fatal("the planner's block is the parts'")
+	}
+	registerOtherAgreed("uintegrationreg01", "")
+	if otherAgreedOf("uintegrationreg01") != "" {
+		t.Fatal("a planner given none leaves the parts none")
+	}
+}

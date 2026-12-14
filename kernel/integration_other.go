@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -250,4 +251,29 @@ func otherTreeIn(tree, unitID string) string {
 		pushed = fmt.Sprintf(otherTreePushedFmt, p.Branch, shortSHA(p.SHA))
 	}
 	return fmt.Sprintf(otherTreeFmt, len(t.Files), len(differs), len(absent), t.At.UTC().Format("01/02 15:04:05"), pushed, files)
+}
+
+// otherAgreedFor: the block the unit's planner was last given (otherAgreedBlock), which the part
+// conversations the planner's answer starts are given as they start. 12/13 22:11:33 the driver
+// part 49e5d5c1 of uintegration6801c77ff6f7 started with its scope alone and went on to write
+// src/model/generate_model.cu, build/generate_cli having agreed in uintegration01529aaa82b9.
+var (
+	otherAgreedMu  sync.Mutex
+	otherAgreedFor = map[string]string{}
+)
+
+func registerOtherAgreed(unitID, block string) {
+	otherAgreedMu.Lock()
+	defer otherAgreedMu.Unlock()
+	if block == "" {
+		delete(otherAgreedFor, unitID)
+		return
+	}
+	otherAgreedFor[unitID] = block
+}
+
+func otherAgreedOf(unitID string) string {
+	otherAgreedMu.Lock()
+	defer otherAgreedMu.Unlock()
+	return otherAgreedFor[unitID]
 }
