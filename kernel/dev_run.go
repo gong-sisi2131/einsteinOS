@@ -437,7 +437,7 @@ func dev_from_theorems(pid int64, step *Step) (string, error) {
 	log.Printf("dev_from_theorems: %s all %d units pass. pipeline complete, branch %s ready for main conv.\n%s",
 		repo, len(leaves), branch, plan.Summary())
 	PRFeedbackAdd(pid, fmt.Sprintf("- dev_from_theorems: all %d units pass, branch %s ready", len(leaves), branch))
-	devCompletionPR(pid, step.Owner, step.Repo, repo, branch, step.SHA, verdicts)
+	completionPR(pid, step, repo, branch, verdicts)
 	log.Printf("dev_from_theorems: conv_registry:\n%s", ConvRegistryStatus())
 	// one pr_pipeline is complete: the next reference commit (ref_cursor.go), whose dev
 	// branch starts from this one
