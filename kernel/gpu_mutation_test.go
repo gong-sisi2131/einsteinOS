@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,5 +157,27 @@ func TestEveryDefinitionOfTheKernelIsSkipped(t *testing.T) {
 	unchecked, inconclusive := resultUnchecked(ws, build, test, "", files, time.Minute, time.Minute)
 	if len(unchecked) != 0 || len(inconclusive) != 0 {
 		t.Fatalf("the linked copy skipped, the test fails: unchecked %v inconclusive %v", unchecked, inconclusive)
+	}
+}
+
+// 12/15 the copies' test runs were not kept: each is said with its exit and its last lines.
+func TestEachCopysTestIsSaid(t *testing.T) {
+	realRunner(t)
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	ws := t.TempDir()
+	unit := "u2726a197a5"
+	build, test := devVerifyScripts(unit)
+	write(t, ws, build, "true")
+	write(t, ws, "src/k.cu", "__global__ void l2_norm(float* o) {\n    o[0] = 1;\n}\n")
+	write(t, ws, test, "echo 'l2_norm rel=79.2'; echo 'U272 UNIT TESTS FAILED (38)'; exit 1")
+	files := map[string][]string{"l2_norm": {"src/k.cu"}}
+	unchecked, _ := resultUnchecked(ws, build, test, "", files, time.Minute, time.Minute)
+	if len(unchecked) != 0 {
+		t.Fatalf("%v", unchecked)
+	}
+	if got := buf.String(); !strings.Contains(got, "the copy with l2_norm's body skipped (") || !strings.Contains(got, "test.sh exited 1 (<nil>)") || !strings.Contains(got, "its last lines: l2_norm rel=79.2 | U272 UNIT TESTS FAILED (38)") {
+		t.Fatalf("%q", got)
 	}
 }

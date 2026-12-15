@@ -11,6 +11,7 @@ package kernel
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -272,15 +273,43 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 			continue
 		}
 		var code int
+		var out string
 		var err error
 		ts := time.Now()
-		onGPUs(func() { code, _, err = devVerifyRunner(env+"bash "+test+" 2>&1", muts[i].dir, testTimeout) })
-		mt.test += time.Since(ts)
+		onGPUs(func() { code, out, err = devVerifyRunner(env+"bash "+test+" 2>&1", muts[i].dir, testTimeout) })
+		took := time.Since(ts)
+		mt.test += took
+		// what the copy's test did is said: 12/15 00:48, 01:56 and 03:04 u2726a197a5's copies were
+		// tested "one after another in 1s", one of six said to exit 0 each time, a different one,
+		// and by hand the copy with l2_norm's body skipped failed its test.sh three times of three
+		// ("U272 UNIT TESTS FAILED (38)", exit 1) — nothing of the copies' runs was kept
+		log.Printf(mutationTestLogFmt, k, muts[i].dir, code, err, took.Round(time.Millisecond), mutationTail(out))
 		if err == nil && code == 0 {
 			unchecked = append(unchecked, k)
 		}
 	}
 	return unchecked, inconclusive, mt
+}
+
+// %[1]s the kernel, %[2]s the copy, %[3]d its test's exit, %[4]v the runner's error, %[5]s how long,
+// %[6]s the test's last lines
+const mutationTestLogFmt = "dev_verify: the copy with %[1]s's body skipped (%[2]s): test.sh exited %[3]d (%[4]v) in %[5]s; its last lines: %[6]s"
+
+// mutationTail: the last lines of a copy's test output, at most 4, on one line.
+func mutationTail(out string) string {
+	ls := strings.Split(strings.TrimSpace(out), "\n")
+	if len(ls) > 4 {
+		ls = ls[len(ls)-4:]
+	}
+	for i := range ls {
+		if len(ls[i]) > 160 {
+			ls[i] = ls[i][:160]
+		}
+	}
+	if len(ls) == 1 && ls[0] == "" {
+		return "(none)"
+	}
+	return strings.Join(ls, " | ")
 }
 
 // %[1]s the unit, %[2]s test.sh, %[3]d copies, %[4]d built at once, %[5]s their builds, %[6]s their tests
