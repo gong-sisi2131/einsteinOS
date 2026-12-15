@@ -51,6 +51,7 @@ func (m *refMasker) Replace(s string) string {
 	if m == nil || m.re == nil {
 		return s
 	}
+	s = protectKernelNames(s) // .einsteinOS/ and einsteinOS/<branch> are the kernel's (ref_mask_kernel.go)
 	// a match consumes its boundary characters, so neighbours separated by one character
 	// need another pass
 	for i := 0; i < 4; i++ {
@@ -63,7 +64,7 @@ func (m *refMasker) Replace(s string) string {
 	if m.inner != nil {
 		s = m.inner.ReplaceAllStringFunc(s, func(w string) string { return m.repl[w] })
 	}
-	return s
+	return restoreKernelNames(s)
 }
 
 func (m *refMasker) replaceOnce(s string) string {
@@ -193,7 +194,7 @@ func maskRequirements(req UnitRequirements, m *refMasker) UnitRequirements {
 func maskShownPrompt(repo, prompt string) string {
 	out := newRefMask(refMaskIdent, repo).Replace(prompt)
 	if _, name, ok := strings.Cut(repo, "/"); ok && name != "" {
-		if n := strings.Count(strings.ToLower(out), strings.ToLower(name)); n > 0 {
+		if n := leftAfterMask(out, name); n > 0 {
 			log.Printf(refMaskLeakFmt, n, name)
 		}
 	}

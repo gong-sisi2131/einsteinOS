@@ -1,0 +1,75 @@
+package kernel
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// 12/15 moonds' reference is named einsteinOS: its name masked, the kernel's own names kept
+func TestTheKernelsOwnNamesAreNotTheReferencesWhenTheyShareAWord(t *testing.T) {
+	m := newRefMask(refMaskIdent, "gong-sisi2131/einsteinOS")
+	in := "theory at .einsteinOS/theory.md, scripts .einsteinOS/verify/u1/build.sh, on branch einsteinOS/dev-0b193cd71a; " +
+		"ported from gong-sisi2131/einsteinOS: einsteinOS v0.11-go booting"
+	out := m.Replace(in)
+	for _, kept := range []string{".einsteinOS/theory.md", ".einsteinOS/verify/u1/build.sh", "einsteinOS/dev-0b193cd71a"} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("the kernel's %q was masked: %s", kept, out)
+		}
+	}
+	if strings.Contains(out, "gong-sisi2131") || strings.Contains(out, "einsteinOS v0.11") {
+		t.Errorf("the reference's own names are still there: %s", out)
+	}
+	if n := leftAfterMask(out, "einsteinOS"); n != 0 {
+		t.Errorf("%d occurrence(s) counted as left, the kernel's names among them: %s", n, out)
+	}
+	// any other reference: the kernel's names hold none of its names, nothing changes
+	s := newRefMask(refMaskIdent, "Niko1221/Strata").Replace("include/strata/x.h on einsteinOS/dev-1 with .einsteinOS/theory.md")
+	if strings.Contains(strings.ToLower(s), "strata") || !strings.Contains(s, "einsteinOS/dev-1 with .einsteinOS/theory.md") {
+		t.Errorf("a Strata reference masked as before: %s", s)
+	}
+}
+
+// run for real: the sweep renames a path holding the reference's name, never the kernel's own
+func TestTheSweepRenamesNoneOfTheKernelsOwnPaths(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	g := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write := func(f, s string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755)
+		os.WriteFile(filepath.Join(dir, f), []byte(s), 0o644)
+	}
+	g("init", "-q")
+	write(".einsteinOS/theory.md", "the theory of einsteinOS, kept at .einsteinOS/theory.md")
+	write(".einsteinOS/verify/u1/build.sh", "cmake -B build # for einsteinOS/dev-1\n")
+	write("src/einsteinOS_core.cpp", "// einsteinOS core\n")
+	g("add", "-A")
+	g("commit", "-q", "-m", "x")
+	changed, renamed, err := devMaskTree(dir, newRefMask(refMaskIdent, "gong-sisi2131/einsteinOS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{".einsteinOS/theory.md", ".einsteinOS/verify/u1/build.sh"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("the kernel's %s was renamed away", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "src/einsteinOS_core.cpp")); err == nil || renamed != 1 {
+		t.Errorf("the reference-named source should be the one path renamed (renamed %d)", renamed)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, ".einsteinOS/theory.md"))
+	if !strings.Contains(string(b), ".einsteinOS/theory.md") || strings.Contains(string(b), "of einsteinOS,") {
+		t.Errorf("theory.md: the kernel's path kept, the reference's name masked: %q", b)
+	}
+	if changed == 0 {
+		t.Error("nothing masked")
+	}
+}
