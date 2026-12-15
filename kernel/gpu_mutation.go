@@ -106,6 +106,57 @@ func kernelFiles(ws, unitID string, own map[string]bool, perFile map[string][]st
 			}
 		}
 	}
+	// every other CUDA file of the workspace that defines the kernel: the copy build.sh links may
+	// be none of the port map's or the changed files' — 12/14 00:48, 01:56 and 03:04 u2726a197a5's
+	// test was said to exit 0 with the bodies of beta_sigmoid, out_norm and l2_norm skipped in
+	// turn, the test unchanged since 12/14 16:28; l2_norm is defined in both
+	// src/kernels/cuda/ilu_native_gdn_pre.cu, which its build.sh compiles, and
+	// src/kernels/gpu/gdn_native_pre.cu, and with the body skipped in the first the test failed
+	// three times of three ("l2_norm rel=79.2 … l2 mismatch")
+	for f, ks := range workspaceKernelFiles(ws) {
+		if isTestPath(f) {
+			continue
+		}
+		for _, k := range ks {
+			if own[k] && launched[k] {
+				add(k, f)
+			}
+		}
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
+
+// workspaceKernelFiles: each CUDA file of ws (not under .git or a build directory), relative, with
+// the kernels it defines.
+func workspaceKernelFiles(ws string) map[string][]string {
+	out := map[string][]string{}
+	_ = filepath.WalkDir(ws, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "build", "_build", "cmake-build", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if ext := filepath.Ext(p); ext != ".cu" && ext != ".cuh" {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		if ks := kernelNamesIn(string(b)); len(ks) > 0 {
+			rel, _ := filepath.Rel(ws, p)
+			out[filepath.ToSlash(rel)] = ks
+		}
+		return nil
+	})
 	return out
 }
 

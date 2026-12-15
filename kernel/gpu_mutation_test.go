@@ -132,3 +132,29 @@ func TestTheCheckOfAUnitsKernelsMeasuresWhatItsBuildsAndTestsTook(t *testing.T) 
 		t.Errorf("%q", got)
 	}
 }
+
+// 12/15 l2_norm is defined in src/kernels/cuda/ilu_native_gdn_pre.cu, which u2726a197a5's build.sh
+// compiles, and in src/kernels/gpu/gdn_native_pre.cu: the body is skipped in both, the one the
+// port map names and the one the build links, and the test reading the result fails.
+func TestEveryDefinitionOfTheKernelIsSkipped(t *testing.T) {
+	realRunner(t)
+	ws := t.TempDir()
+	unit := "u2726a197a5"
+	build, test := devVerifyScripts(unit)
+	write(t, ws, build, "true")
+	write(t, ws, "src/kernels/cuda/ilu_native_gdn_pre.cu", "__global__ void l2_norm(float* o) {\n    o[0] = 1;\n}\n")
+	write(t, ws, "src/kernels/gpu/gdn_native_pre.cu", "__global__ void\nl2_norm(float* o)\n{\n    o[0] = 1;\n}\n")
+	write(t, ws, "tests/u272/test_u272.cu", "__global__ void l2_norm(float* o) { o[0] = 2; }\n")
+	write(t, ws, PortMapPath(unit), "src/kernels/cuda/native_gdn_preprocess.cu\tl2_norm\tsrc/kernels/gpu/gdn_native_pre.cu\tl2_norm\n")
+	own := map[string]bool{"l2_norm": true}
+	files := kernelFiles(ws, unit, own, nil, own)
+	if got := strings.Join(files["l2_norm"], " "); got != "src/kernels/cuda/ilu_native_gdn_pre.cu src/kernels/gpu/gdn_native_pre.cu" {
+		t.Fatalf("both definitions, not the test's: %q", got)
+	}
+	// the test reads what the linked copy computed
+	write(t, ws, test, "! grep -q 'body skipped' src/kernels/cuda/ilu_native_gdn_pre.cu")
+	unchecked, inconclusive := resultUnchecked(ws, build, test, "", files, time.Minute, time.Minute)
+	if len(unchecked) != 0 || len(inconclusive) != 0 {
+		t.Fatalf("the linked copy skipped, the test fails: unchecked %v inconclusive %v", unchecked, inconclusive)
+	}
+}
