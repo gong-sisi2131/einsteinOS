@@ -203,3 +203,23 @@ func TestACopyPassingOnceThenFailingIsInconclusive(t *testing.T) {
 		t.Fatalf("passing twice: unchecked, got %v", unchecked)
 	}
 }
+
+// 12/15 06:12 to 06:31 copies were rebuilt alone one after another, nothing saying why their builds
+// beside each other had failed.
+func TestACopysFailedBuildIsSaid(t *testing.T) {
+	realRunner(t)
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	ws := t.TempDir()
+	unit := "u61716a9a8a"
+	build, test := devVerifyScripts(unit)
+	// fails the first time in each copy, builds the second
+	write(t, ws, build, "if [ -e built ]; then exit 0; fi; touch built; echo 'ld: cannot open output file /tmp/einsteinos_tmp_u/x.o'; exit 1")
+	write(t, ws, "src/k.cu", "__global__ void gather_rows_kernel(float* o) {\n    o[0] = 1;\n}\n")
+	write(t, ws, test, "exit 1")
+	resultUnchecked(ws, build, test, "", map[string][]string{"gather_rows_kernel": {"src/k.cu"}}, time.Minute, time.Minute)
+	if got := buf.String(); !strings.Contains(got, "the copy with gather_rows_kernel's body skipped (") || !strings.Contains(got, "failed its build beside the others — built again alone; its last lines: ld: cannot open output file /tmp/einsteinos_tmp_u/x.o") {
+		t.Fatalf("%q", got)
+	}
+}

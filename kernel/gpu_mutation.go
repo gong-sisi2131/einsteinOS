@@ -204,8 +204,13 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 			}
 		}
 	}()
+	buildOuts := make(map[string]string)
+	var buildMu sync.Mutex
 	buildOne := func(dir string) error {
-		code, _, err := devVerifyRunner(env+"bash "+build+" 2>&1", dir, buildTimeout)
+		code, out, err := devVerifyRunner(env+"bash "+build+" 2>&1", dir, buildTimeout)
+		buildMu.Lock()
+		buildOuts[dir] = out
+		buildMu.Unlock()
 		if err == nil && code != 0 {
 			err = fmt.Errorf("build.sh exited %d with the body skipped", code)
 		}
@@ -262,6 +267,10 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 	// a build that failed among others is built again alone, then each copy is tested in turn
 	for i, k := range names {
 		if muts[i].why == "" && failed[i] {
+			// why it failed beside the others: 12/15 06:12 to 06:31 u61716a9a8a's copies were
+			// tested 6.5 minutes apart, one rebuilt alone after another, and 05:03 to 05:36
+			// u2726a197a5's six, nothing saying why their builds beside each other had failed
+			log.Printf(mutationBuildFailedLogFmt, k, muts[i].dir, mutationTail(buildOuts[muts[i].dir]))
 			rb := time.Now()
 			if err := buildOne(muts[i].dir); err != nil {
 				muts[i].why = err.Error()
@@ -306,6 +315,9 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 
 // %[1]s the kernel, %[2]d the second run's exit
 const mutationTwiceFmt = "%[1]s (its copy's test.sh exited 0, then %[2]d run again)"
+
+// %[1]s the kernel, %[2]s the copy, %[3]s its build's last lines
+const mutationBuildFailedLogFmt = "dev_verify: the copy with %[1]s's body skipped (%[2]s) failed its build beside the others — built again alone; its last lines: %[3]s"
 
 // %[1]s the kernel, %[2]s the copy, %[3]d its test's exit, %[4]v the runner's error, %[5]s how long,
 // %[6]s the test's last lines
