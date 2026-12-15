@@ -179,33 +179,3 @@ func devNewBranchBase(devRepo string) string {
 	}
 	return devDefaultBase
 }
-
-// ---- the completion PR, at a reference's last commit -------------------------------------------
-//
-// 12/15 08:42 moonds' first pipeline, einsteinOS's commit 0 of 1959, opened chen-daqi312/moonds#1:
-// a pipeline opened its dev branch's completion PR whenever it completed, and unfolded commit by
-// commit a reference gives a dev branch for each commit — einsteinOS's 1959 and Fast-DDS's 6074 would
-// have been as many PRs. The work of a commit is its dev branch, where the next commit starts; the PR
-// is the reference's end: its last commit, or the one commit a run without an unfolding was given.
-
-const completionPRWaitsFmt = "dev_from_theorems: %[1]s commit %[2]d of %[3]d complete — the completion PR waits for its last commit; the work is %[4]s"
-
-// refPipelineAtLast: whether the pipeline pid runs for full is its reference's last commit (or no
-// unfolding is bound for it), and where it is.
-func refPipelineAtLast(pid int64, full string) (last bool, idx, total int) {
-	b, ok := refBoundOf(pid, full)
-	if !ok {
-		return true, 0, 1
-	}
-	return b.Idx >= b.Total-1, b.Idx, b.Total
-}
-
-// completionPR opens the dev branch's completion PR at the reference's last commit only.
-func completionPR(pid int64, step *Step, repo, branch string, verdicts []string) {
-	full := step.Owner + "/" + step.Repo
-	if last, idx, total := refPipelineAtLast(pid, full); !last {
-		log.Printf(completionPRWaitsFmt, full, idx, total, branch)
-		return
-	}
-	devCompletionPR(pid, step.Owner, step.Repo, repo, branch, step.SHA, verdicts)
-}
