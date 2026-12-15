@@ -81,3 +81,20 @@ func TestAReferenceIsUnfoldedUpToItsRevisionAcrossARestart(t *testing.T) {
 		t.Errorf("after a restart the revision is the cursor file's: A,X 2.14; got %s", got)
 	}
 }
+
+// the kernel's own reading of moonds' task: the dev repo and its two references, each once, with
+// their revisions — not "Fast-DDS（2.14.x" or "Fast-DDS@ebca8835" as repositories of their own
+func TestMoondsTaskNamesItsDevRepoAndTwoReferencesOnce(t *testing.T) {
+	task := "项目在 chen-daqi312/moonds，分支是 main：github.com/chen-daqi312/moonds 所以直接参考两个仓库：" +
+		"操作系统部分参考 github.com/gong-sisi2131/einsteinOS@ad5cf5ab gong-sisi2131/einsteinOS（Go 写的），" +
+		"通信层参考 github.com/eProsima/Fast-DDS@ebca8835 eProsima/Fast-DDS（2.14.x 分支，不是 master 的 3.x）。\n" +
+		"前面贴着中文也行：参考Niko1221/Strata"
+	var got []string
+	for _, r := range extractRepoMentions(task) {
+		got = append(got, r.Owner+"/"+r.Name+"@"+r.Rev)
+	}
+	want := "chen-daqi312/moonds@ gong-sisi2131/einsteinOS@ad5cf5ab eProsima/Fast-DDS@ebca8835 Niko1221/Strata@"
+	if strings.Join(got, " ") != want {
+		t.Errorf("mentions:\n got  %s\n want %s", strings.Join(got, " "), want)
+	}
+}

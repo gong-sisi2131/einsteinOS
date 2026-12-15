@@ -379,13 +379,17 @@ func extractRepoMentions(text string) []RefRepo {
 			word = strings.TrimSuffix(word, ".git")
 			parts := strings.SplitN(word, "/", 3)
 			if len(parts) == 2 && len(parts[0]) > 1 && len(parts[1]) > 1 {
-				owner, name := parts[0], parts[1]
-				if !strings.Contains(owner, ".") && !strings.Contains(owner, ":") &&
+				// a name is [A-Za-z0-9._-] here too: 12/15 "eProsima/Fast-DDS（2.14.x" was taken as the
+				// repository "Fast-DDS（2.14.x", and "eProsima/Fast-DDS@ebca8835" as a second one
+				owner := githubNameSuffix(parts[0])
+				name := strings.TrimSuffix(githubNamePrefix(parts[1]), ".git")
+				rev := mentionRev(parts[1][len(name):])
+				if len(owner) > 1 && len(name) > 1 && !strings.Contains(owner, ".") &&
 					!skip[name] && owner[0] >= 'A' && owner[0] <= 'z' {
 					key := owner + "/" + name
 					if !seen[key] {
 						seen[key] = true
-						repos = append(repos, RefRepo{Owner: owner, Name: name})
+						repos = append(repos, RefRepo{Owner: owner, Name: name, Rev: rev})
 					}
 				}
 			}

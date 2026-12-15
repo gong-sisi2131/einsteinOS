@@ -22,6 +22,19 @@ func githubRevPrefix(s string) string {
 	return strings.TrimRight(s, "./")
 }
 
+// githubNameSuffix: the longest suffix of s an owner can be ("参考Niko1221" → "Niko1221").
+func githubNameSuffix(s string) string {
+	i := len(s)
+	for i > 0 {
+		c := s[i-1]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			break
+		}
+		i--
+	}
+	return s[i:]
+}
+
 // mentionRev: the revision a mention names after "<owner>/<name>" — rest is what follows the
 // name: "@rev", "/tree/rev", "/commit/sha" — or "".
 func mentionRev(rest string) string {
