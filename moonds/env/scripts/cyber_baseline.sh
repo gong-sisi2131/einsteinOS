@@ -21,12 +21,15 @@
 #   bash cyber_baseline.sh diag      # why bazel's actions cannot start under fakechroot
 #   bash cyber_baseline.sh jobs      # Apollo's command on one target at 128, 16 and 1 concurrent
 #   bash cyber_baseline.sh why       # the tests failing alone again, with Cyber's log: why
+#   bash cyber_baseline.sh accept DIR  # moonds' acceptance: Cyber's tests with DIR in place of Fast-RTPS, compared
+#   bash cyber_baseline.sh compare   # the candidate's run against the baseline
 set -u
 APOLLO_SHA=${APOLLO_SHA:-d53aa3da47a06a08e6d0cd175d5623a34fa0d6aa}
 W=${CYBER_BASELINE_DIR:-/root/cyber_baseline}
 A=$W/apollo
 R=$W/results
-H=$(hostname | cut -c1-12 | sed "s/-*$//")
+HB=$(hostname | cut -c1-12 | sed "s/-*$//")
+H=$HB${CYBER_TAG:+-$CYBER_TAG}  # a candidate's run (accept) keeps its files apart: <host>-cand-*
 C=apollo_dev_${USER:-root}
 mkdir -p "$R"
 [ -r /etc/profile.d/proxy.sh ] && . /etc/profile.d/proxy.sh
@@ -954,6 +957,62 @@ why)  # each test recheck found failing alone, run again with Cyber's own log on
   done
   echo WHY_DONE
   ;;
+accept)  # moonds' completion standard: Cyber's own tests, by Apollo's own entry, with a candidate in
+  # place of the image's Fast-RTPS; then compare. The candidate is an install tree giving the 1.x API Cyber
+  # is written against (include/fastrtps/Domain.h, lib/libfastrtps.so*), built for the image (glibc 2.27)
+  cand=${2:?give the candidate install directory (include/fastrtps/..., lib/libfastrtps.so*)}
+  cand=$(readlink -f "$cand")
+  { [ -f "$cand/include/fastrtps/Domain.h" ] && ls "$cand"/lib/libfastrtps.so* >/dev/null 2>&1; } \
+    || { echo "not a Fast-RTPS 1.x install: $cand/include/fastrtps/Domain.h or $cand/lib/libfastrtps.so* missing"; exit 1; }
+  [ -f "$W/image/rootfs.done" ] || { echo "no image: run '$0 start' first"; exit 1; }
+  [ -f "$R/$HB-test.log" ] || { echo "no baseline ($R/$HB-test.log): run '$0 test' with Apollo's own Fast-RTPS first"; exit 1; }
+  fr=$FCR/usr/local/fast-rtps
+  stock=$(find "$fr/lib/" "$fr.stock/lib/" -maxdepth 1 -name 'libfastrtps.so.*' -printf '%f\n' 2>/dev/null | head -1)
+  say "accept: $cand in place of Apollo's ${stock:-Fast-RTPS}"
+  [ -e "$fr.stock" ] || mv "$fr" "$fr.stock" || exit 1   # Apollo's own, kept
+  restore() { rm -rf "$fr" && mv "$fr.stock" "$fr" && echo "Apollo's own Fast-RTPS is back at /usr/local/fast-rtps"; }
+  trap restore EXIT
+  rm -rf "$fr" && cp -a "$cand" "$fr" && echo "$cand" > "$fr/.candidate" || exit 1
+  # a clean output: Cyber is built against the candidate, not against what the baseline built
+  [ "${ACCEPT_DRY:-0}" = 1 ] || in_container "bazel clean --expunge >/dev/null 2>&1"
+  if [ "${ACCEPT_DRY:-0}" != 1 ]; then CYBER_TAG=cand bash "$0" test; CYBER_TAG=cand bash "$0" recheck; fi
+  restore; trap - EXIT
+  [ "${ACCEPT_DRY:-0}" = 1 ] || in_container "bazel clean --expunge >/dev/null 2>&1"
+  bash "$0" compare
+  ;;
+compare)  # every test passing with Apollo's own Fast-RTPS (side by side, or alone in recheck) must pass with
+  # the candidate; what fails with both is the baseline's, not the candidate's
+  python3 - "$R/$HB-test.log" "$R/$HB-recheck.txt" "$R/$HB-cand-test.log" "$R/$HB-cand-recheck.txt" <<'COMPARE_PY' | tee "$R/$HB-compare.txt"
+import re, sys, os
+def results(log, recheck):
+    st = {}
+    if not os.path.exists(log): return None
+    for line in open(log, errors="replace"):
+        line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+        m = re.match(r"^(//\S+)\s+(?:\(cached\) )?(PASSED|FAILED TO BUILD|FAILED|TIMEOUT|FLAKY|NO STATUS|SKIPPED)", line)
+        if m: st[m.group(1)] = m.group(2)
+    if os.path.exists(recheck):
+        for line in open(recheck):
+            p = line.split()
+            if len(p) == 2 and p[0] == "PASSES_ALONE": st[p[1]] = "PASSED (alone)"
+    return st
+base = results(sys.argv[1], sys.argv[2]); cand = results(sys.argv[3], sys.argv[4])
+if base is None or cand is None:
+    print("missing:", sys.argv[1] if base is None else sys.argv[3]); sys.exit(1)
+ok = lambda s: s is not None and s.startswith("PASSED")
+required = sorted(t for t, s in base.items() if ok(s))
+regress = [t for t in required if not ok(cand.get(t))]
+better = sorted(t for t, s in base.items() if not ok(s) and ok(cand.get(t)))
+both = sorted(t for t, s in base.items() if not ok(s) and not ok(cand.get(t)))
+dds = lambda t: t.startswith(("//cyber/transport", "//cyber/service_discovery"))
+print(f"baseline: {len(required)} of {len(base)} pass with Apollo's own Fast-RTPS ({sum(map(dds, required))} DDS-touching)")
+print(f"candidate: {sum(ok(cand.get(t)) for t in required)} of those {len(required)} pass")
+for t in regress: print(f"  REGRESSION {cand.get(t, 'not run')}  {t}{'  (DDS)' if dds(t) else ''}")
+for t in better: print(f"  now passes  {t}")
+for t in both: print(f"  fails with both (the baseline's)  {t}")
+print("ACCEPTED" if not regress else f"NOT ACCEPTED: {len(regress)} test(s) passing with Apollo's own Fast-RTPS fail with the candidate")
+COMPARE_PY
+  ;;
 status)  # is the test run working or stuck: the time, the log's end, compilers, bazel's server, fetched repos
   echo "now $(date -u +%T) UTC | bg: $(bg_running && echo running || echo 'not running')"
   echo "--- test log, last lines:"; tail -4 "$(ls -t "$R"/*-test.log 2>/dev/null | head -1)" 2>/dev/null | cut -c1-160
@@ -981,6 +1040,6 @@ log)
   echo "== all: $st | $W/all.log, last 25 lines:"; tail -n 25 "$W/all.log" 2>/dev/null
   ;;
 *)
-  sed -n '2,26p' "$0"
+  sed -n '2,28p' "$0"
   ;;
 esac
