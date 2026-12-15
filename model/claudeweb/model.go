@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"log"
@@ -836,6 +837,8 @@ rounds:
 					m.effort = other
 					m.mu.Unlock()
 					webReq.Effort = other // only the effort: thinking stays as the client sends it
+					// the kernel sets the wait beside its verifications (quota_wait.go)
+					kernel.NoteQuotaWait(time.Now(), wait)
 					rateLimitSleep(wait)
 					continue
 				} else {
@@ -843,6 +846,8 @@ rounds:
 					wait := time.Until(curReady)
 					log.Printf("claudeweb: rate limit on effort=%s, waiting %v", curEffort, wait.Truncate(time.Second))
 					m.mu.Unlock()
+					// the kernel sets the wait beside its verifications (quota_wait.go)
+					kernel.NoteQuotaWait(time.Now(), wait)
 					rateLimitSleep(wait)
 					continue
 				}
@@ -1075,10 +1080,17 @@ rounds:
 					rcfg.Touch = func() { kernel.TouchByConv(convID) }
 					rcfg.Window = settleWindow
 					if err := waitSettled(m.client, convID, func(id string) (bool, error) {
+						if err := m.client.accountPaged(id); err != nil {
+							return false, err
+						}
 						s, _, err := kernel.ConvSettled(id)
 						return s, err
 					}, rcfg); err != nil {
 						log.Printf("claudeweb: %s: waiting for its round to settle: %v", truncate(convID, 8), err)
+						if errors.Is(err, errAccountPaged) {
+							doExit(exitError, fmt.Sprintf("[API Error] %v", err))
+							return
+						}
 					}
 				}
 				log.Printf("claudeweb: empty stop_reason round %d (no tools), sending Continue (%d/3)",

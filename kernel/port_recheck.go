@@ -13,11 +13,17 @@ package kernel
 // all four had passed, and none was looked at again.
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 )
 
 const portRecheckFmt = "port_incomplete: measured again when the run restarted, %[1]d definition(s) the reference requires of this unit have no counterpart on the branch:\n%[2]s"
@@ -49,14 +55,64 @@ func portRecheck(plan *DevPlan, tree string, reqFn func(DevPlanNode) UnitRequire
 	return reopened
 }
 
-// branchTree extracts branch of the clone dir into a new temporary directory — the branch as
+// branchTarballURLFmt: one archive of a branch as GitHub has it — %[1]s owner/name, %[2]s the
+// branch, each segment escaped. A variable for tests.
+var branchTarballURLFmt = "https://api.github.com/repos/%[1]s/tarball/%[2]s"
+
+// branchTree puts branch of devRepo, as GitHub has it, into a new temporary directory: from one
+// archive of the branch fetched in one request, directly and then through the proxy as the
+// reference's archive is (ref_tarball.go), unpacked here — else, when that fails, from the
+// clone clone gives (git archive of its remote-tracking branch, gitArchiveTree). Reading a
+// branch needed a synced clone, and the sync fetched every branch of the repository: 12/10
+// 14:06:04–14:13:54 each of its 48 fetches of zeng-bin3123/baloon, 695 branches, was killed
+// with no output after 10 s on SSH, HTTPS and the proxy alike, while fetches of two named
+// branches took 3 s.
+func branchTree(devRepo, branch string, clone func() (string, error)) (string, error) {
+	if devRepo != "" {
+		var segs []string
+		for _, s := range strings.Split(branch, "/") {
+			segs = append(segs, url.PathEscape(s))
+		}
+		u := fmt.Sprintf(branchTarballURLFmt, devRepo, strings.Join(segs, "/"))
+		var errs []string
+		for _, proxy := range refFetchRoutes() {
+			tmp, err := os.MkdirTemp("", "einsteinos_recheck_")
+			if err != nil {
+				return "", err
+			}
+			if _, err := branchTarballFetch(u, proxy, tmp); err == nil {
+				os.Remove(tmp + ".tar.gz")
+				os.Remove(filepath.Join(tmp, ".complete"))
+				return tmp, nil
+			} else {
+				errs = append(errs, refRouteName(proxy)+": "+err.Error())
+			}
+			os.RemoveAll(tmp)
+			os.Remove(tmp + ".tar.gz")
+		}
+		log.Printf(branchTarballFailedFmt, devRepo, branch, strings.Join(errs, "; "))
+	}
+	if clone == nil {
+		return "", fmt.Errorf("no archive of %s and no clone to read it from", branch)
+	}
+	dir, err := clone()
+	if err != nil {
+		return "", err
+	}
+	return gitArchiveTree(dir, branch)
+}
+
+// %[1]s the repository, %[2]s the branch, %[3]s each route's error
+const branchTarballFailedFmt = "branch_tree: %[1]s %[2]s: no archive of the branch could be fetched (%[3]s) — read from the clone"
+
+// gitArchiveTree extracts branch of the clone dir into a new temporary directory — the branch as
 // the remote has it (refs/remotes/origin/<branch>, which the sync that made dir current has
 // just fetched), not the local branch of that name: GitCloneOrReuse ends in `git reset --hard
 // origin/HEAD`, and with the dev branch checked out that moves the local branch to main's
 // commit. 11/17 02:36 and 11/16 08:42 that made every passed unit look as if its port map were
 // not there, and each was reopened, while the branch on GitHub held them. A branch that was
 // never pushed has no remote-tracking branch; the local one is read then.
-func branchTree(dir, branch string) (string, error) {
+func gitArchiveTree(dir, branch string) (string, error) {
 	tmp, err := os.MkdirTemp("", "einsteinos_recheck_")
 	if err != nil {
 		return "", err
@@ -76,11 +132,7 @@ func branchTree(dir, branch string) (string, error) {
 // devPortRecheck runs portRecheck on the dev branch at the start of a run and saves the plan
 // when it reopened anything.
 func devPortRecheck(r *devRun) {
-	dir, err := devRepoLocalDir(r.devRepo)
-	if err != nil {
-		return
-	}
-	tree, err := branchTree(dir, r.branch)
+	tree, err := branchTree(r.devRepo, r.branch, func() (string, error) { return devRepoLocalDir(r.devRepo) })
 	if err != nil {
 		log.Printf("dev_requirements: %s: the branch could not be read to hold passed units to the reference again (%v)", r.repo, err)
 		return
@@ -94,6 +146,12 @@ func devPortRecheck(r *devRun) {
 		log.Printf("dev_requirements: %s %d passed unit(s) whose scripts on the branch read their port map — reopened: %s; %d unit(s) to do told before they start: %s",
 			r.repo, len(ids), strings.Join(ids, " "), len(told), strings.Join(told, " "))
 		devPlanSave(r.repo, r.devRepo, r.branch, r.plan, fmt.Sprintf("plan: scripts reading a port map — reopened %s, told %s", strings.Join(ids, " "), strings.Join(told, " ")))
+	}
+	// what each unit's commits put on the branch is the clone's history, not the archive's files
+	dir, err := devRepoLocalDir(r.devRepo)
+	if err != nil {
+		log.Printf("dev_requirements: %s: no clone to read the units' commits from (%v) — files at a reference file's path not looked for", r.repo, err)
+		return
 	}
 	prior := func(id string) []string { return devUnitPriorFiles(dir, r.branch, id) }
 	if ids := refPathRecheck(r.plan, prior, r.shown); len(ids) > 0 {
@@ -193,4 +251,53 @@ func portScriptRecheck(plan *DevPlan, tree, branch string, shownFn func(DevPlanN
 		told = append(told, l.ID)
 	}
 	return reopened, told
+}
+
+// branchTarballFetch: fetchTarball with a sign of life asked of the archive as gitGuard asks it
+// of git — the TLS handshake and the response's first line within gitStartWindow, then no
+// gitPushStallTimeout without a byte — and the archive given up for the next route otherwise.
+// 12/10 15:5x an archive of einsteinOS/dev-c880662efd, 6.2 MB, broke off in the TLS handshake
+// after 120 s through the proxy, and 90 s earlier one had sent no byte in 90 s; fetchTarball
+// waits up to 10 minutes on each route.
+func branchTarballFetch(u, proxy, dir string) (int, error) {
+	tr := &http.Transport{Proxy: nil, TLSHandshakeTimeout: gitStartWindow, ResponseHeaderTimeout: gitStartWindow}
+	if proxy != "" {
+		pu, err := url.Parse(proxy)
+		if err != nil {
+			return 0, err
+		}
+		tr.Proxy = http.ProxyURL(pu)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return 0, err
+	}
+	if tok := GetGHToken(); tok != "" {
+		req.Header.Set("Authorization", "token "+tok)
+	}
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return unpackTarGz(&stallReader{r: resp.Body, stall: gitPushStallTimeout, cancel: cancel}, dir)
+}
+
+// stallReader ends its request when no byte has come for stall.
+type stallReader struct {
+	r      io.Reader
+	stall  time.Duration
+	cancel func()
+}
+
+func (s *stallReader) Read(p []byte) (int, error) {
+	t := time.AfterFunc(s.stall, s.cancel)
+	n, err := s.r.Read(p)
+	t.Stop()
+	return n, err
 }

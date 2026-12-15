@@ -500,7 +500,7 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 		log.Printf("dev_verify: unit %s: %s", unitID, res.GateText)
 		return finish()
 	}
-	env := devVerifyEnvISA(gpuUsable, req.ISAFlags)
+	env := devVerifyEnvISA(gpuUsable, req.ISAFlags) + unitTmpEnv(unitID)
 	// a build of the unit's own workspace whose inputs did not change is not run again
 	// (verify_build_memo.go); the build runs under the probe, which records what it read and wrote
 	memoOn := !freshBuild() && filepath.Base(ws) == "einsteinos_verify_"+unitID
@@ -515,10 +515,12 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 			res.Build, res.BuildExit, res.BuildOut, res.BuildReused = m.Trace, m.Exit, m.Out, true
 			if m.Exit != 0 {
 				res.Compile, res.Smoke = "fail", "skipped"
+				linkGate(&res, ws, unitID, changed, m.Out)
 				return finish()
 			}
 			res.BuiltNothing = builtNothing(m, build)
 			res.Compile = "pass"
+			undefinedLinkPassed(unitID, changed, time.Now())
 			return runUnitTestStage(ws, unitID, gpuUsable, req, changed, buildTimeout, testTimeout, env, build, test, res, start)
 		}
 	}
@@ -539,11 +541,12 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 		// the compiler's errors wherever they are in the output, not only in its last 3000 bytes
 		errs := compileErrorLines(out, compileErrorLinesMax)
 		if errs != "" {
-			errs += undefinedRefNear(ws, out) + multipleDefNear(ws, out) + cmdlineMacroNear(ws, build, out) + undeclaredNear(ws, out) + undeclaredOnceWritten(unitID, out)
+			errs += undefinedRefNearFor(ws, unitID, out) + undefinedPassedNear(unitID, out) + multipleDefNear(ws, out) + cmdlineMacroNear(ws, build, out) + undeclaredNear(ws, out) + undeclaredOnceWritten(unitID, out)
 		}
 		if errs != "" && !strings.Contains(res.BuildOut, errs) {
 			res.BuildOut = fmt.Sprintf(compileErrorsFmt, strings.Count(errs, "\n"), errs) + res.BuildOut
 		}
+		linkGate(&res, ws, unitID, changed, out)
 	}
 	if err != nil {
 		res.Compile, res.BuildOut = "fail", "could not run build.sh: "+err.Error()
@@ -555,6 +558,7 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 		return finish()
 	}
 	res.Compile = "pass"
+	undefinedLinkPassed(unitID, changed, time.Now())
 
 	// what the build read and wrote, kept before test.sh can change anything it wrote
 	if blog != "" {
@@ -632,7 +636,7 @@ func runUnitTestStage(ws, unitID, gpuUsable string, req UnitRequirements, change
 			// the verification's own line comes when the evaluation returns, which can be
 			// hours later: what was measured until here is logged now
 			log.Printf("dev_verify: unit %s: compile=%s smoke=%s, every gate passed — the integration's evaluation starts", unitID, res.Compile, res.Smoke)
-			res.Gate, res.GateText = fn(ws, req.Benches)
+			onGPUs(func() { res.Gate, res.GateText = fn(ws, req.Benches) })
 		}
 	}
 	if machineGate != "" && res.Gate != machineGate {
@@ -672,6 +676,11 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 		weak = weakDefinitions(ws, changed)
 		rateLines = scriptRateLines(ws, unitID)
 	}
+	// every unit's: a kernel another unit's port map writes is that unit's port, not one this
+	// unit must map. 12/12 u5e0736f9b8 changed src/kernels/gpu/iq_quant.cu, whose six kernels
+	// pcd027bc02f's port map writes from src/kernels/cuda/iq_kernels.cu; kernel_unported held them
+	// at 16:13:15, port_extra and port_name_foreign held the rows it then wrote from its own
+	// reference at 16:47:53, and port_ref_file_unknown the rows from iq_kernels.cu at 17:52:41
 	mutScript, mutMissing := testMutatesMissing(ws, unitID, changed)
 	portMissingLines := portMissing(ws, unitID, req.Symbols)
 	var portMissingText string
@@ -692,6 +701,20 @@ func unitGateInput(ws, unitID string, req UnitRequirements, changed []string, bu
 // assembleWorkspace builds a clean directory = branch tip + the child's delta.
 // A fresh directory (not the mirror) so a stale object file from an earlier
 // attempt cannot make a build pass that would not pass from the branch.
+// freshFromVerified: the workspace a pass on the last build's directory is verified again in from
+// nothing — the tip with the delta's files as the verification that passed ran on them, read from
+// held (keepVerifiedDelta, taken as it began), not from the mirror the conversations go on
+// writing; the mirror only when they were not kept. 12/10 06:50:09 the
+// verification whose evaluation had compared the run with the unit's fastest and passed was
+// verified again from the mirror as it was at 06:50:24, src/driver/q35_moe.cu written at
+// 06:49:48 by moe (52d278fb) among it, and failed integration_below_best at 5.12 tok/s.
+func freshFromVerified(tipDir, mirror, held string, changed, removed []string) (string, error) {
+	if held == "" {
+		return assembleWorkspace(tipDir, mirror, changed, removed)
+	}
+	return assembleWorkspace(tipDir, held, changed, removed)
+}
+
 func assembleWorkspace(tipDir, mirrorDir string, changed, removed []string) (string, error) {
 	ws, err := os.MkdirTemp("", "einsteinos_verify_")
 	if err != nil {
@@ -758,6 +781,12 @@ func promoteBranch(cloneDir, devRepo, from, to string) error {
 		return err
 	}
 	if err := GitMerge(cloneDir, from, fmt.Sprintf("merge verified %s into %s", from, to)); err != nil {
+		// a conflict is of the two trees, not of the network: the error says so, and which files
+		// (12/12 11:25:31 u4decb4e657's verified tree and the dev branch had both changed
+		// .einsteinOS/verify/uintegration01529aaa82b9/build.sh and pd9efd3692a/build.sh)
+		if files := gitMergeConflicts(cloneDir, from); len(files) > 0 {
+			return &mergeConflictError{From: from, To: to, Files: files}
+		}
 		return err
 	}
 	return devGitPush(cloneDir, devRepo, to, 20)
@@ -770,6 +799,12 @@ func devWipBranch(branch, unitID string) string { return branch + "-wip-" + unit
 
 // devContBranch: where a fix attempt from the wip branch parks a tree it rejected (parkTarget).
 func devContBranch(branch, unitID string) string { return devWipBranch(branch, unitID) + "-cont" }
+
+// devBestBranch: where the integration unit's tree whose tokens agreed, the fastest so far, is
+// pushed (e2e_agreed_tree.go) — no park is pushed over it. 12/09 15:58:17 that tree was parked on
+// the wip branch, and the seven trees of 16:15 to 17:16, each failing to compile, were parked over
+// it on the same branch: neither wip branch, nor a clone of the repository, held it after.
+func devBestBranch(branch, unitID string) string { return devWipBranch(branch, unitID) + "-best" }
 
 // ---- the whole step ---------------------------------------------------------------------------
 
@@ -837,10 +872,20 @@ func devVerifyOnly(cloneDir, mirror, branch, baseRef, unitID, gpuUsable string, 
 	}
 	// a file of the delta another unit changed on the branch since this unit's mirror was primed
 	// is not written over (units side by side, dev_schedule.go): the unit runs again, alone
-	if moved := branchMovedUnder(cloneDir, mirror, base, changed, removed); len(moved) > 0 {
+	own := ownPushOn(unitID, baseRef)
+	if moved := movedByOthers(cloneDir, branchMovedUnder(cloneDir, mirror, base, changed, removed), own); len(moved) > 0 {
 		out.Err = fmt.Errorf("%w: %s", errBranchMoved, strings.Join(moved, " "))
 		log.Printf("dev_verify: unit %s: %d file(s) of its delta changed on %s since its mirror was primed (%s) — not verified over them", unitID, len(moved), baseRef, strings.Join(moved, " "))
 		return out
+	}
+	if own != nil {
+		changed, removed = withOwnPushFiles(mirror, base, own, changed, removed)
+		out.Changed, out.Removed = changed, removed
+	}
+	// the delta's files as this verification runs on them, for a run again from nothing
+	held, _, _ := keepVerifiedDelta(mirror, deltaFiles(mirror, changed, removed))
+	if held != "" {
+		defer os.RemoveAll(held)
 	}
 	ws, seeded, done, err := assembleWorkspaceKept(unitID, cloneDir, mirror, changed, removed)
 	if err != nil {
@@ -859,7 +904,7 @@ func devVerifyOnly(cloneDir, mirror, branch, baseRef, unitID, gpuUsable string, 
 	if (seeded || out.Result.BuildReused) && out.Result.Passed() {
 		// a pass on the last build's directory, or on its reused build, counts once it passes from nothing
 		log.Printf("dev_verify: unit %s passed on the build of its last verification — verified again from nothing before it counts", unitID)
-		fresh, ferr := assembleWorkspace(cloneDir, mirror, changed, removed)
+		fresh, ferr := freshFromVerified(cloneDir, mirror, held, changed, removed)
 		if ferr != nil {
 			out.Err = fmt.Errorf("assemble workspace: %w", ferr)
 			return out
@@ -994,6 +1039,22 @@ func devPushVerdict(cloneDir, mirror, devRepo, branch, baseRef, unitID string, c
 		} else if err := commitDelta(cloneDir, devRepo, branch, branch, mirror, changed, removed, msg); err != nil {
 			return "", err
 		}
+		// the unit's tree whose tokens agreed was kept on its best branch for the unit to continue
+		// from (e2e_agreed_tree.go): the unit is in the dev branch now, and that branch is left
+		// behind like the wip branches
+		if p, had := e2eAgreedParkOf(unitID); had && p.Branch == devBestBranch(branch, unitID) {
+			if err := devGitDeleteBranch(cloneDir, devRepo, p.Branch); err != nil {
+				log.Printf("dev_verify: unit %s: %s not deleted: %v", unitID, p.Branch, err)
+			} else {
+				log.Printf("dev_verify: unit %s: %s deleted, the unit merged into %s", unitID, p.Branch, branch)
+			}
+			// the tree is the dev branch's now, where another reference commit's integration
+			// unit is told it stands (integration_other.go), not on the branch just deleted
+			noteE2EAgreedMerged(unitID, branch)
+			if err := storeE2EAgreed(devRepo, unitID); err != nil {
+				log.Printf(e2eAgreedStoreFailedLogFmt, unitID, err)
+			}
+		}
 		return branch, nil
 	}
 	// not verified: park it where the next sandbox can read it. NEVER on the dev branch.
@@ -1022,6 +1083,84 @@ func gateOf(r VerifyResult) string {
 
 // errBranchMoved: the delta touches files the branch changed since the unit's mirror was primed.
 var errBranchMoved = errors.New("the branch changed files of this delta since the unit started")
+
+// ownPushOn: the files of the unit's tree whose tokens agreed, path → sha256 (wholeTreeOf), when
+// the kernel pushed that tree onto baseRef, the branch the attempt's mirror was primed from — nil
+// when it was pushed elsewhere or not at all. An attempt continuing from the unit's best branch
+// has its own base moved by that push, which parkTarget keeps a rejected tree's park from doing.
+func ownPushOn(unitID, baseRef string) map[string]string {
+	p, ok := e2eAgreedParkOf(unitID)
+	if !ok || p.Branch != baseRef {
+		return nil
+	}
+	t, ok := e2eAgreedTreeOf(unitID)
+	if !ok {
+		return nil
+	}
+	return t.Files
+}
+
+// movedByOthers: of the files branchMovedUnder found changed on the tip in tipDir, those the tip
+// does not hold as own, the unit's own push onto the branch (ownPushOn), left them. 12/10
+// 10:21:51 the integration unit's tree whose tokens agreed at 5.48 tok/s was pushed onto
+// <wip>-best, the base its attempt had continued from; src/kernels/gpu/moe_bf16_layer.cu of that
+// push was taken for another unit's change at 10:21:56 and 11:39:28, and the attempt's 1h17m of
+// work ran again with the tree that had passed never merged.
+func movedByOthers(tipDir string, moved []string, own map[string]string) []string {
+	if own == nil {
+		return moved
+	}
+	var out []string
+	for _, f := range moved {
+		now, err := digestFile(filepath.Join(tipDir, filepath.FromSlash(f)))
+		was, had := own[f]
+		if (err == nil) == had && (!had || now == was) {
+			continue // the tip holds it as the unit's own push left it
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// withOwnPushFiles: the delta, measured from base, with the files the unit's own push onto the
+// branch (own, ownPushOn) holds otherwise than base did put in it as the mirror holds them —
+// changed where the mirror has the file, removed where it has not. The tip holds such a file as
+// the push left it, and a mirror that holds it as base did (a part put it back after the push)
+// measures no change of it from base: laid over the tip as the rest of the delta is, it is not
+// left as the push had it.
+func withOwnPushFiles(mirror string, base fileDigest, own map[string]string, changed, removed []string) ([]string, []string) {
+	in := map[string]bool{}
+	for _, f := range append(append([]string{}, changed...), removed...) {
+		in[f] = true
+	}
+	differs := func(f string) bool {
+		b, hadB := base[f]
+		o, hadO := own[f]
+		return hadB != hadO || b != o
+	}
+	var paths []string
+	for f := range base {
+		paths = append(paths, f)
+	}
+	for f := range own {
+		if _, ok := base[f]; !ok {
+			paths = append(paths, f)
+		}
+	}
+	for _, f := range paths {
+		if in[f] || !differs(f) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(mirror, filepath.FromSlash(f))); err == nil {
+			changed = append(changed, f)
+		} else if _, onTip := own[f]; onTip {
+			removed = append(removed, f)
+		}
+	}
+	sort.Strings(changed)
+	sort.Strings(removed)
+	return changed, removed
+}
 
 // branchMovedUnder: the files of a delta (changed or removed) that the tip in tipDir no longer
 // holds as the mirror's base had them — another unit's commit changed them meanwhile — and

@@ -1295,7 +1295,8 @@ func TestWhereBuildShWritesTheLinkThatTookNoObjectOfTheDefiningSourceIsSaid(t *t
 	putTree(t, dir, map[string]string{
 		"src/prefill/expert_bf16.cu": "namespace baloon {\nnamespace pfexp {\ncudaError_t expert_gu_bf16_launch(const uint16_t* w, int n, cudaStream_t s) {\n  return cudaSuccess;\n}\n}  // namespace pfexp\n}  // namespace baloon\n",
 		".einsteinOS/verify/ulinkline/build.sh": "set -e\ncuobj src/prefill/expert_bf16.cu \"$OBJ/pic_expert_bf16.o\"\n" +
-			"link \"$OUT/generate_cli\" $OBJ/generate_cli.o $OBJ/q35_moe.o\n# generate_cli is the runner\n",
+			"link \"$OUT/generate_cli\" $OBJ/generate_cli.o $OBJ/q35_moe.o\n# generate_cli is the runner\n" +
+			"for h in q35_moe.hpp generate_cli.hpp; do echo $h; done\ncuobj src/driver/generate_cli.cpp \"$OBJ/generate_cli.o\"\n",
 	})
 	noteMirrorConv(unit, dir, "8d03ed76-0000-0000", "moe: src/driver/q35_moe.cu")
 	out := "[link] /tmp/v/build/generate_cli\n" +
@@ -1309,10 +1310,66 @@ func TestWhereBuildShWritesTheLinkThatTookNoObjectOfTheDefiningSourceIsSaid(t *t
 	got := linkNotTakenIn(dir, out, build, unit)
 	want := "  expert_gu_bf16_launch: defined in src/prefill/expert_bf16.cu — the link of /tmp/v/build/generate_cli, which failed in q35_moe.o, names no object of it\n" +
 		"    .einsteinOS/verify/ulinkline/build.sh names it at line(s) 3, 4 — "
-	if !strings.Contains(got, want) {
+	if !strings.Contains(got, want) || strings.Contains(got, "3, 4, 5") {
 		t.Fatalf("lacks %q:\n%s", want, got)
 	}
 	if got := linkNotTakenIn(dir, out, build); strings.Contains(got, "names it at line(s)") {
 		t.Fatalf("no unit, a build.sh read:\n%s", got)
+	}
+}
+
+// 12/08 11:33:11 the attention part's conversation ended with an error and waited behind gdn
+// until 13:13; at 12:14:10 the driver part's command on src/driver/q35_attn.cu was undone as
+// attention's. A part waiting to be started again holds its files as an ended part does, and
+// holds them again once a conversation of it starts
+func TestTheFilesOfAPartWaitingToStartAgainAreNotItsAloneUntilItStarts(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	f := "src/driver/q35_attn.cu"
+	putTree(t, dir, map[string]string{f: "#include \"qsa_decode_attn.cu\"\n"})
+	noteMirrorConv("uint", dir, "87e0fa1d", "")
+	noteMirrorConv("uint", dir, "ffc44ce5", "driver: y")
+	noteMirrorPartFiles("uint", map[string][]string{"attention": {f}})
+	noteMirrorPartEnded("uint", "attention: the 10 full_attention layers")
+	MirrorCommand("ffc44ce5", func() string {
+		os.WriteFile(filepath.Join(dir, f), []byte("#include \"qsa_decode_attn.cu\"\n// driver\n"), 0o644)
+		return ""
+	})
+	if b, _ := os.ReadFile(filepath.Join(dir, f)); string(b) != "#include \"qsa_decode_attn.cu\"\n// driver\n" {
+		t.Fatalf("waiting to start again, its file was written back: %q", b)
+	}
+	noteMirrorConv("uint", dir, "c377f44b", "attention: the 10 full_attention layers")
+	noteMirrorPartStarted("uint", "attention: the 10 full_attention layers")
+	if out := MirrorCommand("ffc44ce5", func() string {
+		os.WriteFile(filepath.Join(dir, f), []byte("#include \"qsa_decode_attn.cu\"\n// driver\n// again\n"), 0o644)
+		return ""
+	}); !strings.Contains(out, "the file the planner gave attention") {
+		t.Fatalf("started again, its file was not kept: %q", out)
+	}
+}
+
+// 12/14 04:11:29 to 04:18:28 the errors of include/baloon/gdn_vwin_fwd.hpp came through hdr_check.cpp,
+// a file build.sh wrote outside the workspace and compiled: the include is given with build.sh's
+// lines naming it
+func TestAnIncludeThroughAFileBuildShWroteIsSaidWithBuildShLines(t *testing.T) {
+	resetMirrorUnits()
+	defer resetMirrorUnits()
+	dir := t.TempDir()
+	putTree(t, dir, map[string]string{
+		"include/baloon/gdn_vwin_fwd.hpp":  "#pragma once\n__global__ void gdn_ab_multi_kernel();\n",
+		".einsteinOS/verify/uint/build.sh": "set -e\nfor h in include/baloon/*.hpp; do echo \"#include \\\"$h\\\"\" > $W/hdr_check.cpp\n  clang++ -std=c++17 -Iinclude -c $W/hdr_check.cpp -o /dev/null\ndone\n",
+	})
+	noteMirrorConv("uint", dir, "9721adb9", "")
+	out := "[header] include/baloon/gdn_vwin_fwd.hpp\n" +
+		"In file included from /tmp/einsteinos_tmp_uint/baloon_integration_whole/hdr_check.cpp:1:\n" +
+		"include/baloon/gdn_vwin_fwd.hpp:2:1: error: unknown type name '__global__'\n" +
+		"__global__ void gdn_ab_multi_kernel();\n"
+	got := includeLinesOf("uint", out)
+	if !strings.Contains(got, "  /tmp/einsteinos_tmp_uint/baloon_integration_whole/hdr_check.cpp:1 — not a file of the unit's mirror\n") {
+		t.Fatalf("%q", got)
+	}
+	if !strings.Contains(got, ".einsteinOS/verify/uint/build.sh") || !strings.Contains(got, "2, 3") {
+		t.Fatalf("build.sh's lines 2 and 3 name hdr_check: %q", got)
 	}
 }

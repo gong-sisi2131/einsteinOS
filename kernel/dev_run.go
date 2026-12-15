@@ -446,6 +446,34 @@ func dev_from_theorems(pid int64, step *Step) (string, error) {
 	return lastStdout, nil
 }
 
+// accountSpentGoesOn: whether the unit's conversation, which wrote what the mirror holds and ended
+// for its account's spent quota, another account having quota (accountSpentWords), is followed in
+// the same attempt by another — while tries are left. 12/09 09:27:29, 10:06:35 and 14:14:22 the
+// integration conversations 6ba3170b, b66594d4 and cc0356d6 ended so after 5, 9 and 3 rounds;
+// the first two each ended their attempt, judged on the tree as they left it, and the next
+// attempt asked the planner again and began without what they had found.
+func accountSpentGoesOn(stdout string, holdsWork bool, try int) bool {
+	return holdsWork && try < 5 && strings.Contains(stdout, accountSpentWords)
+}
+
+// accountSpentGoesOnAfter: accountSpentGoesOn after pre, the last verification run at a done line
+// or a change of the mirror — never after one that let the attempt end (preverifyMayEnd): the
+// kernel's verdict follows it, as it does when the conversation ends itself. 12/10 10:21:51 the
+// integration unit's verification passed at 5.48 tok/s and its conversation 998df6aa was told it
+// may end; 8 s later it ended for its account's quota, and 213d7ccb went on from the passed tree
+// as from a failure, given gate="ok", for 1h17m. Nor after endWhy, why the last check let the
+// conversation end, says the branch changed files of the delta under it (mirrorEndBranchMovedFmt):
+// nothing another conversation writes on that mirror can be verified, and the unit runs again.
+func accountSpentGoesOnAfter(pre *preVerifyResult, endWhy, stdout string, holdsWork bool, try int) bool {
+	if pre == nil || preverifyMayEnd(pre.ok, pre.out.Result.Gate) || endWhy == mirrorEndBranchMovedFmt {
+		return false
+	}
+	return accountSpentGoesOn(stdout, holdsWork, try)
+}
+
+// %[1]s repo, %[2]s unit, %[3]s the conversation, %[4]d the try, %[5]s the last verification's gate
+const accountSpentGoesOnFmt = "dev_from_theorems: %[1]s unit %[2]s: conversation %[3]s ended for its account's quota, another account having quota (try %[4]d/5) — the attempt goes on in another conversation on the same mirror, given the last verification (gate=%[5]q)"
+
 // parkRejectedTree: whether a tree a done line's verification rejected is parked — every
 // verified one: a run stopped before the attempt ends starts the unit again from it.
 func parkRejectedTree(branch, baseRef string, verified bool) bool {
@@ -475,7 +503,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 	defer r.mu.Unlock()
 	plan := r.plan
 	fail := plan.ResumeFrom(unit.ID)
-	if ip, ok := plan.InProgress[unit.ID]; ok && fail.BaseRef == ip.BaseRef {
+	if ip, ok := plan.InProgress[unit.ID]; ok && fail.BaseRef == ip.BaseRef && ip.Kind == passedTreeOnBaseKind {
+		log.Printf(passedTreeResumeLogFmt, r.repo, unit.ID, ip.BaseRef, shortSHA(ip.BaseSHA))
+	} else if ok && fail.BaseRef == ip.BaseRef {
 		log.Printf("dev_from_theorems: %s unit %s: its last attempt was stopped before it ended — continuing from the tree it had rejected at %s (gate=%q)", r.repo, unit.ID, ip.BaseRef, ip.Kind)
 		// a park the plan recorded without its gates' text: the newest whole text written for
 		// the unit (gatesTextDir) is what the parked tree was rejected for
@@ -515,7 +545,19 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		return r.reviewUnit(unit, idx, total, "", st, "")
 	}
 
+	endWait := gitWaitBegin(r.devRepo, "unit "+unit.ID, fmt.Sprintf(gitUnitWaitNextFmt, baseRef))
 	cloneDir, err := devUnitCloneDir(r.devRepo, unit.ID)
+	// a round of attempts of the sync ended without one: how the attempt goes on is the
+	// conversation's answer to what the kernel measured (git_judge.go)
+	for round := 1; err != nil && gitJudge(r.devRepo, unit.ID, round, err); round++ {
+		cloneDir, err = devUnitCloneDir(r.devRepo, unit.ID)
+		if err == nil {
+			gitJudgeFollowed(r.devRepo, unit.ID, "the round after it synced")
+		} else {
+			gitJudgeFollowed(r.devRepo, unit.ID, fmt.Sprintf("the round after it ended without a sync too (%v)", err))
+		}
+	}
+	endWait()
 	if err != nil {
 		log.Printf("dev_run: %s no local clone: %v", r.repo, err)
 		return "", false, true
@@ -528,6 +570,15 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		return "", false, true
 	}
 	mirror := devUnitMirrorDir(r.devRepo, unit.ID)
+	// parts of the unit's last attempt still writing its mirror would write into this one's
+	if n := partsRunning(unit.ID); n > 0 {
+		log.Printf(partsOfLastAttemptWaitFmt, r.repo, unit.ID, n)
+		ended := true
+		r.whileWaiting(func() { ended = waitPartsEnded(unit.ID, partsOfLastAttemptMax, 10*time.Second) })
+		if !ended {
+			log.Printf(partsOfLastAttemptStillFmt, r.repo, unit.ID, partsRunning(unit.ID), partsOfLastAttemptMax)
+		}
+	}
 	base, err := primeMirror(cloneDir, mirror)
 	if err != nil {
 		log.Printf("dev_run: %s %v", r.repo, err)
@@ -553,7 +604,23 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		defer UnregisterMirrorTip(mirror)
 	}
 
-	prompt := r.unitPrompt(unit, idx, total, attempt, fail, baseRef)
+	forgetUnitWon(unit.ID) // the attempt's parts start until a tree of this attempt passes
+	// a tree of the unit that passed every gate and was pushed before this run, its review not
+	// given: the unit is reviewed from it, with no planner, conversation or verification
+	resumed, hasResumed := plan.PassedPushedOf(unit.ID)
+	if hasResumed {
+		// the record stands for the tree only while its commit is in the branch the run pushes to
+		if ok, why := passedPushStands(cloneDir, r.branch, resumed); !ok {
+			log.Printf(devPassedPushedGoneFmt, r.repo, unit.ID, resumed.At.UTC().Format("01/02 15:04:05"), why)
+			plan.DropPassedPushed(unit.ID)
+			devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: %s pushed tree no longer on %s", unit.ID, r.branch))
+			hasResumed = false
+		}
+	}
+	prompt := ""
+	if !hasResumed {
+		prompt = r.unitPrompt(unit, idx, total, attempt, fail, baseRef)
+	}
 	role := devUnitRole(unit.ID, idx, attempt)
 	log.Printf("dev_from_theorems: %s unit %d/%d id=%s attempt %d forking %s (prompt %d bytes, base %s, modules: %s)",
 		r.repo, idx+1, total, unit.ID, attempt, role, len(prompt), baseRef, nodeDesc(unit))
@@ -566,9 +633,28 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 	cond := devUnitCondition()
 	var child int64
 	var pre *preVerifyResult // the last verification run at a done line (dev_preverify.go)
+	// won: the attempt's first verification that passed every gate — its tree, as it was taken,
+	// is pushed at once (devPushWon), and the plan records it (PassedPushed); wonOut, wonPushed:
+	// that push
+	var won *preVerifyResult
+	var wonOut UnitVerifyOutcome
+	wonPushed := false
+	if hasResumed {
+		wonOut = wonOutcomeFromRecord(resumed)
+		// gates a restart brought are not measured on a tree verified before it
+		if facts, text := passedPushReviewFacts(resumed, kernelBuild()); text != "" {
+			for k, v := range facts {
+				wonOut.Status[k] = v
+			}
+			log.Printf("dev_from_theorems: %s unit %s: %s", r.repo, unit.ID, text)
+		}
+		won, wonPushed = &preVerifyResult{ok: true, out: wonOut, at: resumed.At}, true
+		log.Printf(devPassedPushedResumeFmt, r.repo, unit.ID, resumed.At.UTC().Format("01/02 15:04:05"), resumed.Pushed)
+	}
 	var convID string
 	var status map[string]string
-	for try := 1; try <= 5; try++ {
+	verifying := 0 // the attempt's verifications running with the run's lock let go
+	for try := 1; won == nil && try <= 5; try++ {
 		var ferr error
 		r.whileWaiting(func() { waitRoleEnded(role, r.repo, unit.ID) })
 		unchanged := 0
@@ -577,6 +663,13 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			preVerifySettle(r.repo, unit.ID)
 			r.mu.Lock() // the conversation's goroutine; the unit's waits on it with the lock let go
 			defer r.mu.Unlock()
+			if won != nil {
+				// a tree of the attempt passed every gate: it is what the attempt pushes, and a
+				// change written since is neither verified nor in it (devPushWon)
+				log.Printf(devWonAgainLogFmt, r.repo, unit.ID, won.at.UTC().Format("15:04:05"))
+				endWhy = fmt.Sprintf(devWonReportFmt, won.at.UTC().Format("15:04:05"), preVerifyLogFields(won.out), len(won.heldChanged), len(won.heldRemoved))
+				return true, endWhy
+			}
 			if changed, removed, err := treeDelta(mirror, base); err == nil && pre.sameRejected(deltaDigest(mirror, changed, removed)) {
 				if fromMirror {
 					// a change of the mirror that left its delta that of the last verification is not a
@@ -603,10 +696,28 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			startedAt := time.Now()
 			mapThen, _ := os.ReadFile(filepath.Join(mirror, PortMapPath(unit.ID)))
 			tree := verifiedTreeOf(mirror, base)
-			o := devVerifyOnly(cloneDir, mirror, r.branch, baseRef, unit.ID, r.gpuUsable(), base, r.shown(unit))
+			if l := filesSinceLastLog(r.repo, unit.ID, pre, tree.files); l != "" {
+				log.Print(l)
+			}
+			// the files this verification builds, as they are now: pushed to the unit's best
+			// branch if its run's tokens agree (e2e_agreed_tree.go), and, if it passes, what the
+			// attempt pushes (devPushWon)
+			held, heldChanged, heldRemoved := keepVerifiedDelta(mirror, tree.files)
+			// the build and test hold no plan: the run's lock is let go while they run, the slots
+			// bounding how many run at once (verify_slots.go). 12/12 from 16:04:59 the done-line
+			// verifications of five units ran one after another for 34 minutes with the lock held,
+			// and u4decb4e657, whose conversation had ended at 16:04:58, took it at 16:38:28 to
+			// push; p3798e66f3c, passed at 16:28:18, was reviewed from 17:42:02
+			gpu, shown := r.gpuUsable(), r.shown(unit)
+			verifying++ // read under the lock: the attempt's verdict waits for it (below)
+			o := r.verifyLetGo(func() UnitVerifyOutcome {
+				return devVerifyOnly(cloneDir, mirror, r.branch, baseRef, unit.ID, gpu, base, shown)
+			})
+			verifying--
 			noteMirrorVerifyGates(unit.ID, o.Result.Gates)
 			noteMirrorTold(unit.ID, time.Now(), time.Since(startedAt))
 			if errors.Is(o.Err, errBranchMoved) {
+				os.RemoveAll(held)
 				endWhy = mirrorEndBranchMovedFmt
 				return true, "" // nothing it writes now can be verified: the unit runs again, alone
 			}
@@ -614,14 +725,81 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			// the mirror as it is now, written while the build ran too: what a rejected tree parks
 			changed, removed, _ := treeDelta(mirror, base)
 			judged := pre.lastJudged()
-			regressed := gatesRegressed(judged, o, string(mapThen), PortMapPath(unit.ID)) +
+			// the tree whose tokens agreed, and what differs from it now (e2e_agreed_tree.go)
+			whole := wholeTreeOf(base, tree.files)
+			if m, had := e2eMeasureOf(unit.ID); had && m.TokensAgree && !m.At.Before(startedAt) {
+				keptNow := noteE2EAgreedTree(unit.ID, whole, startedAt, m.Rate)
+				noteE2EAgreedRun(unit.ID, startedAt, m.Rate, m.RateLife, tree.digest)
+				if !keptNow {
+					if t, ok := e2eAgreedTreeOf(unit.ID); ok {
+						log.Printf(e2eAgreedSlowerLogFmt, r.repo, unit.ID, m.Rate, t.At.Format("15:04:05"), t.Rate)
+					}
+				} else {
+					// pushed where no park goes over it, and the park the unit continues from
+					best := devBestBranch(r.branch, unit.ID)
+					msg := fmt.Sprintf(e2eAgreedBestMsgFmt, unit.ID, m.Rate, startedAt.Format("2006-01-02 15:04:05"))
+					if held == "" {
+						log.Printf(e2eAgreedBestFailedLogFmt, r.repo, unit.ID, best, "its files were not kept as the verification began")
+					} else if err := commitDelta(cloneDir, r.devRepo, baseRef, best, held, heldChanged, heldRemoved, msg); err != nil {
+						log.Printf(e2eAgreedBestFailedLogFmt, r.repo, unit.ID, best, err)
+					} else {
+						sha := KernelPushed(r.devRepo, best)
+						noteE2EAgreedPark(unit.ID, best, sha, startedAt)
+						log.Printf(e2eAgreedParkFmt, best, startedAt.Format("15:04:05"), r.repo, unit.ID)
+						// the plan's tree to continue from is this push (e2e_agreed_tree.go)
+						noteBestInProgress(plan, unit.ID, o.Result, best, sha)
+						devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: %s tree whose tokens agreed pushed to %s", unit.ID, best))
+					}
+					if err := storeE2EAgreed(r.devRepo, unit.ID); err != nil {
+						log.Printf(e2eAgreedStoreFailedLogFmt, unit.ID, err)
+					}
+				}
+			}
+			if held != "" && !passed {
+				os.RemoveAll(held)
+			}
+			rateNow := 0.0
+			if m, had := e2eMeasureOf(unit.ID); had && !m.At.Before(startedAt) {
+				rateNow = m.Rate
+			}
+			regressed := e2eAgreedSince(unit.ID, whole, e2eAgreedTextIn(cloneDir, unit.ID), mirrorText(mirror), rateNow) +
+				gatesRegressed(judged, o, string(mapThen), PortMapPath(unit.ID)) +
 				portIncompleteGrew(judged, o, string(mapThen), PortMapPath(unit.ID), r.shown(unit).Symbols) +
 				kernelUnportedGrew(judged, o, string(mapThen), PortMapPath(unit.ID)) +
 				kernelCopiedRowsChanged(judged, o, string(mapThen), PortMapPath(unit.ID))
 			filesNow := tree.files
 			onMap := gatesPassedOnMap(judged, o, filesNow, string(mapThen), PortMapPath(unit.ID))
 			runs := gateRunsFrom(judged, o, startedAt)
-			pre = &preVerifyResult{ok: passed, digest: tree.digest, out: o, portMap: string(mapThen), at: startedAt, judged: judged, files: filesNow, gateRuns: runs}
+			// the verdict of the last verification again, with a quota wait between them (quota_wait.go)
+			sameOverWait := quotaSameVerdict(pre, o, startedAt)
+			if sameOverWait != "" {
+				log.Printf(quotaSameVerdictLogFmt, r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(sameOverWait), "\n", " "))
+			}
+			pre = &preVerifyResult{ok: passed, digest: tree.digest, out: o, portMap: string(mapThen), at: startedAt, ended: time.Now(), judged: judged, files: filesNow, gateRuns: runs}
+			if passed && held != "" {
+				pre.held, pre.heldChanged, pre.heldRemoved = held, heldChanged, heldRemoved
+				if won == nil {
+					won = pre
+					noteUnitWon(unit.ID, startedAt) // no part is started after it (integration_model_plan.go)
+					log.Printf(devWonLogFmt, r.repo, unit.ID, startedAt.UTC().Format("15:04:05"), len(heldChanged), len(heldRemoved))
+					// pushed at once, and the plan records it: a run stopped before the attempt
+					// ends reviews the unit from it, not verifying the tree again
+					if o := devPushWon(cloneDir, r.devRepo, r.branch, baseRef, unit.ID, nodeDesc(unit), won); o.Err == nil {
+						wonOut, wonPushed = o, true
+						conv := "" // the attempt's conversation, for a review resumed from the record
+						if child != 0 {
+							conv = getMeta(child).ConvID
+						}
+						plan.NotePassedPushed(unit.ID, DevPassedPush{Pushed: o.Pushed, SHA: wonPushSHA(r.devRepo, r.branch, baseRef), Kernel: kernelBuild(), At: startedAt, Status: passedPushStatus(o.Status, conv), Changed: o.Changed, Removed: o.Removed})
+						devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: %s passed every gate, pushed into %s at once", unit.ID, r.branch))
+						log.Printf(devWonPushedLogFmt, r.repo, unit.ID, o.Pushed)
+					} else {
+						log.Printf(devWonPushLaterLogFmt, r.repo, unit.ID, o.Err)
+					}
+				} else {
+					os.RemoveAll(held)
+				}
+			}
 			still := gatesStillFailing(runs)
 			if still != "" {
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(still), "\n", "; "))
@@ -662,8 +840,20 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				if err := commitDelta(cloneDir, r.devRepo, baseRef, wip, mirror, changed, removed, msg); err != nil {
 					log.Printf("dev_preverify: %s unit %s: the rejected tree was not parked on %s: %v", r.repo, unit.ID, wip, err)
 				} else {
-					plan.NoteInProgress(unit.ID, parkedTreeFailure(o.Result, wip, KernelPushed(r.devRepo, wip)))
-					if err := mirrorKnowsPark(mirror, cloneDir, wip, KernelPushed(r.devRepo, wip)); err != nil {
+					sha := KernelPushed(r.devRepo, wip)
+					// the tree whose tokens agreed is where a stopped attempt continues from
+					// (e2e_agreed_tree.go)
+					// parked here only when it was not pushed to its own branch
+					if _, pushed := e2eAgreedParkOf(unit.ID); !pushed && e2eAgreedParks(unit.ID, whole) {
+						noteE2EAgreedPark(unit.ID, wip, sha, startedAt)
+						log.Printf(e2eAgreedParkFmt, wip, startedAt.Format("15:04:05"), r.repo, unit.ID)
+					}
+					if p, had := e2eAgreedParkOf(unit.ID); had && p.Branch != wip {
+						plan.NoteInProgress(unit.ID, parkedTreeFailure(o.Result, p.Branch, p.SHA))
+					} else {
+						plan.NoteInProgress(unit.ID, parkedTreeFailure(o.Result, wip, sha))
+					}
+					if err := mirrorKnowsPark(mirror, cloneDir, wip, sha); err != nil {
 						log.Printf("dev_preverify: %s unit %s: the mirror was not given %s: %v", r.repo, unit.ID, wip, err)
 					}
 					devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: %s rejected tree parked on %s", unit.ID, wip))
@@ -682,8 +872,19 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			if leanConst != "" {
 				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(leanConst), "\n", "; "))
 			}
-			report := preVerifyReport(o) + still + leanConst + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
+			callsGone := runCallsRemovedSince(cloneDir, mirror, unit.ID, baseRef) + e2eModelRunsDropped(cloneDir, mirror, unit.ID, baseRef)
+			if callsGone != "" {
+				log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(callsGone), "\n", "; "))
+			}
+			report := preVerifyReport(o) + quotaWrittenInWait(time.Now()) + sameOverWait + still + leanConst + callsGone + regressed + ported + preVerifySince(startedAt, mirrorWritesSince(unit.ID, startedAt)) + compileSymbolFacts(o.Result.Compile, mirror)
+			if o.Result.Compile != "fail" {
+				compileRepeatReset(unit.ID)
+			}
 			if o.Result.Compile == "fail" {
+				if same := compileRepeatText(unit.ID, mirror, o.Result.BuildOut, time.Now()); same != "" {
+					log.Printf("dev_preverify: %s unit %s: %s", r.repo, unit.ID, strings.ReplaceAll(strings.TrimSpace(same), "\n", "; "))
+					report += same
+				}
 				// build.sh's output once: compile_error is "build.sh exit=N: " and the same output
 				if owners := compileErrorOwners(unit.ID, o.Result.BuildOut); owners != "" {
 					// what the conversation is told of the files, in the log too: 11/25 06:31-06:48 it
@@ -744,6 +945,23 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			})
 		}
 		noteUnitMirror(unit.ID, mirror)
+		// an attempt continuing from the unit's parked tree whose tokens agreed verifies that tree
+		// as it was parked before any conversation writes over it; passed, it is the attempt's, and
+		// no conversation is started (devPushWon)
+		if try == 1 && won == nil && unit.Integration {
+			if p, ok := e2eAgreedParkOf(unit.ID); ok && p.Branch == baseRef {
+				log.Printf(devParkedFirstLogFmt, r.repo, unit.ID, baseRef, shortSHA(p.SHA))
+				r.whileWaiting(func() { checkFrom(true) })
+				if won != nil {
+					UnregisterPreVerify(role)
+					registerMirrorVerify(unit.ID, nil)
+					registerPortCheck(unit.ID, nil)
+					registerPortSymbols(unit.ID, nil)
+					log.Printf(devParkedPassedLogFmt, r.repo, unit.ID, baseRef)
+					break
+				}
+			}
+		}
 		r.whileWaiting(func() { child, ferr = ForkWithTermination(prompt, ".", role, cond) })
 		if ferr != nil {
 			UnregisterPreVerify(role)
@@ -761,9 +979,15 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			Wait(child)
 			waitAbandoned(child, r.repo, unit.ID)
 		})
-		registerMirrorVerify(unit.ID, nil)
-		registerPortCheck(unit.ID, nil)
-		registerPortSymbols(unit.ID, nil)
+		// a verification a part's write started, running with the lock let go, ends before the
+		// attempt reads what it found (won, pre)
+		waitVerifications(r, &verifying)
+		unitID := unit.ID
+		afterIntegrationParts(unitID, func() {
+			registerMirrorVerify(unitID, nil)
+			registerPortCheck(unitID, nil)
+			registerPortSymbols(unitID, nil)
+		})
 		noteUnitMirror(unit.ID, "")
 		UnregisterPreVerify(role)
 		if m := getMeta(child); m != nil && m.ConvID != "" {
@@ -799,6 +1023,15 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 				continue
 			}
 		}
+		// a conversation ended for its account's spent quota, another account having quota, is
+		// not the end of its attempt: another is started in an account with quota on the same
+		// mirror, given the last verification as an attempt's failure is (accountSpentGoesOn)
+		if accountSpentGoesOnAfter(pre, endWhy, stdout, mirrorHoldsWork(mirror, base), try) {
+			f := parkedTreeFailure(pre.out.Result, parkTarget(r.branch, baseRef, unit.ID), "")
+			log.Printf(accountSpentGoesOnFmt, r.repo, unit.ID, shortID(convID), try, gateOf(pre.out.Result))
+			prompt = r.unitPrompt(unit, idx, total, max(attempt, 2), f, baseRef)
+			continue
+		}
 		break
 	}
 
@@ -810,9 +1043,14 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		plan.VerifySeen[unit.ID] = true
 	}
 	if convID != "" {
-		var settled bool
-		r.whileWaiting(func() { settled = WaitConvTree(convID, 90*time.Minute, 10*time.Second) })
-		if !settled {
+		waited, settled := attemptWaitsBelow(wonPushed, func() bool {
+			var settled bool
+			r.whileWaiting(func() { settled = WaitConvTree(convID, 90*time.Minute, 10*time.Second) })
+			return settled
+		})
+		if !waited {
+			log.Printf(attemptNotWaitedBelowFmt, r.repo, unit.ID, shortID(convID), won.at.UTC().Format("15:04:05"), wonOut.Pushed)
+		} else if !settled {
 			log.Printf("dev_from_theorems: %s unit %s: conversations below %s still running after 90 min", r.repo, unit.ID, shortID(convID))
 		}
 		if m := ConvManifest(convID); len(m.Children) > 0 {
@@ -827,8 +1065,16 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 
 	// ---- the kernel's verdict, on the real machine -------------------------------------------------
 	var out UnitVerifyOutcome
+	if won != nil {
+		defer os.RemoveAll(won.held)
+	}
+	baseBefore := KernelPushed(r.devRepo, baseRef) // a commit the verdict's push puts on baseRef differs
 	for try := 1; try <= 3; try++ {
-		if out.Verified {
+		if won != nil {
+			out = wonVerdict(wonPushed, wonOut, func() UnitVerifyOutcome {
+				return devPushWon(cloneDir, r.devRepo, r.branch, baseRef, unit.ID, nodeDesc(unit), won)
+			})
+		} else if out.Verified {
 			out = devRetryPush(cloneDir, mirror, r.devRepo, r.branch, baseRef, unit.ID, out)
 		} else {
 			if changed, removed, _ := treeDelta(mirror, base); try == 1 && pre.endedOn(deltaDigest(mirror, changed, removed)) {
@@ -846,6 +1092,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		if out.Err == nil {
 			break
 		}
+		if errors.Is(out.Err, errMergeConflict) {
+			break // the trees conflict: no retry of the push changes that
+		}
 		if errors.Is(out.Err, errBranchMoved) {
 			r.markAlone(unit.ID)
 			log.Printf("dev_from_theorems: %s unit %s: %v — it runs again, alone (not counted as an attempt)", r.repo, unit.ID, out.Err)
@@ -858,8 +1107,33 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		log.Printf("dev_from_theorems: %s unit %s %s (try %d/3): %v", r.repo, unit.ID, what, try, out.Err)
 		time.Sleep(20 * time.Second)
 	}
+	if f, ok := mergeConflictFailure(out.Err, r.devRepo); ok {
+		log.Printf(mergeConflictLogFmt, r.repo, unit.ID, out.Err)
+		// what the dev branch did to the files, and the unit's own version of them
+		var mc *mergeConflictError
+		if errors.As(out.Err, &mc) {
+			if facts := mergeConflictFacts(cloneDir, f.BaseSHA, r.branch, mc.Files); facts != "" {
+				f.Text += "\n" + facts
+			}
+		}
+		// the next attempt continues from the unit's tree with the dev branch merged in
+		if sha, err := mergeBranchIntoUnit(cloneDir, r.devRepo, f.BaseRef, r.branch); err != nil {
+			log.Printf("dev_from_theorems: %s unit %s: %v", r.repo, unit.ID, err)
+		} else {
+			f.BaseSHA = sha
+			log.Printf(mergeBranchIntoUnitLogFmt, r.repo, unit.ID, r.branch, f.BaseRef, shortSHA(sha))
+		}
+		plan.Fail(unit.ID, f)
+		devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: unit %s %s", unit.ID, FailMergeConflict))
+		return stdout, false, false
+	}
 	if out.Err != nil {
 		// the code is still in the mirror; this is the network's failure, not the child's
+		if f, ok := passedTreeOnBase(out, baseRef, r.branch, baseBefore, KernelPushed(r.devRepo, baseRef)); ok {
+			plan.NoteInProgress(unit.ID, f) // the requeued attempt continues from the passed tree
+			devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: unit %s passed tree on %s", unit.ID, baseRef))
+			log.Printf(passedTreeOnBaseLogFmt, r.repo, unit.ID, baseRef, shortSHA(f.BaseSHA))
+		}
 		return stdout, false, true
 	}
 	st := out.Status
@@ -872,6 +1146,8 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 			st["files_written"] = f
 		}
 	}
+	m, measured := e2eMeasureOf(unit.ID)
+	reviewKernelFacts(st, out, m, measured && unit.Integration)
 	PRFeedbackAdd(r.pid, fmt.Sprintf("- dev[%s] unit %d/%d (%s): compile=%s smoke=%s [kernel, real machine]",
 		r.repo, idx+1, total, unit.ID, st["compile"], st["smoke"]))
 
@@ -923,6 +1199,9 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 	}
 
 	// ---- verified on the real machine and pushed; now the reviewer reads the real branch -----------------
+	if convID != "" {
+		st["dev_conv"] = convID // a run that stops before the review resumes it with this
+	}
 	plan.MarkReviewPending(unit.ID, st)
 	devPlanSave(r.repo, r.devRepo, r.branch, plan, fmt.Sprintf("plan: unit %s verified, review pending", unit.ID))
 	return r.reviewUnit(unit, idx, total, convID, st, stdout)
@@ -933,13 +1212,36 @@ func (r *devRun) reviewUnit(unit DevPlanNode, idx, total int, convID string, st 
 	plan := r.plan
 	plan.TakeReviewPending(unit.ID)
 	st = reviewStatus(st, unit.ID, r.shown(unit))
+	// what the unit's own files did to the other passed units, measured on the branch it was
+	// merged into (review_others.go)
+	if dir, err := devUnitCloneDir(r.devRepo, unit.ID); err == nil {
+		// the unit's files as the branch holds them, for the reviewer to read (reviewTreeFile)
+		if f, n, ok := reviewTreeArchive(dir, r.branch, unit.ID); ok {
+			noteReviewTree(unit.ID, f)
+			st["unit_files_on_branch"] = fmt.Sprintf("%d", n)
+		}
+		if tree, err := branchTree(r.devRepo, r.branch, func() (string, error) { return dir, nil }); err == nil {
+			port, build := reviewOthersFacts(plan, unit.ID, tree, devUnitPriorFiles(dir, r.branch, unit.ID), r.shown, readBuildMemo)
+			os.RemoveAll(tree)
+			if len(port) > 0 {
+				st["other_units_port"] = strings.Join(port, "\n")
+			}
+			if len(build) > 0 {
+				st["other_units_build"] = strings.Join(build, "\n")
+			}
+		}
+	}
 	du := devUnitFromNode(unit, r.sections)
 	if convID != "" {
 		st["dev_conv"] = convID
 	}
 	// what the review changes in the mirror is measured (review_edits.go); the review works in
 	// the unit's own mirror, primed from the branch when the run resumes with the review
-	mirror := devUnitMirrorDir(r.devRepo, unit.ID)
+	mirror, own := reviewMirrorFor(devUnitMirrorDir(r.devRepo, unit.ID), partsRunning(unit.ID))
+	if own {
+		os.RemoveAll(mirror) // a review's mirror of an earlier review is not this one's
+		log.Printf(reviewOwnMirrorLogFmt, r.repo, unit.ID, partsRunning(unit.ID), mirror)
+	}
 	du.Mirror = mirror
 	if _, err := os.Stat(mirror); err != nil {
 		if dir, derr := devUnitCloneDir(r.devRepo, unit.ID); derr == nil && gitUseBranchFromRemote(dir, r.branch, r.branch) == nil {
@@ -1221,6 +1523,85 @@ func reviewStatus(st map[string]string, unitID string, req UnitRequirements) map
 	return out
 }
 
+// what the kernel did with a unit's tree before its review, as the review is given it
+const (
+	reviewGatesPassed = "every gate the kernel measures passed"
+	// %[1]d tokens generated, %[2]t whether they are the implementation's, %.2[3]f tok/s
+	reviewE2EFmt = "%[1]d token(s) generated on the model by the unit's runner, the implementation's: %[2]t, at %.2[3]f tok/s, measured by the kernel"
+)
+
+// reviewKernelFacts puts in st, the status a review is given, what the kernel did with the
+// tree the review reads: that every gate passed, the branch it pushed the tree to, and — for
+// the integration unit (e2e), with m its end-to-end run — the tokens and the rate. The status
+// held compile= and smoke= alone: 12/10 12:17:42 the integration unit's review, reading the
+// last of its 49 attempts' conversations, said the "commit never pushed or verified by the
+// kernel" of the tree the kernel had verified at 12:15:07 at 5.48 tok/s and merged into
+// einsteinOS/dev-c880662efd at 12:16:34.
+func reviewKernelFacts(st map[string]string, out UnitVerifyOutcome, m e2eMeasure, e2e bool) {
+	if out.Result.Passed() {
+		st["gates"] = reviewGatesPassed
+	}
+	if out.Pushed != "" {
+		st["kernel_pushed_to"] = out.Pushed
+	}
+	if e2e && m.Generated > 0 {
+		st["end_to_end"] = fmt.Sprintf(reviewE2EFmt, m.Generated, m.TokensAgree, m.Rate)
+	}
+}
+
+// devPushWon pushes the tree the attempt's first verification that passed every gate took, from
+// where it kept it (held), not the mirror: a change of the mirror after it is not in the
+// attempt's commit. 12/11 03:09:09 the integration unit's tree was taken, and 03:54:03 it passed
+// every gate and its evaluation at 5.55 tok/s; its parts had written 9 files of the mirror while it
+// was verified, the mirror was verified again (cb9cc9a0), the tree the conversation would end on
+// was no longer that one (426254d1), and 04:08:01 the newer tree's tokens were not the
+// implementation's — the tree that had passed, parked on <wip>-best, was not the commit.
+func devPushWon(cloneDir, devRepo, branch, baseRef, unitID, desc string, won *preVerifyResult) UnitVerifyOutcome {
+	out := won.out
+	out.Changed, out.Removed = won.heldChanged, won.heldRemoved
+	out.msg = fmt.Sprintf(devWonMsgFmt, unitID, truncStr(desc, 120), out.Result.Compile, out.Result.Smoke, gateOf(out.Result), out.Result.Test.LaunchCount(), won.at.UTC().Format("2006-01-02 15:04:05"))
+	out.Pushed, out.Err = devPushVerdict(cloneDir, won.held, devRepo, branch, baseRef, unitID, out.Changed, out.Removed, out.msg, true)
+	return out
+}
+
+// %[1]s the unit, %[2]s what it is, %[3]s compile, %[4]s smoke, %[5]s the gate, %[6]s the kernels
+// launched, %[7]s when the tree was taken
+const devWonMsgFmt = "unit %[1]s: %[2]s [compile=%[3]s smoke=%[4]s gate=%[5]s kernels=%[6]s, verified by the kernel on the tree taken at %[7]s]"
+
+// %[1]s the repo, %[2]s the unit, %[3]s where it is pushed
+const devWonPushedLogFmt = "dev_verify: %[1]s unit %[2]s: the tree that passed every gate is pushed into %[3]s at once and the plan records it — a run started before its review reviews it from there"
+
+// %[1]s the repo, %[2]s the unit, %[3]v the error
+const devWonPushLaterLogFmt = "dev_verify: %[1]s unit %[2]s: the tree that passed every gate was not pushed at once (%[3]v) — it is pushed when the attempt ends"
+
+// %[1]s the repo, %[2]s the unit, %[3]s when its tree was taken, %[4]s why the record does not stand
+const devPassedPushedGoneFmt = "dev_from_theorems: %[1]s unit %[2]s: its tree taken at %[3]s was recorded as pushed after passing every gate, but %[4]s — the record is dropped and the unit's attempt runs"
+
+// %[1]s the repo, %[2]s the unit, %[3]s when its tree was taken, %[4]s where it was pushed.
+// 12/11 13:20:22 pd8e380f419's tree passed every gate and was held in memory until its attempt
+// ended; a restart then would have verified it again, and every restart of the day had to be
+// timed around such a unit.
+const devPassedPushedResumeFmt = "dev_from_theorems: %[1]s unit %[2]s: its tree taken at %[3]s passed every gate and was pushed into %[4]s before this run — it is reviewed from that, with no planner, conversation or verification"
+
+// %[1]s the repo, %[2]s the unit, %[3]s the branch, %[4]s its commit. 12/11 07:33:57 an attempt
+// continued from the parked tree and the unit's conversation wrote src/driver/generate_cli.cpp at
+// 07:38:49, calling bf16_moe_expert_cache_enable, _stats and _release, defined nowhere; the first
+// verification, of that tree, failed to compile at 07:46:51, and the parked tree was not verified
+// as itself.
+const devParkedFirstLogFmt = "dev_from_theorems: %[1]s unit %[2]s: the attempt continues from %[3]s (%[4]s), the unit's parked tree whose tokens agreed — verified as it was parked before a conversation is started"
+
+// %[1]s the repo, %[2]s the unit, %[3]s the branch
+const devParkedPassedLogFmt = "dev_from_theorems: %[1]s unit %[2]s: %[3]s passed every gate as it was parked — it is the attempt's; no conversation is started"
+
+// %[1]s when the tree was taken, %[2]s its verification's fields, %[3]d files changed, %[4]d removed
+const devWonReportFmt = "[THE ATTEMPT'S TREE] the verification of the tree taken at %[1]s passed every gate (%[2]s); that tree — %[3]d file(s) changed, %[4]d removed — is what the kernel pushes when the attempt ends. What was written to the mirror since is not in it and is not verified.\n"
+
+// %[1]s the repo, %[2]s the unit, %[3]s when the passed tree was taken
+const devWonAgainLogFmt = "dev_preverify: %[1]s unit %[2]s: a done line or a change of the mirror after the tree taken at %[3]s passed every gate — not verified; the conversations are told that tree is what the attempt pushes"
+
+// %[1]s the repo, %[2]s the unit, %[3]s when the tree was taken, %[4]d files changed, %[5]d removed
+const devWonLogFmt = "dev_verify: %[1]s unit %[2]s: the verification of the tree taken at %[3]s passed every gate — that tree (%[4]d file(s) changed, %[5]d removed) is what the attempt pushes when it ends"
+
 // reopenReasonFmt: a reopened unit's failure — what the reviewer said (%[1]s) and which unit
 // it was reviewing (%[2]s).
 const reopenReasonFmt = "%[1]s (said by the review of unit %[2]s, whose files these are not)"
@@ -1241,8 +1622,9 @@ func (r *devRun) reviewBlame(unit DevPlanNode, verdict string) []string {
 			sources[l.ID] = req.Sources
 		}
 	}
-	blames := blameOnBranch(dir, r.branch, unit.ID, verdict, sources, inPlan)
-	if dropped := outsidePlan(blameOnBranch(dir, r.branch, unit.ID, verdict, sources, nil), inPlan); len(dropped) > 0 {
+	own := devUnitPriorFiles(dir, r.branch, unit.ID)
+	blames := blameOnBranch(dir, r.branch, unit.ID, verdict, sources, inPlan, own)
+	if dropped := outsidePlan(blameOnBranch(dir, r.branch, unit.ID, verdict, sources, nil, own), inPlan); len(dropped) > 0 {
 		log.Printf(reviewOutsidePlanFmt, r.repo, unit.ID, strings.Join(dropped, " "), map[bool]string{true: "the verdict is unit " + unit.ID + "'s", false: "units of this plan: " + strings.Join(blames, " ")}[len(blames) == 0])
 	}
 	return blames
@@ -1269,8 +1651,13 @@ func outsidePlan(ids []string, inPlan map[string]bool) []string {
 // are owners: the dev branch keeps the port maps of earlier commits' plans, whose units never
 // run again — 11/10 14:36 unit p81030368e8's review faulted src/ilu_kv_q8.cu, owned only by
 // u02c65ed515, u649794726a, ub6cd72ef49 and uebd9b81357 of earlier plans; those four were
-// "reopened", none ran, and p81030368e8 passed with the bug in place.
-func blameOnBranch(dir, branch, unitID, verdict string, sources map[string][]string, inPlan map[string]bool) []string {
+// "reopened", none ran, and p81030368e8 passed with the bug in place. Nobody either when a file
+// whose owners it finds is one of own, the files unitID's own commits on the branch wrote
+// (devUnitPriorFiles): a verdict on what the unit under review changed in another unit's file
+// is the unit's — 12/10 the integration unit had renamed THREADS of src/kernels/gpu/gemv_bf16.cu,
+// pcd027bc02f's counterpart, to GEMV_THREADS, and a verdict on it would have reopened
+// pcd027bc02f for the integration unit's doing.
+func blameOnBranch(dir, branch, unitID, verdict string, sources map[string][]string, inPlan map[string]bool, own []string) []string {
 	owners := planOwners(reviewOwners(verdict, portMapOwners(dir, branch), sources), inPlan)
 	if len(owners) == 0 {
 		owners = planOwners(reviewSymbolOwners(verdict, portMapEntries(dir, branch), func(f string) string {
@@ -1278,7 +1665,14 @@ func blameOnBranch(dir, branch, unitID, verdict string, sources map[string][]str
 			return string(b)
 		}), inPlan)
 	}
-	for _, units := range owners {
+	mine := map[string]bool{}
+	for _, f := range own {
+		mine[f] = true
+	}
+	for f, units := range owners {
+		if mine[f] {
+			return nil
+		}
 		for _, u := range units {
 			if u == unitID {
 				return nil
@@ -1454,6 +1848,7 @@ func nextUnitIndex(plan *DevPlan, leaves []DevPlanNode) int {
 // gate's text, %[4]s where its code is kept
 const (
 	devStopMachineFmt         = "unit %[1]s (%[2]s): %[3]s. this is a fact about the machine, not the unit; the code is kept on %[4]s; fix the machine to continue"
+	devStopLinkOutsideFmt     = "unit %[1]s (%[2]s): %[3]s. the functions are written in files the unit's changes do not touch and the same link failed other units of the run: this is a fact about the tree the units were given, not the unit; the code is kept on %[4]s; fix the tree's link to continue"
 	devStopNothingComparedFmt = "unit %[1]s (%[2]s): %[3]s. what the integration is compared with is not the unit's code; the code is kept on %[4]s; give the evaluation something outside the pipeline to compare with to continue"
 )
 

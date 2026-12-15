@@ -76,7 +76,7 @@ func gitSSHAvailable() bool {
 // fresh known_hosts does not hang this waiting for a y/n that nothing can
 // answer.
 func gitSSHCommand() string {
-	return fmt.Sprintf("ssh -i %q -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15", gitSSHKeyPath())
+	return fmt.Sprintf("ssh -v -E \"${%s:-/dev/null}\" -i %q -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15", gitTraceEnv, gitSSHKeyPath())
 }
 
 // gitGuardFn is gitGuard; a variable so the fetch/fallback logic can be tested.
@@ -105,9 +105,9 @@ func gitFetchCmd(dir, ownerRepo string, ssh bool) string {
 	return fmt.Sprintf("%sgit -C %q fetch --progress origin", gitHTTPSEnv(), dir)
 }
 
-// gitSSHFetchFailuresBeforeHTTPS: consecutive SSH fetch failures before this call goes
-// back to HTTPS for the rest of its attempts.
-const gitSSHFetchFailuresBeforeHTTPS = 2
+// gitSSHFetchFailuresBeforeHTTPS: consecutive SSH fetch failures before the next attempts start on
+// HTTPS — the route's own measure (gitRouteSSHFailStreak), which also sends them back to SSH.
+const gitSSHFetchFailuresBeforeHTTPS = gitRouteSSHFailStreak
 
 // GitCloneOrReuse ensures dir is a usable clone of ownerRepo, synced to remote HEAD.
 // If .git exists → fetch + reset. If .git is missing or corrupt → remove residue,
@@ -118,20 +118,14 @@ const gitSSHFetchFailuresBeforeHTTPS = 2
 func GitCloneOrReuse(ownerRepo, dir string) error {
 	attempts := gitNetAttempts()
 	var lastErr error
-	useSSH := gitRouteStartSSH(gitSSHAvailable())
-	sshFails := 0
-	// a failed SSH fetch counts toward going back to HTTPS; an HTTPS one does not
-	sshFailed := func() {
-		gitRouteNote(useSSH, false)
-		if !useSSH {
-			return
-		}
-		if sshFails++; sshFails >= gitSSHFetchFailuresBeforeHTTPS {
-			useSSH = false
-			log.Printf("git_clone_or_reuse: %s %d SSH fetches failed, using HTTPS for the rest", ownerRepo, sshFails)
-		}
-	}
+	sshHere := gitSSHAvailable()
+	useSSH := gitRouteStartSSH(sshHere)
+	// a failed attempt is noted on the route, which says where the next one starts
+	sshFailed := func() { gitRouteNote(useSSH, false) }
 	for attempt := 1; attempt <= attempts; attempt++ {
+		// each attempt starts where the route's measure says, not on HTTPS for the rest of the
+		// call once two SSH fetches failed (gitRouteSwitch)
+		useSSH = gitRouteStartSSH(sshHere)
 		if _, err := os.Stat(dir + "/.git"); err == nil {
 			// .git exists — fetch, then reset locally.
 			// do NOT rm -rf: the local repo is valid, only the network failed.
@@ -140,18 +134,21 @@ func GitCloneOrReuse(ownerRepo, dir string) error {
 			switch {
 			case !r.Started:
 				log.Printf("git_clone_or_reuse: %s attempt %d/%d fetch (%s) hung (no output for %s), killed", ownerRepo, attempt, attempts, transport, gitStartWindow)
+				gitAttemptNote(ownerRepo, transport, "killed")
 				lastErr = fmt.Errorf("fetch hung")
 				sshFailed()
 				continue
 			case r.TimedOut:
 				log.Printf("git_clone_or_reuse: %s attempt %d/%d fetch (%s) still running after %s, killed", ownerRepo, attempt, attempts, transport, gitMaxRun)
+				gitAttemptNote(ownerRepo, transport, "timed out")
 				lastErr = fmt.Errorf("fetch timed out")
 				sshFailed()
 				continue
 			case r.Code != 0:
 				lastErr = fmt.Errorf("fetch exit %d: %s", r.Code, truncStr(r.Out, 200))
+				gitAttemptNote(ownerRepo, transport, "failed")
 				if useSSH && gitSSHDenied(r.Out) {
-					log.Printf("git_clone_or_reuse: %s attempt %d/%d fetch (SSH): %s", ownerRepo, attempt, attempts, sshDenialNote())
+					log.Printf("git_clone_or_reuse: %s attempt %d/%d fetch (SSH): %s", ownerRepo, attempt, attempts, sshDenialNote(r.Out))
 				} else {
 					log.Printf("git_clone_or_reuse: %s attempt %d/%d fetch (%s) failed (exit %d): %s", ownerRepo, attempt, attempts, transport, r.Code, truncStr(strings.TrimSpace(r.Out), 120))
 				}
@@ -167,6 +164,7 @@ func GitCloneOrReuse(ownerRepo, dir string) error {
 				noteSSHKeyAccepted()
 			}
 			log.Printf("git_clone_or_reuse: %s synced (attempt %d, %s)", ownerRepo, attempt, transport)
+			gitAttemptNote(ownerRepo, transport, "ok")
 			return nil
 		}
 
@@ -188,6 +186,7 @@ func GitCloneOrReuse(ownerRepo, dir string) error {
 		if !r.Started || r.TimedOut || r.Code != 0 {
 			os.RemoveAll(dir)
 			lastErr = fmt.Errorf("clone failed (started=%v timed_out=%v exit=%d)", r.Started, r.TimedOut, r.Code)
+			gitAttemptNote(ownerRepo, transport, map[bool]string{true: "failed", false: "killed"}[r.Started])
 			log.Printf("git_clone_or_reuse: %s attempt %d/%d clone (%s) failed (started=%v no_progress=%v exit=%d): %s", ownerRepo, attempt, attempts, transport, r.Started, r.TimedOut, r.Code, truncStr(strings.TrimSpace(r.Out), 120))
 			sshFailed()
 			continue
@@ -200,8 +199,10 @@ func GitCloneOrReuse(ownerRepo, dir string) error {
 		}
 		gitRouteNote(useSSH, true)
 		log.Printf("git_clone_or_reuse: %s cloned (attempt %d, %s)", ownerRepo, attempt, transport)
+		gitAttemptNote(ownerRepo, transport, "ok")
 		return nil
 	}
+	gitProbeAsync(ownerRepo, fmt.Sprintf("%d attempt(s) of a sync ended without one (%v)", attempts, lastErr))
 	return fmt.Errorf("GitCloneOrReuse %s failed after %d attempts: %v", ownerRepo, attempts, lastErr)
 }
 
@@ -551,7 +552,7 @@ func GitPushRetry(repoDir, ownerRepo, branch string, maxRetry int) error {
 		}
 		if usingSSH && gitSSHDenied(result) {
 			denials++
-			log.Printf("git_push: attempt %d/%d: %s", attempt, maxRetry, sshDenialNote())
+			log.Printf("git_push: attempt %d/%d: %s", attempt, maxRetry, sshDenialNote(result))
 		} else {
 			log.Printf("git_push: attempt %d/%d failed: %s", attempt, maxRetry, truncStr(result, 200))
 		}

@@ -165,7 +165,7 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 	// a probe of whether a host resolves or answers (shadow_routes.go): of the sandbox's network,
 	// its result stands; of Axle's host, it runs here as any command does — this machine is the
 	// one that sends Axle requests — and not through the Axle request path with its retries
-	cls := shadowClass(command)
+	cls := shadowClassScoped(command, probeScope(toolName, command))
 	if cls == routeProbe {
 		log.Printf("[shadow] not run here: a probe of the network (the sandbox's result stands)")
 		return ""

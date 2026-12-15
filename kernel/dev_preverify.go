@@ -33,6 +33,8 @@ type preVerifyResult struct {
 	// portMap: the unit's port map in the mirror as the verification started, and when
 	portMap string
 	at      time.Time
+	// ended: when the verification's verdict was had (quotaSameVerdict)
+	ended time.Time
 	// judged: the last verification before this one whose gates were judged
 	judged *preVerifyResult
 	// gateRuns: per gate that failed at this verification, how many judged verifications in a
@@ -41,6 +43,10 @@ type preVerifyResult struct {
 	// files: each file of the unit's delta as the verification ended, with the hash of its
 	// content ("" for a file the delta removes) — deltaFiles
 	files map[string]string
+	// held, heldChanged, heldRemoved: the delta's files as this verification took them
+	// (keepVerifiedDelta), kept when it passed — the tree the attempt pushes (devPushWon)
+	held                     string
+	heldChanged, heldRemoved []string
 }
 
 // gateRun: how many judged verifications in a row a gate failed at, from when.
@@ -915,4 +921,54 @@ func preVerifySettle(repo, unitID string) time.Duration {
 		}
 	}
 	return waited
+}
+
+const (
+	// %[1]s the repo, %[2]s the unit, %[3]s when the last verification started, %[4]d files, %[5]s them
+	preVerifyDiffersFmt = "dev_preverify: %[1]s unit %[2]s: the delta this verification takes differs from the last verification's (started %[3]s) in %[4]d file(s): %[5]s"
+	preVerifyDiffersMax = 12
+	// %[1]s the file
+	preVerifyDiffersChanged = "%[1]s (changed)"
+	preVerifyDiffersNew     = "%[1]s (new to the delta)"
+	preVerifyDiffersGone    = "%[1]s (gone from the delta)"
+)
+
+// filesSinceLast: the files of the delta now (filesNow) whose content differs from the last
+// verification's (prev.files), with how; nil when there is no last verification to read. 12/14
+// 09:20:58 a verification started whose build.sh read no file that had changed — only directories
+// it listed had other entries — and nothing said which file of the delta was other than at 09:04.
+func filesSinceLast(prev *preVerifyResult, filesNow map[string]string) []string {
+	if prev == nil || prev.files == nil {
+		return nil
+	}
+	var out []string
+	for f, h := range filesNow {
+		was, had := prev.files[f]
+		switch {
+		case !had:
+			out = append(out, fmt.Sprintf(preVerifyDiffersNew, f))
+		case was != h:
+			out = append(out, fmt.Sprintf(preVerifyDiffersChanged, f))
+		}
+	}
+	for f := range prev.files {
+		if _, ok := filesNow[f]; !ok {
+			out = append(out, fmt.Sprintf(preVerifyDiffersGone, f))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// filesSinceLastLog: the log line of filesSinceLast ("" when nothing differs or nothing is known).
+func filesSinceLastLog(repo, unitID string, prev *preVerifyResult, filesNow map[string]string) string {
+	d := filesSinceLast(prev, filesNow)
+	if len(d) == 0 {
+		return ""
+	}
+	n := len(d)
+	if n > preVerifyDiffersMax {
+		d = append(d[:preVerifyDiffersMax], fmt.Sprintf("(+%d more)", n-preVerifyDiffersMax))
+	}
+	return fmt.Sprintf(preVerifyDiffersFmt, repo, unitID, prev.at.Format("15:04:05"), n, strings.Join(d, ", "))
 }

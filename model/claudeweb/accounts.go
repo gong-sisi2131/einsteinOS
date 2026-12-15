@@ -3,6 +3,7 @@ package claudeweb
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -188,10 +189,15 @@ const (
 	accountRunNotInFileLogFmt = "claudeweb: account %[1]s, the run's (CLAUDE_WEB_ORG_ID), is not in the accounts file — new conversations start only in the file's accounts; its conversations keep it"
 )
 
+// orgs: the accounts new conversations may start in — not one dropped from the file. 12/09 14:37:31
+// the run's 80008ad8, not in the file, was said to start no new conversation, and the next line
+// gave it first of the 4 accounts to start conversations on.
 func (a *webAccounts) orgs() []string {
 	var out []string
 	for _, w := range a.list {
-		out = append(out, w.org)
+		if !w.dropped {
+			out = append(out, w.org)
+		}
 	}
 	return out
 }
@@ -478,7 +484,8 @@ func SetAccountsFile(path, bindPath string) {
 		}
 	}
 	a.reload()
-	n, orgs := len(a.list), a.orgs()
+	orgs := a.orgs()
+	n := len(orgs)
 	a.mu.Unlock()
 	log.Printf(accountsLogFmt, n, strings.Join(orgs, " "))
 }
@@ -551,6 +558,7 @@ func (c *Client) readConversation(convID, query, what string) ([]byte, error) {
 		resp.Body.Close()
 		t := bytes.TrimSpace(body)
 		if resp.StatusCode == 200 && len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+			c.notePage(w.org, false)
 			if !bound {
 				c.acc.bind(convID, w.org)
 			}
@@ -567,14 +575,82 @@ func (c *Client) readConversation(convID, query, what string) ([]byte, error) {
 			lastErr = fmt.Errorf("%s %s: status %d", what, convID[:min(8, len(convID))], resp.StatusCode)
 			continue
 		}
+		if bound {
+			c.notePage(w.org, true)
+		}
 		lastErr = fmt.Errorf(convNotJSONFmt, what, convID[:min(8, len(convID))], w.org, resp.StatusCode, resp.Header.Get("Content-Type"), start)
 		log.Printf("claudeweb: %v", lastErr)
+	}
+	if bound && len(accs) == 1 {
+		if body, ok := c.readMovedFrom(convID, query, accs[0].org); ok {
+			return body, nil
+		}
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("%s %s: no account to read it with", what, convID)
 	}
 	return nil, lastErr
 }
+
+// readMovedFrom reads convID, moved before it was made from the account its first send was
+// refused in for its quota (noteMoved) to its account `to`, which answered its read with a page:
+// from the account it left, where that first send had made it. Read there, the conversation goes
+// back to it (movedBack), and the pages `to` answered are not counted against `to`. movedBack
+// went with an answer "could not be created" only: 12/11 02:59:19 2e4d1343 answered the first
+// sends of 0e31d68a, 9bd9131d and ddfced7d with its opus quota spent, "已使用17，预占中3" — the
+// three held there — and they were started again in 36fe9383, whose streams ended with nothing
+// and whose every read answered a page from 02:59:20, the account then near being counted as one
+// that cannot receive replies.
+func (c *Client) readMovedFrom(convID, query, to string) ([]byte, bool) {
+	c.pageMu.Lock()
+	mv, had := c.moved[convID]
+	c.pageMu.Unlock()
+	if !had || mv.Org == "" || mv.Org == to {
+		return nil, false
+	}
+	c.acc.mu.Lock()
+	var w webAccount
+	pw := c.acc.byOrg(mv.Org)
+	if pw != nil {
+		w = *pw
+	}
+	c.acc.mu.Unlock()
+	if pw == nil {
+		return nil, false
+	}
+	base := w.base
+	if base == "" {
+		base = c.baseURL
+	}
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s?%s", base, w.org, convID, query), nil)
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Cookie", w.cookie)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	t := bytes.TrimSpace(body)
+	if resp.StatusCode != 200 || len(t) == 0 || (t[0] != '{' && t[0] != '[') {
+		return nil, false
+	}
+	c.notePage(to, false)
+	if from, m, ok := c.movedBack(convID); ok {
+		log.Printf(convReadMovedBackFmt, convID[:min(8, len(convID))], to, from, m)
+	} else {
+		c.acc.bind(convID, mv.Org)
+		log.Printf(convReadMovedBackFmt, convID[:min(8, len(convID))], to, mv.Org, "")
+	}
+	return body, true
+}
+
+// %[1]s the conversation, %[2]s the account it had moved to, %[3]s the account it is read from,
+// %[4]s the model it goes on with there ("" — none of that account's has quota yet)
+const convReadMovedBackFmt = "claudeweb: conversation %[1]s: account %[2]s answers its reads with a page — it is read from account %[3]s, where its first send made it, and goes back to it with model %[4]q"
 
 // %[1]s the conversation, %[2]s the account it is started in, %[3]s its model ("" — the request's)
 const newConvAccountFmt = "claudeweb: conversation %[1]s is started in account %[2]s with model %[3]q"
@@ -848,3 +924,55 @@ func (a *webAccounts) noteAsked(org string) {
 
 // %[1]s the account, %[2]s when it was last asked
 const accountClockSkipLogFmt = "claudeweb: account %[1]s was asked at %[2]s, its quota window running — not asked again to start it"
+
+// pagedAccountAfter: how long an account may answer every read of a conversation in it with a page
+// before it is taken for an account that cannot answer. 12/08 17:26:56 to 20:23:31 account
+// 80008ad8 answered 3679 reads of its five conversations (attn, gdn, weights, driver and the
+// integration's own 970cb233) with a page titled "", not one with JSON; each waited 45 minutes
+// three times, wrote nothing (tools=0), and attn's file src/driver/q35_attn.cu was its alone.
+const pagedAccountAfter = 5 * time.Minute
+
+// pageNow: the clock the page answers are measured on (a test sets it)
+var pageNow = time.Now
+
+// errAccountPaged: the conversation's account has answered every read of it with a page
+var errAccountPaged = errors.New("its account answers every read of it with a page, not JSON")
+
+// %[1]s the conversation, %[2]s its account, %[3]s since when every read was answered with a page
+const accountPagedFmt = "claudeweb: conversation %[1]s: its account %[2]s has answered every read of it with a page, not JSON, for %[3]s — no conversation starts in it for an hour, every model of it counted spent, and this one ends; what it wrote stays downloadable"
+
+// notePage: an account answered a read with a page (paged) or with JSON.
+func (c *Client) notePage(org string, paged bool) {
+	c.pageMu.Lock()
+	defer c.pageMu.Unlock()
+	if !paged {
+		delete(c.pagedSince, org)
+		return
+	}
+	if c.pagedSince == nil {
+		c.pagedSince = map[string]time.Time{}
+	}
+	if _, ok := c.pagedSince[org]; !ok {
+		c.pagedSince[org] = pageNow()
+	}
+}
+
+// accountPaged: when convID's account has answered every read with a page for pagedAccountAfter,
+// it is counted as an organization that cannot receive replies (isOrgRefused) — every model of it
+// spent for orgRefusedFor — and an error ends the conversation; nil otherwise.
+func (c *Client) accountPaged(convID string) error {
+	_, org, _ := c.account(convID)
+	c.pageMu.Lock()
+	since, ok := c.pagedSince[org]
+	c.pageMu.Unlock()
+	if !ok {
+		return nil
+	}
+	d := pageNow().Sub(since)
+	if d < pagedAccountAfter {
+		return nil
+	}
+	c.acc.spend(org, "", pageNow().Add(orgRefusedFor))
+	log.Printf(accountPagedFmt, convID[:min(8, len(convID))], org, d.Round(time.Second))
+	return fmt.Errorf("%w: account %s, %s", errAccountPaged, org, d.Round(time.Second))
+}

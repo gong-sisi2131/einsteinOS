@@ -92,6 +92,9 @@ type GateInput struct {
 	// PortRefFiles: port map lines whose reference file is not one of the unit's
 	// (portRefFiles)
 	PortRefFiles []string
+	// RefFileRows: for the integration unit, each reference file other units' port maps port from,
+	// with their rows (otherRefFileRows)
+	RefFileRows map[string][]string
 	// RefPathsWritten: files the unit wrote at a path of one of its reference files as the
 	// conversation is shown it (refPathsWritten)
 	RefPathsWritten []string
@@ -180,7 +183,9 @@ const GateNothingCompared = "integration_nothing_compared"
 // gateOutsideUnit: a gate no conversation on the unit can change — the machine's, or the
 // integration having nothing outside the pipeline to be judged against. The conversation is
 // let end and the run stops (dev_run), as for a machine gate.
-func gateOutsideUnit(kind string) bool { return gateIsMachine(kind) || kind == GateNothingCompared }
+func gateOutsideUnit(kind string) bool {
+	return gateIsMachine(kind) || kind == GateNothingCompared || kind == GateLinkOutsideUnit
+}
 
 // preverifyMayEnd: whether a done line ends the conversation — the unit passed, or what failed
 // is the machine.

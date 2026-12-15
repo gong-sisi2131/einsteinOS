@@ -202,6 +202,7 @@ func GetPR(pid int64) *PRProcess {
 func parseRefRepos(raw string) []RefRepo {
 	seen := make(map[string]bool)
 	var repos []RefRepo
+	tails := map[int]string{} // repo index -> what followed its name's '/' on the line
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		line = strings.TrimLeft(line, "0123456789.-*) ")
@@ -213,16 +214,76 @@ func parseRefRepos(raw string) []RefRepo {
 		parts := strings.SplitN(line, "/", 3)
 		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
 			owner := strings.TrimSpace(parts[0])
-			name := strings.TrimSpace(parts[1])
+			// a name ends at the first character GitHub's names cannot hold: 12/10 06:49:00 the
+			// line "Deep-Spark/DeepSparkInference明白，这一轮我也没有调用工具…" was read as one
+			// repository, whose size was asked of GitHub under that whole name
+			name := githubNameRun(strings.TrimSpace(parts[1]))
 			name = strings.TrimRight(name, ".,;:!?")
+			if githubNameRun(owner) != owner {
+				continue
+			}
 			key := owner + "/" + name
 			if !seen[key] && len(owner) > 1 && len(name) > 1 {
 				seen[key] = true
+				if len(parts) == 3 && name == strings.TrimSpace(parts[1]) {
+					tails[len(repos)] = githubNameRun(parts[2])
+				}
 				repos = append(repos, RefRepo{Owner: owner, Name: name})
 			}
 		}
 	}
-	return repos
+	return splitJoinedRepos(repos, tails)
+}
+
+// splitJoinedRepos: a name that ends in an owner the answer names, its line going on with '/' and a
+// name, is two repositories written together — the name without that owner, and the owner with
+// what followed. 12/14 12:39:55 "EfficientMoE/MoE-InfinityDeep-Spark" was asked of GitHub as one
+// repository, EfficientMoE/MoE-Infinity and Deep-Spark/DeepSparkInference having been named.
+func splitJoinedRepos(repos []RefRepo, tails map[int]string) []RefRepo {
+	if len(tails) == 0 {
+		return repos
+	}
+	owners := map[string]bool{}
+	for _, r := range repos {
+		owners[r.Owner] = true
+	}
+	seen := map[string]bool{}
+	var out []RefRepo
+	add := func(r RefRepo) {
+		if k := r.Owner + "/" + r.Name; !seen[k] && len(r.Owner) > 1 && len(r.Name) > 1 {
+			seen[k] = true
+			out = append(out, r)
+		}
+	}
+	for i, r := range repos {
+		tail, joined := tails[i]
+		split := false
+		if joined && tail != "" {
+			for o := range owners {
+				if o != r.Owner && len(o) > 1 && len(r.Name) > len(o) && strings.HasSuffix(r.Name, o) {
+					add(RefRepo{Owner: r.Owner, Name: strings.TrimSuffix(r.Name, o)})
+					add(RefRepo{Owner: o, Name: strings.TrimRight(tail, ".,;:!?")})
+					split = true
+					break
+				}
+			}
+		}
+		if !split {
+			add(r)
+		}
+	}
+	return out
+}
+
+// githubNameRun: s up to the first character a GitHub owner or repository name cannot hold
+// (letters and digits of ASCII, '-', '_' and '.').
+func githubNameRun(s string) string {
+	for i, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 func PRPs() string {

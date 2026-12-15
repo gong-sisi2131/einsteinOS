@@ -49,6 +49,12 @@ func gitRouteStartSSH(sshAvailable bool) bool {
 	return !gitRouteNow().Before(gitRoutes.httpsUntil)
 }
 
+// gitRouteSwitch: within one call too, each attempt starts where gitRouteStartSSH says — two SSH
+// failures in a row send the next attempts to HTTPS, three HTTPS failures in a row send them back
+// to SSH. 12/09 02:45:31 git_clone_or_reuse was at attempt 29/30 on HTTPS, having gone to HTTPS
+// "for the rest" of the call after two SSH fetches failed, its HTTPS attempts failing one after
+// another through the proxy and directly, while SSH had synced at 02:07:55 and pushed at 02:08:07.
+
 // gitRouteNote records the outcome of one attempt on one transport.
 func gitRouteNote(ssh, ok bool) {
 	gitRoutes.mu.Lock()
@@ -110,8 +116,26 @@ func noteSSHKeyAccepted() {
 	sshKeyMu.Unlock()
 }
 
-// sshDenialNote is the one line logged for a refusal instead of git's five.
-func sshDenialNote() string {
+// sshKeyIgnoredFmt: %[1]s the key's path, %[2]o its mode
+const sshKeyIgnoredFmt = "ssh did not offer the deploy key %[1]s: its mode %04[2]o lets others read it, and ssh ignores such a key, so GitHub never saw it (chmod 600 %[1]s)"
+
+// sshKeyIgnored: whether ssh's own output says it left the key out for its permissions.
+func sshKeyIgnored(out string) bool {
+	return strings.Contains(out, "bad permissions") || strings.Contains(out, "UNPROTECTED PRIVATE KEY FILE")
+}
+
+// sshDenialNote is the one line logged for a refusal instead of git's five. A key ssh left out
+// for its permissions is said to be that, with the file's mode: 12/08 17:38 to 21:42 fifty lines
+// said GitHub refused the key while ~/.ssh/einsteinos_deploy was 0666 and ssh never sent it.
+func sshDenialNote(out string) string {
+	if sshKeyIgnored(out) {
+		key := gitSSHKeyPath()
+		var mode os.FileMode
+		if fi, err := os.Stat(key); err == nil {
+			mode = fi.Mode().Perm()
+		}
+		return fmt.Sprintf(sshKeyIgnoredFmt, key, mode)
+	}
 	sshKeyMu.Lock()
 	at := sshKeyAccepted
 	sshKeyMu.Unlock()

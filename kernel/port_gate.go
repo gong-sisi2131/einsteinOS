@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -88,7 +89,7 @@ func portMissing(ws, unitID string, syms []RefSymbol) []string {
 		if d == nil {
 			return false, false
 		}
-		return true, d[symbolBase(name)]
+		return true, d[symbolBase(name)] || definedInClassBody(texts[file], name)
 	}
 	var out []string
 	for _, s := range syms {
@@ -236,11 +237,55 @@ func scriptsReadingPortMap(ws, unitID string) []string {
 		if err != nil {
 			continue
 		}
-		if s := string(b); strings.Contains(s, ".einsteinOS/port") || strings.Contains(s, unitID+".tsv") {
-			out = append(out, path.Join(path.Dir(build), e.Name()))
+		if lines := portMapLines(string(b), unitID); len(lines) > 0 {
+			// with the lines that name it: 12/12 u8d6745405d's conversation grep'd its scripts
+			// for the port map three times, told only that build.sh read it
+			out = append(out, fmt.Sprintf(portScriptLinesFmt, path.Join(path.Dir(build), e.Name()), joinInts(lines)))
 		}
 	}
 	return out
+}
+
+// %[1]s the file, %[2]s its lines naming the port map
+const portScriptLinesFmt = "%[1]s (line %[2]s)"
+
+func joinInts(ns []int) string {
+	parts := make([]string, len(ns))
+	for i, n := range ns {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// portMapLines: the numbers of the lines of a script that name a port map outside a comment —
+// a line whose first word is #, or what follows a # after a blank, says nothing the script does.
+// 12/12 u8d6745405d's build.sh named .einsteinOS/port/u8d6745405d.tsv on line 4 alone, in its
+// heading comment; port_count_in_script held it from 11:33:17 on, the conversation grep'd its
+// scripts and was told three times nothing had changed, and the unit's third attempt failed on
+// it at 21:37:06.
+func portMapLines(script, unitID string) []int {
+	var out []int
+	for i, l := range strings.Split(script, "\n") {
+		if code := scriptCode(l); strings.Contains(code, ".einsteinOS/port") || strings.Contains(code, unitID+".tsv") {
+			out = append(out, i+1)
+		}
+	}
+	return out
+}
+
+// scriptCode: a shell or python line without its comment — none when the line starts with #
+// (a #! line too), else what precedes the first # that follows a blank.
+func scriptCode(line string) string {
+	t := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(t, "#") {
+		return ""
+	}
+	for i := 1; i < len(line); i++ {
+		if line[i] == '#' && (line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
 }
 
 // unitPortScripts: scriptsReadingPortMap for a unit the kernel measures a port of; the
@@ -889,132 +934,14 @@ func writeVerifiedMapsTo(clone, branch, ws, dir, unitID string) int {
 	return n
 }
 
-// groupOwnName: a tensor group's own name — its last name that is not weight or bias
-// (embed_tokens of model.language_model.embed_tokens.weight, down_proj of
-// ….mlp.shared_expert.down_proj.weight).
-func groupOwnName(group string) string {
-	parts := strings.Split(group, ".")
-	for i := len(parts) - 1; i >= 0; i-- {
-		switch parts[i] {
-		case "weight", "bias", "{i}", "":
-			continue
-		}
-		return parts[i]
-	}
-	return ""
-}
-
 // portSourceExt: the files whose text groupNamedFor reads.
 var portSourceExt = map[string]bool{".cu": true, ".cuh": true, ".cpp": true, ".cc": true, ".c": true, ".hpp": true, ".h": true}
-
-// groupNamedFor: whether the group's own name is given to the kernel — in the arguments of a
-// launch or call of it, or of a call of a function launching it, comments and strings aside. named caches each
-// source file's text across the rows of one map; it is filled at the first call. A kernel's file
-// that is no readable source is not judged. It returns the own name looked for.
-func groupNamedFor(ws, group, file, kernel string, named *map[string]string) (string, bool) {
-	own := groupOwnName(group)
-	if own == "" {
-		return own, true
-	}
-	if *named == nil {
-		*named = map[string]string{}
-		filepath.WalkDir(ws, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() {
-				if n := d.Name(); n == ".git" || n == "build" || n == "node_modules" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !portSourceExt[filepath.Ext(p)] {
-				return nil
-			}
-			if info, err := d.Info(); err != nil || info.Size() > mirrorKeepMax {
-				return nil
-			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return nil
-			}
-			rel, _ := filepath.Rel(ws, p)
-			(*named)[filepath.ToSlash(rel)] = stripCComments(string(b))
-			return nil
-		})
-	}
-	if _, has := (*named)[file]; !has {
-		return own, true // a file that cannot be read is not judged here
-	}
-	// the group's own name given to the kernel: in the arguments of a launch or call of it, or of
-	// a call of a function that launches it — not anywhere in a file. 12/01 11:56:45 the unit's
-	// conversation, "Add non-comment code tokens containing the own name", wrote
-	// static constexpr int _pk_cov_down_proj = 0; into src/kernels/gpu/moe_bf16_layer.cu and six
-	// other files, names used nowhere
-	return own, groupInCallArgs(*named, symbolBase(kernel), own, 1)
-}
 
 var (
 	// a function definition: its name, its parameters, the opening brace
 	funcDefRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{`)
 	notFunc   = map[string]bool{"if": true, "for": true, "while": true, "switch": true, "catch": true, "return": true, "sizeof": true}
 )
-
-// groupInCallArgs: whether own is in the arguments of a launch (callee<<<…>>>(…)) or call
-// (callee(…)) of callee in the source texts (comments and strings already out), or — depth more
-// levels up — in the arguments of a call of a function whose body launches or calls it. A
-// definition or declaration of callee is no call.
-func groupInCallArgs(texts map[string]string, callee, own string, depth int) bool {
-	callRe := regexp.MustCompile(`\b` + regexp.QuoteMeta(callee) + `\s*(?:<<<[^;]*?>>>)?\s*\(`)
-	for _, t := range texts {
-		for _, m := range callRe.FindAllStringIndex(t, -1) {
-			if callIsDeclaration(t, m[0]) {
-				continue
-			}
-			open := m[1] - 1
-			close := matchParen(t, open)
-			if close < 0 {
-				continue
-			}
-			if after := strings.TrimLeft(t[close+1:], " \t\r\n"); strings.HasPrefix(after, "{") {
-				continue // a definition
-			}
-			if strings.Contains(t[open+1:close], own) {
-				return true
-			}
-			if depth > 0 {
-				if f := enclosingFunc(t, m[0]); f != "" && f != callee && groupInCallArgs(texts, f, own, depth-1) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// callIsDeclaration: whether the name at i is declared there (a type or qualifier before it), not
-// called.
-func callIsDeclaration(t string, i int) bool {
-	j := i - 1
-	for j >= 0 && (t[j] == ' ' || t[j] == '\t') {
-		j--
-	}
-	if j < 0 {
-		return false
-	}
-	c := t[j]
-	if c == '*' || c == '&' {
-		return true
-	}
-	if c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
-		k := j
-		for k >= 0 && (t[k] == '_' || (t[k] >= 'a' && t[k] <= 'z') || (t[k] >= 'A' && t[k] <= 'Z') || (t[k] >= '0' && t[k] <= '9')) {
-			k--
-		}
-		return t[k+1:j+1] != "return"
-	}
-	return false
-}
 
 // matchParen: the index of the parenthesis closing the one at open, -1 if none.
 func matchParen(t string, open int) int {
@@ -1087,4 +1014,69 @@ func copiedHeldOf(unitID string) map[string]bool {
 	copiedHeldMu.Lock()
 	defer copiedHeldMu.Unlock()
 	return copiedHeld[unitID]
+}
+
+// definedInClassBody: whether text defines name, a member written Class::method, with its body
+// inside the body of a top-level class or struct named Class — where SymbolsOf, measuring
+// top-level definitions only, does not look. 12/10 12:51:28 unit u0e60a9f272 was reopened with
+// src/spec/controller.cpp Controller::choose → include/baloon/spec_controller.hpp
+// Controller::choose "not defined in that file": the header defines it at its line 215, in the
+// body of class Controller.
+func definedInClassBody(text, name string) bool {
+	i := strings.LastIndex(name, "::")
+	if i < 0 {
+		return false
+	}
+	cls, method := symbolBase(name[:i]), name[i+2:]
+	body, ok := classBodiesOf(stripCComments(text))[cls]
+	if !ok {
+		return false
+	}
+	re, err := regexp.Compile(`\b` + regexp.QuoteMeta(method) + `\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?\{`)
+	return err == nil && re.MatchString(body)
+}
+
+// classBodiesOf: the text between the braces of each top-level class, struct or union definition
+// of text (comments stripped), by its name. Namespace and extern "C" blocks are transparent, as
+// in topLevelStatements; preprocessor lines are dropped.
+func classBodiesOf(text string) map[string]string {
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			lines = append(lines, l)
+		}
+	}
+	src := strings.Join(lines, "\n")
+	out := map[string]string{}
+	var cur strings.Builder
+	for i := 0; i < len(src); i++ {
+		switch c := src[i]; c {
+		case '{':
+			head := strings.Join(strings.Fields(cur.String()), " ")
+			cur.Reset()
+			if strings.HasPrefix(head, "namespace") || strings.HasPrefix(head, `extern "C"`) {
+				continue
+			}
+			end, depth := len(src), 0
+			for j := i; j < len(src); j++ {
+				if src[j] == '{' {
+					depth++
+				} else if src[j] == '}' {
+					if depth--; depth == 0 {
+						end = j
+						break
+					}
+				}
+			}
+			if m := symTypeRe.FindStringSubmatch(head); m != nil && end > i {
+				out[m[1]] += src[i+1 : end]
+			}
+			i = end
+		case '}', ';':
+			cur.Reset()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	return out
 }

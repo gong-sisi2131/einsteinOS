@@ -19,6 +19,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 var undefinedRefRe = regexp.MustCompile("undefined reference to [`']([^'`]+)'")
@@ -32,6 +34,9 @@ const (
 	undefinedNearLineFmt = "  undefined %[1]s — %[2]s is defined in %[3]s\n"
 	// %[1]s the reference not found
 	undefinedNoneLineFmt = "  undefined %[1]s — no object file of the workspace defines a function of that name\n"
+	// %[1]s the reference not found, %[2]s its last name, %[3]s a definition under that last name
+	// in another scope, %[4]s the object
+	undefinedOtherScopeLineFmt = "  undefined %[1]s — no object file of the workspace defines a function of that name; under the name %[2]s, %[3]s is defined in %[4]s\n"
 )
 
 // funcBaseName: a demangled function's name without its parameters.
@@ -45,7 +50,58 @@ func funcBaseName(sym string) string {
 // undefinedRefNear: for each function the link output says it found no definition of, the
 // definitions of a function of the same name the workspace's object files hold, with the object;
 // "" when nm is not here, no reference is undefined, or no object file was written.
-func undefinedRefNear(ws, out string) string {
+func undefinedRefNear(ws, out string) string { return undefinedRefNearFor(ws, "", out) }
+
+// the units whose links failed on a function of this run, by its name: unit -> when
+var (
+	undefinedSeenMu sync.Mutex
+	undefinedSeen   = map[string]map[string]time.Time{}
+)
+
+// undefinedElsewhere: the other units whose links failed in this run on the functions names,
+// and when, noting unitID's — 12/11 u4decb4e657, u5e0736f9b8, u649794726a and u8d6745405d each
+// failed three times on native_flash_attn_step between 12:46 and 13:0x, each conversation told
+// of its own link only.
+func undefinedElsewhere(unitID string, names []string, now time.Time) string {
+	undefinedSeenMu.Lock()
+	defer undefinedSeenMu.Unlock()
+	var b strings.Builder
+	for _, name := range names {
+		var others []string
+		for u, at := range undefinedSeen[name] {
+			if u != unitID {
+				others = append(others, fmt.Sprintf(undefinedElsewhereUnitFmt, u, at.Format("15:04:05")))
+			}
+		}
+		if len(others) > 0 {
+			sort.Strings(others)
+			b.WriteString(fmt.Sprintf(undefinedElsewhereLineFmt, name, strings.Join(others, ", ")))
+		}
+		if unitID != "" {
+			if undefinedSeen[name] == nil {
+				undefinedSeen[name] = map[string]time.Time{}
+			}
+			undefinedSeen[name][unitID] = now
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf(undefinedElsewhereFmt, b.String())
+}
+
+const (
+	// %[1]s the lines
+	undefinedElsewhereFmt = "[THE SAME FUNCTIONS THE LINKS OF OTHER UNITS OF THIS RUN FOUND NO DEFINITION OF — measured]\n%[1]s"
+	// %[1]s the function, %[2]s the units
+	undefinedElsewhereLineFmt = "  %[1]s: %[2]s\n"
+	// %[1]s the unit, %[2]s when its link last failed on it
+	undefinedElsewhereUnitFmt = "%[1]s at %[2]s"
+)
+
+// undefinedRefNearFor: undefinedRefNear for the verification of unitID — each source file it
+// names is given with the units whose port maps write into it (wsPortFileOwners).
+func undefinedRefNearFor(ws, unitID, out string) string {
 	want := map[string][]string{} // base name -> the references not found
 	var names []string
 	for _, m := range undefinedRefRe.FindAllStringSubmatch(out, -1) {
@@ -63,11 +119,16 @@ func undefinedRefNear(ws, out string) string {
 	if len(names) == 0 {
 		return ""
 	}
-	defs := objectFuncDefs(ws, func(b string) bool { return want[b] != nil })
+	elsewhere := undefinedElsewhere(unitID, names, time.Now())
+	last := map[string]bool{}
+	for b := range want {
+		last[lastName(b)] = true
+	}
+	defs := objectFuncDefs(ws, func(b string) bool { return want[b] != nil || last[lastName(b)] })
 	if defs == nil {
 		// the build writes its objects outside the workspace: 11/26 02:56:03 the link failed on
 		// baloon::rt::fail and nothing was given, build.sh writing to /tmp/baloon_integration_whole
-		return undefinedInSources(ws, names)
+		return undefinedInSourcesFor(ws, unitID, names) + elsewhere
 	}
 	var lb strings.Builder
 	n := 0
@@ -77,8 +138,26 @@ func undefinedRefNear(ws, out string) string {
 				break
 			}
 			if len(defs[b]) == 0 {
-				lb.WriteString(fmt.Sprintf(undefinedNoneLineFmt, ref))
-				n++
+				var other []string // definitions under the same last name in another scope
+				for k, ds := range defs {
+					if k != b && lastName(k) == lastName(b) {
+						other = append(other, ds...)
+					}
+				}
+				sort.Strings(other)
+				if len(other) == 0 {
+					lb.WriteString(fmt.Sprintf(undefinedNoneLineFmt, ref))
+					n++
+				}
+				for _, d := range other {
+					if n == undefinedNearMax {
+						break
+					}
+					sym, rest, _ := strings.Cut(d, "\x00")
+					obj, _, _ := strings.Cut(rest, "\x00")
+					lb.WriteString(fmt.Sprintf(undefinedOtherScopeLineFmt, ref, lastName(b), sym, obj))
+					n++
+				}
 				continue
 			}
 			for _, d := range defs[b] {
@@ -92,7 +171,7 @@ func undefinedRefNear(ws, out string) string {
 			}
 		}
 	}
-	return fmt.Sprintf(undefinedNearFmt, lb.String())
+	return fmt.Sprintf(undefinedNearFmt, lb.String()) + elsewhere
 }
 
 var multipleDefRe = regexp.MustCompile("multiple definition of [`']([^'`]+)'")
@@ -249,7 +328,9 @@ const (
 	// %[1]s the file, %[2]d the line, %[3]s the line
 	undefinedSourceLineFmt = "    %[1]s:%[2]d: %[3]s\n"
 	// %[1]s the name
-	undefinedSourceNoneFmt = "    no source of the workspace writes %[1]s outside a comment\n"
+	// %[1]s the units
+	undefinedSourceOwnersFmt = "      the port map of %[1]s writes into this file\n"
+	undefinedSourceNoneFmt   = "    no source of the workspace writes %[1]s outside a comment\n"
 )
 
 // undefinedInSources: where the workspace's sources write each name the link found no
@@ -257,6 +338,16 @@ const (
 // name. A declaration the compiler cannot use, such as an inline one with no body in the
 // translation unit, is a line like any other and is given as written.
 func undefinedInSources(ws string, names []string) string {
+	return undefinedInSourcesFor(ws, "", names)
+}
+
+// undefinedInSourcesFor: undefinedInSources, each file with the units whose port maps write into
+// it, unitID's own marked — 12/11 12:46:25 to 12:51:26 u4decb4e657, u5e0736f9b8, u649794726a and
+// u8d6745405d each failed to link on baloon::attn_kernels::native_flash_attn_step, called in
+// src/kernels/gpu/flash_short.cu and defined in src/native_flash_attn.cu, neither of them the
+// unit's, and each conversation was given the lines with no word of whose they were.
+func undefinedInSourcesFor(ws, unitID string, names []string) string {
+	owners := wsPortFileOwners(ws)
 	var b strings.Builder
 	for i, name := range names {
 		if i == undefinedNearMax {
@@ -277,6 +368,9 @@ func undefinedInSources(ws string, names []string) string {
 				break
 			}
 			b.WriteString(fmt.Sprintf(undefinedSourceLineFmt, d.file, d.n, truncStr(d.text, 160)))
+			if us := owners[d.file]; len(us) > 0 {
+				b.WriteString(fmt.Sprintf(undefinedSourceOwnersFmt, ownersText(us, unitID)))
+			}
 			if len(d.under) > 0 {
 				b.WriteString(fmt.Sprintf(undeclaredUnderFmt, strings.Join(d.under, ", then ")))
 			}
@@ -286,4 +380,52 @@ func undefinedInSources(ws string, names []string) string {
 		return ""
 	}
 	return fmt.Sprintf(undefinedSourceFmt, b.String())
+}
+
+// wsPortFileOwners: for each file of the workspace a port map writes into (its column 3), the
+// units whose port maps .einsteinOS/port/<unit>.tsv do, sorted.
+func wsPortFileOwners(ws string) map[string][]string {
+	out := map[string][]string{}
+	ents, _ := os.ReadDir(filepath.Join(ws, ".einsteinOS", "port"))
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".tsv") {
+			continue
+		}
+		unit := strings.TrimSuffix(name, ".tsv")
+		b, err := os.ReadFile(filepath.Join(ws, ".einsteinOS", "port", name))
+		if err != nil {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, line := range strings.Split(string(b), "\n") {
+			cols := strings.Split(line, "\t")
+			if len(cols) < 3 {
+				continue
+			}
+			f := strings.TrimSpace(cols[2])
+			if f == "" || seen[f] {
+				continue
+			}
+			seen[f] = true
+			out[f] = append(out[f], unit)
+		}
+	}
+	for f := range out {
+		sort.Strings(out[f])
+	}
+	return out
+}
+
+// ownersText: the units, unitID's own marked.
+func ownersText(units []string, unitID string) string {
+	var parts []string
+	for _, u := range units {
+		if u == unitID {
+			parts = append(parts, u+" (the unit verified)")
+		} else {
+			parts = append(parts, u)
+		}
+	}
+	return strings.Join(parts, ", ")
 }

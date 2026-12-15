@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -976,5 +977,158 @@ func TestAnOrganizationThatCannotReceiveRepliesStartsNoConversationForAnHour(t *
 	defer mu.Unlock()
 	if strings.Join(sent, " ") != "orgA:claude-opus-5-5 orgB:claude-opus-5-5 orgB:claude-opus-5-5 orgA:claude-opus-5-5" {
 		t.Fatalf("%q", sent)
+	}
+}
+
+// 12/08 17:26:56 to 20:23:31 account 80008ad8 answered every read of five conversations with a page:
+// after pagedAccountAfter of that, no conversation starts in it and the waiting one ends
+func TestAnAccountThatAnswersEveryReadWithAPageStartsNoConversationAndEndsItsOwn(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	now := time.Date(2026, 12, 8, 17, 26, 56, 0, time.UTC)
+	oldNow := pageNow
+	pageNow = func() time.Time { return now }
+	t.Cleanup(func() { pageNow = oldNow })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Split(r.URL.Path, "/")[3] == "orgA" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, "<html><head><title></title></head></html>")
+			return
+		}
+		io.WriteString(w, `{"uuid":"c1","chat_messages":[]}`)
+	}))
+	defer srv.Close()
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.acc.bind("c1", "orgA")
+	if _, err := c.readConversation("c1", "q", "download-eventual"); err == nil || !strings.Contains(err.Error(), "not JSON") {
+		t.Fatalf("a page read as the conversation: %v", err)
+	}
+	now = now.Add(4 * time.Minute)
+	c.readConversation("c1", "q", "download-eventual")
+	if err := c.accountPaged("c1"); err != nil {
+		t.Fatalf("4 minutes of pages: %v", err)
+	}
+	now = now.Add(2 * time.Minute)
+	err := c.accountPaged("c1")
+	if !errors.Is(err, errAccountPaged) || !strings.Contains(err.Error(), "6m0s") {
+		t.Fatalf("6 minutes of pages: %v", err)
+	}
+	allAccounts.mu.Lock()
+	until := allAccounts.byOrg("orgA").spentUntil("claude-sonnet-4-6")
+	allAccounts.mu.Unlock()
+	if d := until.Sub(now); d != orgRefusedFor {
+		t.Fatalf("orgA's every model spent for %v", d)
+	}
+	cfg := recoverCfg{Interval: time.Millisecond, Now: time.Now, Sleep: func(time.Duration) {}, Logf: t.Logf}
+	polls := 0
+	if werr := waitSettled(c, "c1", func(id string) (bool, error) {
+		polls++
+		return false, c.accountPaged(id)
+	}, cfg); !errors.Is(werr, errAccountPaged) || polls != 1 {
+		t.Fatalf("the wait goes on after the account is taken for paged: %v, %d poll(s)", werr, polls)
+	}
+	c.acc.bind("c2", "orgB")
+	if _, err := c.readConversation("c2", "q", "download-eventual"); err != nil {
+		t.Fatal(err)
+	}
+	c.notePage("orgA", false)
+	if err := c.accountPaged("c1"); err != nil {
+		t.Fatalf("a JSON answer of orgA ends its pages: %v", err)
+	}
+}
+
+// 12/09 05:34:44 b4647da9 uploaded its files in 80008ad8, whose quota was then found spent, was
+// started in 302664fb and was answered 404 files_not_found: the files are uploaded again in the
+// account the conversation moved to, and their ids in files replaced
+func TestTheFilesOfAConversationMovedToAnotherAccountAreUploadedThereAgain(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		org := strings.Split(r.URL.Path, "/")[3]
+		got = append(got, org)
+		io.WriteString(w, `{"file_uuid":"id-`+org+`"}`)
+	}))
+	defer srv.Close()
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: srv.URL, OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.acc.bind("c1", "orgA")
+	id, err := c.UploadFile("c1", "theory.md", []byte("t"))
+	if err != nil || id != "id-orgA" {
+		t.Fatal(id, err)
+	}
+	files := []json.RawMessage{json.RawMessage(strconv.Quote(id)), json.RawMessage(`"other"`)}
+	if out := c.reuploadMoved("c1", files); string(out[0]) != `"id-orgA"` || len(got) != 1 {
+		t.Fatalf("not moved, nothing uploaded again: %s %v", out, got)
+	}
+	c.acc.bind("c1", "orgB")
+	out := c.reuploadMoved("c1", files)
+	if string(out[0]) != `"id-orgB"` || string(out[1]) != `"other"` || strings.Join(got, " ") != "orgA orgB" {
+		t.Fatalf("%s %v", out, got)
+	}
+	if out := c.reuploadMoved("c1", out); string(out[0]) != `"id-orgB"` || len(got) != 2 {
+		t.Fatalf("uploaded again in the account it is already in: %s %v", out, got)
+	}
+}
+
+// 12/09 06:25:53 86119972, refused for 302664fb's opus quota and moved to 80008ad8, was answered
+// "Conversation could not be created" for 16 minutes: it goes back to the account it left, on a model
+// of it with quota, once
+func TestAConversationTheAccountItMovedToCannotCreateGoesBack(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	SetPreferredModel("claude-opus-5-5", "medium", "claude-sonnet-4-6")
+	if _, _, ok := c.movedBack("c1"); ok {
+		t.Fatal("a conversation that never moved goes nowhere")
+	}
+	c.acc.bind("c1", "orgA")
+	c.acc.spend("orgA", "claude-opus-5-5", time.Now().Add(time.Hour))
+	c.noteMoved("c1", "orgA", "claude-opus-5-5")
+	c.acc.bind("c1", "orgB")
+	org, m, ok := c.movedBack("c1")
+	if !ok || org != "orgA" || m == "claude-opus-5-5" || m == "" {
+		t.Fatalf("%q %q %v", org, m, ok)
+	}
+	if _, o, _ := c.account("c1"); o != "orgA" {
+		t.Fatalf("bound to %s", o)
+	}
+	if _, _, ok := c.movedBack("c1"); ok {
+		t.Fatal("it goes back once")
+	}
+	// with no model of the account it left having quota, it stays
+	c.acc.spend("orgA", "", time.Now().Add(time.Hour))
+	c.noteMoved("c2", "orgA", "claude-opus-5-5")
+	if _, _, ok := c.movedBack("c2"); ok {
+		t.Fatal("back to an account with no quota")
+	}
+}
+
+// 12/09 14:37:31 the run's account, not in the accounts file, was listed first of the accounts to
+// start conversations on, the line before saying it starts none
+func TestAnAccountDroppedFromTheFileIsNotListedToStartConversationsOn(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	NewClient(ClientConfig{BaseURL: "http://x", OrgID: "orgRun", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	allAccounts.mu.Lock()
+	got := strings.Join(allAccounts.orgs(), " ")
+	allAccounts.mu.Unlock()
+	if got != "orgB" {
+		t.Fatalf("accounts to start conversations on: %q", got)
 	}
 }

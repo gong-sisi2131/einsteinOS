@@ -789,6 +789,20 @@ func noteMirrorPartEnded(unitID, part string) {
 	go wakeMirrorSettle()
 }
 
+// noteMirrorPartStarted: a conversation of part started; the files the planner gave it are its
+// own again (noteMirrorPartEnded is called for a part while it waits in the queue).
+func noteMirrorPartStarted(unitID, part string) {
+	mirrorUnitsMu.Lock()
+	u := mirrorUnits[unitID]
+	mirrorUnitsMu.Unlock()
+	if u == nil || part == "" {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.ended, partName(part))
+}
+
 func noteMirrorPartFiles(unitID string, files map[string][]string) {
 	mirrorUnitsMu.Lock()
 	u := mirrorUnits[unitID]
@@ -1777,6 +1791,11 @@ const (
 	includeLineHeldFmt = "the mirror held it when the conversations began"
 	// %[1]s the conversation that put it in
 	includeLinePutInFmt = "put in by %[1]s"
+	// %[1]s the file as the compiler named it, %[2]s the line number: 12/14 04:11:29 to 04:18:28
+	// the errors of include/baloon/gdn_vwin_fwd.hpp came through
+	// /tmp/einsteinos_tmp_uintegration6801c77ff6f7/baloon_integration_whole/hdr_check.cpp:1, a file
+	// build.sh wrote and compiled, and the includes given were none
+	includeLineOutsideFmt = "  %[1]s:%[2]s — not a file of the unit's mirror\n"
 )
 
 // includeLinesOf: each line of a file of the unit's mirror through which an error the failed
@@ -1816,8 +1835,20 @@ func includeLinesOf(unitID, out string) string {
 		}
 		for _, c := range chain {
 			file := u.mirrorFileOf(filepath.ToSlash(c[0]))
+			if file == "" {
+				// a file build.sh made outside the workspace, with the lines of build.sh naming it
+				key := path.Base(c[0]) + ":" + c[1]
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				b.WriteString(fmt.Sprintf(includeLineOutsideFmt, filepath.ToSlash(c[0]), c[1]))
+				b.WriteString(u.buildLinesNaming(path.Base(c[0])))
+				n++
+				continue
+			}
 			key := file + ":" + c[1]
-			if file == "" || seen[key] {
+			if seen[key] {
 				continue
 			}
 			seen[key] = true
@@ -1932,6 +1963,13 @@ const (
 // the planner gave the part driver — compiling it from its test loop at line 84 and at line 264.
 // Called with u.mu held.
 func (u *mirrorUnit) buildLinesNaming(f string) string {
+	return u.buildLinesNamingAs(f, false)
+}
+
+// buildLinesNamingAs: buildLinesNaming; for a program, the lines naming it and not a file of its
+// name with an extension — 12/08 10:32:37 the lines given as build.sh's naming build/generate_cli
+// began with line 81, `for h in … generate_cli.hpp …`, and the 8 given held no link of it.
+func (u *mirrorUnit) buildLinesNamingAs(f string, program bool) string {
 	build, _ := devVerifyScripts(u.unit)
 	stem := strings.TrimSuffix(path.Base(f), path.Ext(f))
 	if f == build || len(stem) < 4 {
@@ -1941,7 +1979,12 @@ func (u *mirrorUnit) buildLinesNaming(f string) string {
 	if err != nil {
 		return ""
 	}
-	re := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(stem) + `($|[^A-Za-z0-9_])`)
+	after := `($|[^A-Za-z0-9_])`
+	if program {
+		stem = path.Base(f)
+		after = `($|[^A-Za-z0-9_.])`
+	}
+	re := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(stem) + after)
 	var nos []string
 	for i, l := range strings.Split(string(b), "\n") {
 		if re.MatchString(l) {
@@ -1970,7 +2013,7 @@ func buildLinesNamingOf(unitID, f string) string {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.buildLinesNaming(f)
+	return u.buildLinesNamingAs(f, true)
 }
 
 func (u *mirrorUnit) compileFile(p string) (file, owner string) {

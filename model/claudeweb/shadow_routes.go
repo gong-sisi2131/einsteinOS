@@ -56,11 +56,15 @@ var networkProbeRe = regexp.MustCompile(`(^|[\s;&|(` + "`" + `])(nslookup|dig|ho
 
 // shadowClass: the kind of command (a key of shadowRoutes), the kernel's files apart
 // (touchesKernel, which needs the directory the command runs from).
-func shadowClass(command string) string {
+func shadowClass(command string) string { return shadowClassScoped(command, command) }
+
+// shadowClassScoped is shadowClass with the probe of the network looked for in probeText alone
+// (probeScope): the text of a file a command writes probes nothing.
+func shadowClassScoped(command, probeText string) string {
 	switch {
-	case networkProbeRe.MatchString(command) && strings.Contains(command, "axle"):
+	case networkProbeRe.MatchString(probeText) && strings.Contains(command, "axle"):
 		return routeProbeAxle
-	case networkProbeRe.MatchString(command):
+	case networkProbeRe.MatchString(probeText):
 		return routeProbe
 	case isAxleCommand(command):
 		return routeAxle

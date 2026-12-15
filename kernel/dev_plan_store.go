@@ -28,6 +28,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -118,7 +119,11 @@ type DevPlan struct {
 	// the unit again from there (11/20 02:49 the integration unit's attempt 1 was stopped and
 	// its 25 files were written anew at 03:38). The attempt's end, passed or failed, clears it.
 	InProgress map[string]DevFailure `json:"in_progress,omitempty"`
-	InfraFails int                   `json:"infra_fails"` // consecutive git/push failures (not the child's fault)
+	// PassedPushed: a unit whose attempt's tree passed every gate and was pushed into the dev
+	// branch at once (dev_run.go, devPushWon), with that verification's status — unit id -> it. A
+	// run started before the unit's review reviews it from here. Its review's verdict clears it.
+	PassedPushed map[string]DevPassedPush `json:"passed_pushed,omitempty"`
+	InfraFails   int                      `json:"infra_fails"` // consecutive git/push failures (not the child's fault)
 	// ReviewPending: units whose code passed the real-machine verification and is on the dev
 	// branch, but whose review has not answered yet — unit id -> the verified status. A run
 	// that stops here (11/04 10:16:54: u9dc1be2eae pushed at 10:16:47, Ctrl+C before its
@@ -520,7 +525,8 @@ func (p *DevPlan) MarkReviewPending(id string, status map[string]string) {
 		p.ReviewPending = map[string]map[string]string{}
 	}
 	keep := map[string]string{}
-	for _, k := range []string{"compile", "smoke", "existing_code"} {
+	// dev_conv: the attempt's conversation, which a review resumed from here is given
+	for _, k := range []string{"compile", "smoke", "existing_code", "dev_conv"} {
 		if v := status[k]; v != "" {
 			keep[k] = v
 		}
@@ -537,12 +543,23 @@ func (p *DevPlan) TakeReviewPending(id string) (map[string]string, bool) {
 
 func (p *DevPlan) MarkUnitPass(n DevPlanNode) {
 	delete(p.InProgress, n.ID)
+	delete(p.PassedPushed, n.ID)
 	p.withdrawIntegrationPass(n)
 	if len(n.Sources) > 0 || n.Integration {
 		if p.PortPass == nil {
 			p.PortPass = map[string]bool{}
 		}
 		p.PortPass[n.ID] = true
+		// the unit's code is on the dev branch now: an attempt after its pass is withdrawn or
+		// it is reopened starts there, not from the base of the failure before it passed.
+		// 12/10 12:16:34 the integration unit was merged from <wip>-best at 5.48 tok/s; its
+		// pass was withdrawn at 17:38:15 when pcd027bc02f passed after it, and attempt 49
+		// started 18:42:57 from <wip>, set back to the kernel's 759164bf — a tree from before
+		// the merge, which ran at 1.87 tok/s with tokens not the implementation's until 00:02.
+		if f, ok := p.LastFailure[n.ID]; ok && f.BaseRef != "" {
+			f.BaseRef, f.BaseSHA = "", ""
+			p.LastFailure[n.ID] = f
+		}
 		return
 	}
 	for _, m := range n.Modules {
@@ -580,6 +597,7 @@ func (p *DevPlan) SetConv(id, conv string) { p.setConv(id, conv) }
 // Fail records a failed attempt: counts it and remembers why.
 func (p *DevPlan) Fail(id string, f DevFailure) int {
 	delete(p.InProgress, id)
+	delete(p.PassedPushed, id)
 	if p.LastFailure == nil {
 		p.LastFailure = map[string]DevFailure{}
 	}
@@ -592,10 +610,46 @@ func (p *DevPlan) Fail(id string, f DevFailure) int {
 	// toward the fix attempts that split it. 11/07 12:05 unit u5c4a635e52 was split as "too
 	// big for one session (3 fix attempts used)" — all three were
 	// build_toolchain_dependence_unmeasured, each with compile, smoke and launches passing.
-	if gateOutsideUnit(f.Kind) {
+	// nor is a verified tree that would not merge into the dev branch (merge_conflict.go)
+	if gateOutsideUnit(f.Kind) || f.Kind == FailMergeConflict {
 		return p.FixAttempts[id]
 	}
 	return p.BumpFix(id)
+}
+
+// DevPassedPush: what a verification that passed every gate pushed, and its status.
+type DevPassedPush struct {
+	Pushed string `json:"pushed"`
+	// SHA: the commit the push put the tree in. 12/11 1de153fd recorded the branch alone, and a
+	// run started after the branch was set back would have reviewed a tree no longer on it
+	SHA string `json:"sha,omitempty"`
+	// Kernel: the kernel's build that measured the gates (kernelBuild)
+	Kernel  string            `json:"kernel,omitempty"`
+	At      time.Time         `json:"at"`
+	Status  map[string]string `json:"status,omitempty"`
+	Changed []string          `json:"changed,omitempty"`
+	Removed []string          `json:"removed,omitempty"`
+}
+
+// NotePassedPushed records that the unit's tree passed every gate and was pushed.
+func (p *DevPlan) NotePassedPushed(id string, d DevPassedPush) {
+	if p.PassedPushed == nil {
+		p.PassedPushed = map[string]DevPassedPush{}
+	}
+	p.PassedPushed[id] = d
+	// the tree the attempt had rejected and parked is older than the one it pushed: a run
+	// started before the review does not continue from it (12/12 05:41:53 u0d41014a5a, resumed
+	// from its record, was set up on einsteinOS/dev-3b59928b8f-wip-u0d41014a5a-cont)
+	delete(p.InProgress, id)
+}
+
+// DropPassedPushed forgets the unit's record, its tree no longer on the branch it was pushed into.
+func (p *DevPlan) DropPassedPushed(id string) { delete(p.PassedPushed, id) }
+
+// PassedPushedOf: the unit's tree pushed after passing every gate, its review not yet given.
+func (p *DevPlan) PassedPushedOf(id string) (DevPassedPush, bool) {
+	d, ok := p.PassedPushed[id]
+	return d, ok
 }
 
 // NoteInProgress records where the attempt running now parked the tree it had rejected.
@@ -610,6 +664,13 @@ func (p *DevPlan) NoteInProgress(id string, f DevFailure) {
 // that attempt never ended, the branch its rejected tree was parked on.
 func (p *DevPlan) ResumeFrom(id string) DevFailure {
 	f := p.LastFailure[id]
+	// a tree the unit pushed after it passed every gate is on the dev branch and later than any
+	// tree an attempt parked: the unit's review is of the branch (12/12 05:41:53 u0d41014a5a,
+	// resumed from its record, was set up on its parked einsteinOS/dev-3b59928b8f-wip-u0d41014a5a-cont)
+	if _, pushed := p.PassedPushed[id]; pushed {
+		f.BaseRef, f.BaseSHA = "", ""
+		return f
+	}
 	// an attempt that has not ended is later than the last one that did (an ended attempt
 	// clears it): its parked tree is where the unit continues
 	if ip, ok := p.InProgress[id]; ok && ip.BaseRef != "" {
