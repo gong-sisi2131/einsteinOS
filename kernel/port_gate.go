@@ -40,7 +40,7 @@ const (
 	portNoLineFmt       = "  %[1]s %[2]s %[3]s: no line in %[4]s"
 	portNoFileFmt       = "  %[1]s %[2]s → %[3]s: no such file"
 	portNotDefinedFmt   = "  %[1]s %[2]s → %[3]s:%[4]s: not defined in that file"
-	portKernelNoBodyFmt = "  %[1]s kernel %[2]s → %[3]s:%[4]s: only declared there — a kernel's counterpart is a __global__ kernel with a body"
+	portKernelNoBodyFmt = "  %[1]s func %[2]s → %[3]s:%[4]s: only declared there — a function's counterpart is its definition, with its body, in the file the row names"
 	portChecklistHead   = "[PORT — measured from %[1]s at %[2]s] the unit passes only when every definition below has a counterpart, listed in %[3]s as:\n<reference file>\\t<reference name>\\t<file in this repo>\\t<name defined there>\n"
 	portChecklistLine   = "%[1]s\t%[2]s\t%[3]s\n"
 	portChecklistFooter = "%[1]d definitions. the kernel reads every line and checks the name is defined in the file it names.\n"
@@ -83,6 +83,9 @@ func portMissing(ws, unitID string, syms []RefSymbol) []string {
 			d = map[string]bool{}
 			for _, s := range SymbolsOf(file, string(b)) {
 				d[symbolBase(s.Name)] = true
+			}
+			for _, n := range cEnumeratorsOf(file, string(b)) { // port_enumerators.go
+				d[symbolBase(n)] = true
 			}
 			defined[file] = d
 		}

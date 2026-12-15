@@ -99,8 +99,9 @@ func symbolsOfText(file, text string) []RefSymbol {
 }
 
 type cStatement struct {
-	head string // the statement up to its "{" or ";", whitespace collapsed
-	body bool   // ended in "{" (a definition with a body)
+	head  string // the statement up to its "{" or ";", whitespace collapsed
+	body  bool   // ended in "{" (a definition with a body)
+	inner string // the text between that "{" and its "}" (cEnumeratorsOf reads an enum's)
 }
 
 // topLevelStatements splits C/C++ text into the statements outside any function, class or
@@ -118,7 +119,7 @@ func topLevelStatements(text string) []cStatement {
 	var out []cStatement
 	var cur strings.Builder
 	var stack []bool // true = transparent (namespace / extern "C")
-	depthOpaque := 0
+	depthOpaque, innerFrom := 0, 0
 	for i := 0; i < len(src); i++ {
 		c := src[i]
 		if depthOpaque > 0 {
@@ -127,6 +128,9 @@ func topLevelStatements(text string) []cStatement {
 				depthOpaque++
 			case '}':
 				depthOpaque--
+				if depthOpaque == 0 {
+					out[len(out)-1].inner = src[innerFrom:i]
+				}
 			}
 			continue
 		}
@@ -139,7 +143,7 @@ func topLevelStatements(text string) []cStatement {
 				continue
 			}
 			out = append(out, cStatement{head: head, body: true})
-			depthOpaque = 1
+			depthOpaque, innerFrom = 1, i+1
 		case '}':
 			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
