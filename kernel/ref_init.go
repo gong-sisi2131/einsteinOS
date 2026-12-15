@@ -257,7 +257,8 @@ func ref_discover(task string) []RefRepo {
 		refMu.Unlock()
 		if ok {
 			good = append(good, r)
-			log.Printf("ref_discover: direct mention %s/%s cloned", r.Owner, r.Name)
+			setRefRev(r.Owner+"/"+r.Name, r.Rev)
+			log.Printf("ref_discover: direct mention %s/%s cloned%s", r.Owner, r.Name, map[bool]string{true: ", unfolded up to " + r.Rev}[r.Rev != ""])
 		} else {
 			log.Printf("ref_discover: direct mention %s/%s clone failed", r.Owner, r.Name)
 		}
@@ -359,7 +360,11 @@ func extractRepoMentions(text string) []RefRepo {
 						key := owner + "/" + name
 						if !seen[key] && len(owner) > 1 && len(name) > 1 {
 							seen[key] = true
-							repos = append(repos, RefRepo{Owner: owner, Name: name})
+							rev := ""
+							if after := len(owner) + 1 + len(name); after <= len(rest) && strings.HasPrefix(rest, owner+"/"+name) {
+								rev = mentionRev(rest[after:])
+							}
+							repos = append(repos, RefRepo{Owner: owner, Name: name, Rev: rev})
 						}
 					}
 				}

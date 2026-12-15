@@ -19,6 +19,8 @@ type cursorState struct {
 	Bases map[string]string `json:"bases"` // dev repo → branch of its last completed pipeline
 	// BasesByRef: dev repo → reference → branch of that reference's last completed pipeline
 	BasesByRef map[string]map[string]string `json:"bases_by_ref,omitempty"`
+	// Revs: reference → the revision the task names, unfolded up to instead of its default branch
+	Revs map[string]string `json:"revs,omitempty"`
 }
 
 var (
@@ -45,6 +47,9 @@ func loadCursor() cursorState {
 	}
 	if st.BasesByRef == nil {
 		st.BasesByRef = map[string]map[string]string{}
+	}
+	if st.Revs == nil {
+		st.Revs = map[string]string{}
 	}
 	return st
 }

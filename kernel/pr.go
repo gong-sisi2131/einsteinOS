@@ -22,6 +22,7 @@ type RefRepo struct {
 	Owner    string
 	Name     string
 	CloneDir string
+	Rev      string // the revision the task names after it (ref_rev.go), "" for the default branch
 }
 
 type PRProcess struct {

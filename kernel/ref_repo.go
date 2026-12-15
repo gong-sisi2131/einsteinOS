@@ -90,8 +90,11 @@ func RefListCommits(owner, name string) ([]RefCommit, error) {
 		return r.Commits, nil
 	}
 
-	cmd := exec.Command("git", "--git-dir", r.CloneDir,
-		"log", "--format=%H|%an|%aI|%s", "--reverse")
+	args := []string{"--git-dir", r.CloneDir, "log", "--format=%H|%an|%aI|%s", "--reverse"}
+	if rev := refRevOf(key); rev != "" { // up to the revision the task names (ref_rev.go)
+		args = append(args, rev, "--")
+	}
+	cmd := exec.Command("git", args...)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git log: %v", err)
