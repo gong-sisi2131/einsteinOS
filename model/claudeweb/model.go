@@ -69,8 +69,11 @@ it answers {"okay": true/false, "timings": {"total_ms": N}, ...}; Axle refuses n
 // message are for that machine", which told every dev conversation that the machine's
 // credentials were its to use: 11/14 and 11/15 they searched for tokens in files, the
 // environment, git's credential helper, the ssh agent, the DBus secret service and einsteinOS's
-// own source, hundreds of commands over two days.
-const localExecFactsFmt = `[THIS MACHINE] every tool call is mirrored and run on a local machine: Go 1.26.6, network access, %[1]s, root. the tool results returned are that machine's, not the sandbox's. the kernel holds that machine's credentials and pushes your work itself; they are not yours to find or use, and commands that read them are not run there.
+// own source, hundreds of commands over two days. It said "Go 1.26.6" from 10/07 (5cc67cd6), a
+// version no one measured (12/15 the machine's go is 1.27.3), and the only toolchain it named:
+// 12/15 the probe of moonds checked go and its first dev unit wrote go.mod into a C++ project. A
+// machine's tools are not the language of the work; the line says what is measured.
+const localExecFactsFmt = `[THIS MACHINE] every tool call is mirrored and run on a local machine: network access, %[1]s, root. the tool results returned are that machine's, not the sandbox's. the kernel holds that machine's credentials and pushes your work itself; they are not yours to find or use, and commands that read them are not run there.
 [REGISTERED SERVICES]
 - sync_repo {"repo":"owner/name"} — syncs a GitHub repo to the local db (commits, PRs, issues)
 - pr_setup {"task":"description"} — finds the reference repos, clones them, creates the PR pipeline; returns its pid

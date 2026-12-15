@@ -879,6 +879,12 @@ func isDocOnlyFile(path string) bool {
 		"changelog.md", "changelog.txt", "changes.md",
 		"contributing.md", "code_of_conduct.md",
 		".gitignore", ".gitattributes", ".editorconfig",
+		// a dependency's pins and the list of them, not code (12/15 moonds: the 129 lines of
+		// einsteinOS's go.sum were surveyed heavy and theorized, 36 KB of theorems on module
+		// checksums, and the unit holding them seeded go.sum and go.mod into a C++ project)
+		"go.sum", "go.mod", "go.work", "go.work.sum",
+		"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json",
+		"cargo.lock", "poetry.lock", "pipfile.lock", "composer.lock", "gemfile.lock",
 	} {
 		if base == name {
 			return true
