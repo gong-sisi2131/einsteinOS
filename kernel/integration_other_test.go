@@ -276,15 +276,15 @@ func TestTheRunsWhoseTokensAgreedAreKept(t *testing.T) {
 	defer func() { e2eAgreedDir = keep }()
 	unit := "uintegrationruns01"
 	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
-	noteE2EAgreedRun(unit, at(8, 0, 0), 1, 20) // no tree kept yet: nothing
+	noteE2EAgreedRun(unit, at(8, 0, 0), 1, 20, "tree1") // no tree kept yet: nothing
 	if noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(8, 36, 52), 3.31) {
-		noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0)
+		noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0, "tree1")
 	}
 	if noteE2EAgreedTree(unit, map[string]string{"a": "2"}, at(15, 40, 4), 3.16) {
 		t.Fatal("a slower run replaced the kept tree")
 	}
-	noteE2EAgreedRun(unit, at(15, 40, 4), 3.16, 20.2)
-	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4)
+	noteE2EAgreedRun(unit, at(15, 40, 4), 3.16, 20.2, "tree1")
+	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4, "tree1")
 	tr, _ := e2eAgreedTreeOf(unit)
 	if tr.Rate != 3.31 || tr.RateLife != 21.0 || len(tr.Runs) != 3 || tr.Runs[2].Rate != 2.86 || tr.Runs[2].Life != 22.4 {
 		t.Fatalf("%+v", tr)
@@ -312,14 +312,14 @@ func TestARateOverTheRunnersLifeIsBoundByTheSpreadOfTheUnitsRuns(t *testing.T) {
 	unit := "uintegrationlife01"
 	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
 	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(8, 36, 52), 3.31)
-	noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0)
+	noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0, "tree1")
 	br := func(rate, life float64) EvalBenchRun {
 		return EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: rate, Unit: "tok/s", Better: "higher"}}, RateLife: life}
 	}
 	if _, k, _, _ := evalAgainstBest(unit, br(3.16, 20.2)); k != "integration_below_best" {
 		t.Fatalf("one run over its life kept: the 2%% bound, got %q", k)
 	}
-	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4)
+	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4, "tree1")
 	if _, k, _, _ := evalAgainstBest(unit, br(3.02, 21.6)); k != "" {
 		t.Fatalf("3.31 and 2.86 kept, 13.6%% apart: 3.02 is within, got %q", k)
 	}
@@ -340,14 +340,14 @@ func TestTheBelowBestTextSaysHowEachRateWasMeasured(t *testing.T) {
 	unit := "uintegrationlife02"
 	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
 	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(8, 36, 52), 3.31)
-	noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0)
-	noteE2EAgreedRun(unit, at(15, 40, 4), 3.16, 20.2)
+	noteE2EAgreedRun(unit, at(8, 36, 52), 3.31, 21.0, "tree1")
+	noteE2EAgreedRun(unit, at(15, 40, 4), 3.16, 20.2, "tree1")
 	br := EvalBenchRun{Metrics: []Metric{{Label: e2eMeasuredLabel, Value: 2.5, Unit: "tok/s", Better: "higher"}}, RateLife: 24}
 	_, k, text, _ := evalAgainstBest(unit, br)
 	for _, w := range []string{
 		"this run's rate was measured over the 24.0 s its runner's process was seen running, the loading of the model among them",
 		"the kept run's over its runner's 21.0 s",
-		"2 run(s) whose tokens agreed measured over their runner's life ran 3.16 to 3.31 tok/s, 4.5% apart",
+		"the 2 run(s) of one tree whose tokens agreed, measured over their runner's life, ran 3.16 to 3.31 tok/s, 4.5% apart",
 	} {
 		if k != "integration_below_best" || !strings.Contains(text, w) {
 			t.Fatalf("lacks %q: %q %q", w, k, text)
@@ -367,5 +367,25 @@ func TestTheSameBuildsRunsAreSaidWithHowFarApart(t *testing.T) {
 	_, _, text, _ := evalAgainstBest(unit, br, 2.857)
 	if !strings.Contains(text, "(the build's runs in this verification: 3.019, 2.857 tok/s, the fastest compared, 5.4% apart)") {
 		t.Fatalf("%q", text)
+	}
+}
+
+// 12/14 19:37:18 the spread of all the unit's runs, 2.86 to 4.92 tok/s over builds of their own, was
+// taken as the bound, 41.6%: the runs of one tree alone are.
+func TestTheSpreadIsThatOfTheRunsOfOneTree(t *testing.T) {
+	keep := e2eAgreedDir
+	d := t.TempDir()
+	e2eAgreedDir = func() string { return d }
+	defer func() { e2eAgreedDir = keep }()
+	unit := "uintegrationlife04"
+	at := func(h, m, s int) time.Time { return time.Date(2026, 12, 14, h, m, s, 0, time.UTC) }
+	noteE2EAgreedTree(unit, map[string]string{"a": "1"}, at(19, 0, 0), 4.92)
+	noteE2EAgreedRun(unit, at(16, 29, 29), 2.86, 22.4, "old")
+	noteE2EAgreedRun(unit, at(19, 0, 0), 4.92, 13.0, "new")
+	noteE2EAgreedRun(unit, at(19, 10, 0), 4.70, 13.6, "new")
+	tr, _ := e2eAgreedTreeOf(unit)
+	share, text := lifeRateShare(tr, 13)
+	if share < 0.044 || share > 0.046 || !strings.Contains(text, "ran 4.70 to 4.92 tok/s, 4.5% apart") {
+		t.Fatalf("%v %q", share, text)
 	}
 }

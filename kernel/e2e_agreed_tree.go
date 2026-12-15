@@ -39,6 +39,9 @@ type e2eAgreedRun struct {
 	At   time.Time
 	Rate float64
 	Life float64 `json:",omitempty"`
+	// Tree: the digest of the delta the run's verification built (verifiedTree.digest) — runs of
+	// one tree apart by the measure alone, runs of two trees by what they built too
+	Tree string `json:",omitempty"`
 }
 
 // e2eAgreedRunsKept: how many of a unit's runs whose tokens agreed are kept, the newest.
@@ -46,7 +49,7 @@ const e2eAgreedRunsKept = 32
 
 // noteE2EAgreedRun keeps a run whose tokens agreed among the unit's, and the seconds the kept
 // tree's rate was measured over when the run is the kept tree's; nothing before a tree is kept.
-func noteE2EAgreedRun(unitID string, at time.Time, rate, life float64) {
+func noteE2EAgreedRun(unitID string, at time.Time, rate, life float64, tree string) {
 	e2eAgreedMu.Lock()
 	defer e2eAgreedMu.Unlock()
 	e2eAgreedLoadLocked(unitID)
@@ -54,7 +57,7 @@ func noteE2EAgreedRun(unitID string, at time.Time, rate, life float64) {
 	if !had {
 		return
 	}
-	t.Runs = append(t.Runs, e2eAgreedRun{At: at, Rate: rate, Life: life})
+	t.Runs = append(t.Runs, e2eAgreedRun{At: at, Rate: rate, Life: life, Tree: tree})
 	if n := len(t.Runs); n > e2eAgreedRunsKept {
 		t.Runs = append([]e2eAgreedRun(nil), t.Runs[n-e2eAgreedRunsKept:]...)
 	}

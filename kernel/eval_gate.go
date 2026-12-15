@@ -105,7 +105,7 @@ func evalAgainstBest(unitID string, br EvalBenchRun, also ...float64) (c EvalCom
 const (
 	// %[1].1f this run's seconds, %[2]s the kept run's (lifeKeptFmt) or lifeKeptUnknown, %[3]d runs,
 	// %[4].2f the slowest, %[5].2f the fastest, %[6].1f how far apart (%)
-	lifeRateFmt = "\nthis run's rate was measured over the %.1[1]f s its runner's process was seen running, the loading of the model among them — it wrote no kind of token line twice with a time, so no time between its tokens was measured; the kept run's %[2]s; the unit's %[3]d run(s) whose tokens agreed measured over their runner's life ran %.2[4]f to %.2[5]f tok/s, %.1[6]f%% apart, the share taken as the bound"
+	lifeRateFmt = "\nthis run's rate was measured over the %.1[1]f s its runner's process was seen running, the loading of the model among them — it wrote no kind of token line twice with a time, so no time between its tokens was measured; the kept run's %[2]s; the %[3]d run(s) of one tree whose tokens agreed, measured over their runner's life, ran %.2[4]f to %.2[5]f tok/s, %.1[6]f%% apart — the widest of the unit's trees, the share taken as the bound when wider than the direction's"
 	// %[1].1f the kept run's seconds
 	lifeKeptFmt     = "over its runner's %.1[1]f s"
 	lifeKeptUnknown = "measured as no record of it says"
@@ -115,26 +115,36 @@ const (
 )
 
 // lifeRateShare: for a run whose rate was measured over its runner's life (secs), the share below the
-// kept rate a run may be: the spread of the unit's runs whose tokens agreed measured over their
-// runner's life, (fastest − slowest) / fastest, when two or more are kept and it is wider than
+// kept rate a run may be: the widest spread, (fastest − slowest) / fastest, of the unit's runs of one
+// tree whose tokens agreed measured over their runner's life, two or more of a tree, when wider than
 // directionRateShare; and the text saying so. 12/14 from 15:40 to 18:00 the integration unit's
 // runs whose tokens agreed measured 2.84 to 3.31 tok/s over their runner's 20 to 23 s, 15 s of
 // the model's loading among them, the same build 3.02 and 2.86 within one verification, and each
 // was below the kept 3.31 by more than 2%: integration_below_best seven times.
 func lifeRateShare(t e2eAgreedTree, secs float64) (float64, string) {
-	var lo, hi float64
-	n := 0
+	// the runs of one tree, by tree: what apart them is the measure's alone. 12/14 19:37:18 the
+	// spread of all the unit's runs, 2.86 to 4.92 tok/s over builds of their own, was taken as the
+	// bound, 41.6%
+	byTree := map[string][]float64{}
 	for _, r := range t.Runs {
-		if r.Life <= 0 || r.Rate <= 0 {
+		if r.Life <= 0 || r.Rate <= 0 || r.Tree == "" {
 			continue
 		}
-		if n == 0 || r.Rate < lo {
-			lo = r.Rate
+		byTree[r.Tree] = append(byTree[r.Tree], r.Rate)
+	}
+	var lo, hi, spread float64
+	n := 0
+	for _, rates := range byTree {
+		if len(rates) < 2 {
+			continue
 		}
-		if r.Rate > hi {
-			hi = r.Rate
+		l, h := rates[0], rates[0]
+		for _, v := range rates[1:] {
+			l, h = min(l, v), max(h, v)
 		}
-		n++
+		if s := (h - l) / h; h > 0 && s >= spread {
+			lo, hi, spread, n = l, h, s, len(rates)
+		}
 	}
 	kept := lifeKeptUnknown
 	switch {
@@ -148,12 +158,8 @@ func lifeRateShare(t e2eAgreedTree, secs float64) (float64, string) {
 		}
 	}
 	share := directionRateShare
-	spread := 0.0
-	if n >= 2 && hi > 0 {
-		spread = (hi - lo) / hi
-		if spread > share {
-			share = spread
-		}
+	if spread > share {
+		share = spread
 	}
 	return share, fmt.Sprintf(lifeRateFmt, secs, kept, n, lo, hi, spread*100)
 }
