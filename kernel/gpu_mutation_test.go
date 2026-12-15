@@ -223,3 +223,27 @@ func TestACopysFailedBuildIsSaid(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/15 the copies built at the same time shared the unit's TMPDIR, where what a script keeps at a
+// fixed name may be the unit's own build's: each copy has a TMPDIR of its own.
+func TestEachCopyBuildsWithATmpdirOfItsOwn(t *testing.T) {
+	realRunner(t)
+	ws := t.TempDir()
+	unit := "u2726a197a5"
+	build, test := devVerifyScripts(unit)
+	// a script keeping its object at a fixed name under TMPDIR, reused when there
+	write(t, ws, build, "[ -e \"$TMPDIR/k.o\" ] || cp src/k.cu \"$TMPDIR/k.o\"; cp \"$TMPDIR/k.o\" built.cu")
+	write(t, ws, test, "grep -q 'body skipped' built.cu && exit 1; exit 0")
+	src := "__global__ void a(float* o) {\n o[0]=1;\n}\n__global__ void b(float* o) {\n o[0]=2;\n}\n"
+	write(t, ws, "src/k.cu", src)
+	unitTmp := t.TempDir()
+	write(t, unitTmp, "k.o", src) // the unit's own build left it, unchanged
+	keepCPUs := mutationCPUs
+	mutationCPUs = func() int { return 16 }
+	defer func() { mutationCPUs = keepCPUs }()
+	files := map[string][]string{"a": {"src/k.cu"}, "b": {"src/k.cu"}}
+	unchecked, inconclusive := resultUnchecked(ws, build, test, "export TMPDIR="+unitTmp+"; ", files, time.Minute, time.Minute)
+	if len(unchecked) != 0 || len(inconclusive) != 0 {
+		t.Fatalf("each copy built from its own source: unchecked %v inconclusive %v", unchecked, inconclusive)
+	}
+}

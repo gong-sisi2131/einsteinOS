@@ -207,7 +207,7 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 	buildOuts := make(map[string]string)
 	var buildMu sync.Mutex
 	buildOne := func(dir string) error {
-		code, out, err := devVerifyRunner(env+"bash "+build+" 2>&1", dir, buildTimeout)
+		code, out, err := devVerifyRunner(env+copyTmpEnv(dir)+"bash "+build+" 2>&1", dir, buildTimeout)
 		buildMu.Lock()
 		buildOuts[dir] = out
 		buildMu.Unlock()
@@ -285,7 +285,9 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 		var out string
 		var err error
 		ts := time.Now()
-		onGPUs(func() { code, out, err = devVerifyRunner(env+"bash "+test+" 2>&1", muts[i].dir, testTimeout) })
+		onGPUs(func() {
+			code, out, err = devVerifyRunner(env+copyTmpEnv(muts[i].dir)+"bash "+test+" 2>&1", muts[i].dir, testTimeout)
+		})
 		took := time.Since(ts)
 		mt.test += took
 		// what the copy's test did is said: 12/15 00:48, 01:56 and 03:04 u2726a197a5's copies were
@@ -300,7 +302,9 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 			var code2 int
 			var out2 string
 			var err2 error
-			onGPUs(func() { code2, out2, err2 = devVerifyRunner(env+"bash "+test+" 2>&1", muts[i].dir, testTimeout) })
+			onGPUs(func() {
+				code2, out2, err2 = devVerifyRunner(env+copyTmpEnv(muts[i].dir)+"bash "+test+" 2>&1", muts[i].dir, testTimeout)
+			})
 			mt.test += time.Since(ts)
 			log.Printf(mutationTestLogFmt, k, muts[i].dir, code2, err2, time.Since(ts).Round(time.Millisecond), mutationTail(out2))
 			if err2 != nil || code2 != 0 {
@@ -360,4 +364,18 @@ func mutationBuildParallel(n int) int {
 		p = 1
 	}
 	return p
+}
+
+// copyTmpEnv: a TMPDIR of the copy's own, set after the unit's — the copies built at the same time
+// shared the unit's TMPDIR (unitTmpEnv), and what a script keeps under it at a fixed name is one
+// copy's or another's. 12/15 05:03 to 05:36 and 06:12 to 06:31 builds of u2726a197a5's and
+// u61716a9a8a's copies failed beside each other and built alone; 00:48, 01:56 and 03:04 one of
+// u2726a197a5's copies, a different one each time, was said to pass its test with a kernel's body
+// skipped, and by hand that copy failed it three runs of three.
+func copyTmpEnv(dir string) string {
+	d := filepath.Join(dir, ".einsteinos_tmp")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("export TMPDIR=%q; ", d)
 }
