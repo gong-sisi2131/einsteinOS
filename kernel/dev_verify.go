@@ -478,7 +478,12 @@ func runUnitVerifyAlone(ws, unitID, gpuUsable string, req UnitRequirements, chan
 		_, test := devVerifyScripts(unitID)
 		tp := filepath.Join(ws, test)
 		_ = os.MkdirAll(filepath.Dir(tp), 0o755)
-		_ = os.WriteFile(tp, []byte(integrationScript(req.Repo, req.SHA, req.Tests)), 0o755)
+		// and, at the reference's last commit, the dev repo's own acceptance last (integration_acceptance.go)
+		acc := acceptanceChunk(ws, req.Repo, req.SHA)
+		if acc != "" {
+			log.Printf("dev_verify: unit %s: %s's acceptance (%s) runs last", unitID, req.Repo, acceptancePath(req.Repo))
+		}
+		_ = os.WriteFile(tp, []byte(withAcceptance(integrationScript(req.Repo, req.SHA, req.Tests), acc)), 0o755)
 	}
 	start := time.Now()
 	build, test := devVerifyScripts(unitID)

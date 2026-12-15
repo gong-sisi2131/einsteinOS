@@ -22,6 +22,7 @@
 #   bash cyber_baseline.sh jobs      # Apollo's command on one target at 128, 16 and 1 concurrent
 #   bash cyber_baseline.sh why       # the tests failing alone again, with Cyber's log: why
 #   bash cyber_baseline.sh accept DIR  # moonds' acceptance: Cyber's tests with DIR in place of Fast-RTPS, compared
+#   bash cyber_baseline.sh accept-src SRC  # the same, SRC (a CMake project) built inside the image first
 #   bash cyber_baseline.sh compare   # the candidate's run against the baseline
 set -u
 APOLLO_SHA=${APOLLO_SHA:-d53aa3da47a06a08e6d0cd175d5623a34fa0d6aa}
@@ -980,6 +981,21 @@ accept)  # moonds' completion standard: Cyber's own tests, by Apollo's own entry
   [ "${ACCEPT_DRY:-0}" = 1 ] || in_container "bazel clean --expunge >/dev/null 2>&1"
   bash "$0" compare
   ;;
+accept-src)  # accept, from a source tree built inside the image: a library built on this pod (Ubuntu
+  # 20.04, glibc 2.31) wants symbols the image's glibc 2.27 has not, and would fail as the environment's
+  src=$(readlink -f "${2:?give the candidate source tree (a CMake project installing include/fastrtps, lib/libfastrtps.so*)}")
+  [ -f "$src/CMakeLists.txt" ] || { echo "no CMakeLists.txt in $src"; exit 1; }
+  [ -f "$W/image/rootfs.done" ] || { echo "no image: run '$0 start' first"; exit 1; }
+  say "accept-src: $src, built by the image's own cmake and gcc"
+  rm -rf "$FCR/opt/accept-src" "$FCR/opt/accept-build" "$FCR/opt/accept-install" && mkdir -p "$FCR/opt/accept-src"
+  tar -C "$src" --exclude=.git --exclude=build --exclude='bazel-*' -cf - . | tar -C "$FCR/opt/accept-src" -xf - || exit 1
+  # (no -S/-B: Ubuntu 18.04's cmake is 3.10, and they came in 3.13)
+  in_container "mkdir -p /opt/accept-build && cd /opt/accept-build && cmake /opt/accept-src -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/accept-install \
+    && make -j$(nproc) && make install" > "$R/$H-accept-build.log" 2>&1 \
+    || { echo "the candidate did not build in the image ($R/$H-accept-build.log):"; tail -15 "$R/$H-accept-build.log"; exit 1; }
+  echo "built and installed in the image: $(find "$FCR/opt/accept-install" -name 'libfastrtps.so*' -printf '%f ' 2>/dev/null)"
+  exec bash "$0" accept "$FCR/opt/accept-install"
+  ;;
 compare)  # every test passing with Apollo's own Fast-RTPS (side by side, or alone in recheck) must pass with
   # the candidate; what fails with both is the baseline's, not the candidate's
   python3 - "$R/$HB-test.log" "$R/$HB-recheck.txt" "$R/$HB-cand-test.log" "$R/$HB-cand-recheck.txt" <<'COMPARE_PY' | tee "$R/$HB-compare.txt"
@@ -1040,6 +1056,6 @@ log)
   echo "== all: $st | $W/all.log, last 25 lines:"; tail -n 25 "$W/all.log" 2>/dev/null
   ;;
 *)
-  sed -n '2,28p' "$0"
+  sed -n '2,29p' "$0"
   ;;
 esac
