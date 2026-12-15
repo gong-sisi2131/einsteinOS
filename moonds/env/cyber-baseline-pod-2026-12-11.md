@@ -66,3 +66,53 @@ moonds 的完成标准是 Apollo Cyber 自己的测试（`//cyber/...`）。本�
 ## 结果放在哪里
 
 pod 上的 `/root/cyber_baseline/results/`。pod 会被重置（58e31738 就被重置过），所以每次有新结果都要拉回本地或提交到仓库。
+
+---
+
+# pod 091c4f44：基线测出来了（2026-12-15）
+
+a2c4a1f8 在跑 baloon，所以 Cyber 基线换到 091c4f44 上跑。这台环境和 a2c4a1f8 一样：Ubuntu 20.04，128 核，没有 docker，AppArmor `docker-default` 拦截 mount（user namespace 里也不行），chroot、ptrace 可用，`/dev/shm` 只有 64 MB。结果目录 `results` 链接到共享存储 `/root/shared-storage/cyber_baseline/results-091c4f44`，镜像和 bazel 缓存放在本地盘。
+
+## 基线
+
+Apollo `d53aa3d`，原装 Fast-RTPS 1.5.0（含 Apollo 补丁），Apollo 自己的入口 `./apollo.sh test cyber`，3421 个动作，单线程 17 分钟。
+
+| | 总数 | 通过 | 失败 |
+|---|---|---|---|
+| 全部 Cyber 测试 | 83 | 81 | 2 |
+| DDS 相关（`cyber/transport`、`cyber/service_discovery`） | 23 | 21 | 2 |
+
+**失败的 2 个**：`//cyber/transport/integration_test:shm_transceiver_test` 和 `//cyber/transport:shm_dispatcher_test`。都是 Cyber 自己的共享内存传输，与 Fast-RTPS 无关，失败原因在 Apollo 代码本身，与环境无关：
+
+- 测试用不带参数的 `Enable()` 启用发送端（`shm_transceiver_test.cc` 第 53、54 行），随后断言 `Transmit` 返回 `true`；
+- `ShmTransmitter::Enable()`（`shm_transmitter.h` 第 160–168 行）要求先用 `Enable(对端属性)` 登记接收端，接收端计数为 0 时只打印 `please enable shm transmitter by passing role attr.` 就返回，`Transmit` 因此恒为 `false`；
+- 这个判断只看计数器，与路径、`/dev/shm`、System V 限制、fakechroot 都无关，在 Apollo 的 docker 里同样会失败。pod 的 `shmmax`、`shmall` 为上限值，`shmmni` 为 4096。
+
+**走 RTPS 的测试全部通过。** 对 moonds 的验收：这 81 个必须保持通过；这 2 个共享内存测试不经过 Fast-RTPS，换成 moonds 后结果不变。
+
+注：完整测试那一轮里 `logger_util_test` 也失败了（shim 的问题，见下文），修复后单独重跑通过。一次运行内全部 81 个都通过的干净结果，要用修好的脚本再跑一遍完整测试。
+
+## fakechroot 在这台机器上又修了什么
+
+1. **`ldconfig` 段错误**：`ldconfig.real` 是静态链接的，fakechroot 把每个程序都交给镜像的加载器，静态程序因此崩溃，Apollo 配置 CUDA 时的 `ldconfig -p` 失败。改用 `FAKECHROOT_CMD_SUBST` 把它换成一个静态替身：替身由内核直接运行，真正 chroot 进镜像后执行真的 `ldconfig.real`。实测得知：替换程序按宿主机路径执行、不经过加载器；它拿到的是 `FAKECHROOT_BASE_ORIG`，不是 `FAKECHROOT_BASE`。
+2. **并发**：bazel 多线程同时启动子进程、删除外部仓库时，fakechroot 2.19 偶尔路径出错。用 `jobs` 模式从干净状态测 `//cyber/common:file_test`：
+   - 128 并发：`process-wrapper`、`build-runfiles` 偶尔启动失败；
+   - 16 并发：拉取 `@uuid` 时 `unlinkat` 失败（`No such file or directory`）；
+   - 1 并发：979 个动作全部成功。
+
+   所以用 Apollo 自带的 `CUSTOM_JOB_ARGS`，只把并发改成 1（`--jobs=1 --loading_phase_threads=1`），其余参数和入口不变。
+3. **找不到 Apollo 的库**：镜像的加载器自身不在 fakechroot 之内，它的默认目录和 `ld.so.cache` 都是宿主机的。改为把镜像 `ld.so.conf`（包括 Apollo 运行时写入的 `apollo.conf`）登记的目录放进 `LD_LIBRARY_PATH`。修好后 `libgflags.so.2.2` 等能找到了。
+4. **`/proc/self/exe`**：Cyber 用它取程序名，原来的 shim 靠解析 `/proc/self/cmdline` 取程序路径，在 bazel 的测试启动方式下取成了加载器（`logger_util_test` 拿到 `ld-linux-x86-64.so.2_<pid>`）。改为读 libc 的 `program_invocation_name`（经加载器启动时它就是程序的完整路径），命令行解析只作后备。脚本里的 shim 源码一变，下次进入 fakechroot 时自动重编。
+5. **汇总为空**：Apollo 的 bazel 输出带颜色控制码，解析前先去掉。
+
+## 新加的诊断模式
+
+`diag`（逐项排查 bazel 动作为什么起不来）、`jobs`（不同并发下从干净状态构建同一个目标）、`why`（对单独也失败的测试打开 Cyber 日志重跑，抽出报错原因）、`status`（fakechroot 下按命令行识别编译器和 JVM）。
+
+## 结果文件
+
+在 091c4f44 的共享存储 `/root/shared-storage/cyber_baseline/results-091c4f44/`：`cc-091c4f44-test.log`、`-recheck.txt`、`-summary.txt`、`-environment.txt`、`-jobs-*.log`、`-why-*.log`。拉回 PC：
+
+```
+cmd /c "ssh ... root@ssh-091c4f44.default.gpu.phanthy.com ""tar czf - -C /root/shared-storage/cyber_baseline results-091c4f44"" > results_091c4f44_1215.tgz"
+```

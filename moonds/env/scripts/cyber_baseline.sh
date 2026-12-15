@@ -9,7 +9,7 @@
 #   bash cyber_baseline.sh fetch     # Apollo at the pinned commit (APOLLO_SRC=gitee-git|gitee|github, APOLLO_DIRECT=1: no proxy)
 #   bash cyber_baseline.sh start     # Apollo's dev container (docker/scripts/dev_start.sh -y); without
 #                                    # docker: its dev image, pulled by the registry API (rootfs)
-#   bash cyber_baseline.sh rootfs    # that image unpacked, run by proot (no docker, no mount needed)
+#   bash cyber_baseline.sh rootfs    # that image unpacked, run without docker (fakechroot; RUNNER=proot: proot)
 #   bash cyber_baseline.sh test      # ./apollo.sh test cyber inside it
 #   bash cyber_baseline.sh recheck   # each failed target again, alone, with Apollo's own options
 #   bash cyber_baseline.sh summary   # the result, and the DDS-touching part of it
@@ -18,6 +18,9 @@
 #   bash cyber_baseline.sh log       # how far bg has got
 #   bash cyber_baseline.sh stop      # stop bg and what it started
 #   bash cyber_baseline.sh status    # is the test run working: compilers, bazel's server, downloads
+#   bash cyber_baseline.sh diag      # why bazel's actions cannot start under fakechroot
+#   bash cyber_baseline.sh jobs      # Apollo's command on one target at 128, 16 and 1 concurrent
+#   bash cyber_baseline.sh why       # the tests failing alone again, with Cyber's log: why
 set -u
 APOLLO_SHA=${APOLLO_SHA:-d53aa3da47a06a08e6d0cd175d5623a34fa0d6aa}
 W=${CYBER_BASELINE_DIR:-/root/cyber_baseline}
@@ -28,6 +31,9 @@ C=apollo_dev_${USER:-root}
 mkdir -p "$R"
 [ -r /etc/profile.d/proxy.sh ] && . /etc/profile.d/proxy.sh
 say() { echo "== $(date -u +%FT%TZ) $*"; }
+# 12/15 04:37 the summary of a finished run was empty: Apollo's bazel colours its result lines
+# ("<target>  ESC[32mPASSED ESC[0m in …"), and every reading of the log matched words after spaces
+plain() { sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$@"; }
 # 12/11 08:58 bg said "already running: pid 38614" after stop had ended it: the pod's pid 1 does not
 # reap orphans, so a process that ended stays a zombie, and kill -0 answers for a zombie too
 alive() { local st; st=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null); [ -n "$st" ] && [ "$st" != Z ]; }
@@ -296,21 +302,163 @@ fc_fetch() {
   return 1
 }
 
+# 12/15 091c4f44: //cyber/common:file_test was built, and stopped at "error while loading shared
+# libraries: libgflags.so.2.2". The image's loader works outside fakechroot: its own search (default
+# directories, /etc/ld.so.cache) is the host's, and it is given LD_LIBRARY_PATH as --library-path. The
+# directories the image's ld.so.conf lists (Apollo's apollo.conf among them, written as it runs) are
+# its library search: read each time, under the image's root, before the standard ones
+fc_libdirs() {
+  python3 - "$FCR" <<'LIBDIRS_PY'
+import glob, os, sys
+root = sys.argv[1]; seen = []; out = []
+def read(conf):
+    if conf in seen or not os.path.isfile(conf): return
+    seen.append(conf)
+    for line in open(conf, errors="replace"):
+        line = line.split("#", 1)[0].strip()
+        if not line: continue
+        if line.startswith("include"):
+            for f in sorted(glob.glob(root + line.split(None, 1)[1].strip())): read(f)
+        elif line.startswith("/"):
+            d = root + line.rstrip("/")
+            if os.path.isdir(d) and d not in out: out.append(d)
+read(root + "/etc/ld.so.conf")
+print(":".join(out))
+LIBDIRS_PY
+}
 fc_env() {  # the environment a process inside runs with: the image's own, the pod's proxies, fakechroot's
   local v L=$FCR/lib/x86_64-linux-gnu:$FCR/usr/lib/x86_64-linux-gnu:$FCR/usr/lib/x86_64-linux-gnu/fakechroot
+  local conf; conf=$(fc_libdirs 2>/dev/null); [ -n "$conf" ] && L=$conf:$L
   FCENV=()
   while IFS= read -r v; do [ -n "$v" ] && FCENV+=("$v"); done < "$W/image/env"
-  for v in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do [ -n "${!v:-}" ] && FCENV+=("$v=${!v}"); done
+  for v in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY CUSTOM_JOB_ARGS; do [ -n "${!v:-}" ] && FCENV+=("$v=${!v}"); done
   FCENV+=(HOME=/root USER=root TERM=xterm FAKECHROOT=true FAKECHROOT_BASE="$FCR" FAKECHROOT_VERSION=2.19
-    FAKECHROOT_EXCLUDE_PATH="$FC_EXCLUDE" FAKECHROOT_ELFLOADER="$FCR/lib64/ld-linux-x86-64.so.2" LD_LIBRARY_PATH="$L")
+    FAKECHROOT_EXCLUDE_PATH="$FC_EXCLUDE" FAKECHROOT_ELFLOADER="$FCR/lib64/ld-linux-x86-64.so.2" LD_LIBRARY_PATH="$L"
+    FAKECHROOT_CMD_SUBST="/sbin/ldconfig.real=$FCR/opt/cyber_baseline/ldconfig_chroot")
   FCLP=$L
 }
 in_fakechroot() {
   fc_env
   env -i "${FCENV[@]}" LD_PRELOAD="$FC_SHIM:$FC_LIB" "$FCR/lib64/ld-linux-x86-64.so.2" --library-path "$FCLP" "$FCR/bin/bash" -lc "cd /apollo && $*"
 }
+# the /proc/self/exe shim, built by the image's gcc whenever its source here differs from the one built
+# (12/15: an image prepared before keeps its old shim otherwise)
+fc_shim() {
+  mkdir -p "$FCR/opt/cyber_baseline"
+  local new="$FCR/opt/cyber_baseline/selfexe.c.new"
+  cat > "$new" <<'SELFEXE_C'
+// selfexe.so: under fakechroot every program is started through the rootfs's own loader
+// (FAKECHROOT_ELFLOADER), so /proc/self/exe is the loader. The program is the first argument after
+// the loader's own options in /proc/self/cmdline; for /proc/self/exe (and /proc/<own pid>/exe)
+// readlink and open answer with it. Everything else passes through.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/types.h>
+static int is_self(const char *p) {
+  char own[64];
+  if (!p) return 0;
+  if (!strcmp(p, "/proc/self/exe") || !strcmp(p, "/proc/thread-self/exe")) return 1;
+  snprintf(own, sizeof own, "/proc/%d/exe", (int)getpid());
+  return !strcmp(p, own);
+}
+/* The program, as libc knows it: started through the image's loader, a program is given its own path
+ * as argv[0], which libc keeps as program_invocation_name. 12/15 091c4f44: a Cyber test got
+ * "ld-linux-x86-64.so.2" from the command line's reading, in a way this rootfs never showed. */
+extern char *program_invocation_name;
+static int real_prog_cmdline(char *out, size_t n);
+static int real_prog(char *out, size_t n) {
+  int l = -1, how = 1;
+  const char *loader = getenv("FAKECHROOT_ELFLOADER");
+  if (program_invocation_name && program_invocation_name[0] == '/' && (!loader || strcmp(program_invocation_name, loader) != 0)) {
+    snprintf(out, n, "%s", program_invocation_name); l = (int)strlen(out);
+  }
+  if (l <= 0) { l = real_prog_cmdline(out, n); how = 2; }
+  if (getenv("CYBER_SHIM_DEBUG")) fprintf(stderr, "selfexe: %s -> %s\n", how == 1 ? "argv[0]" : "cmdline", l > 0 ? out : "(none)");
+  return l;
+}
+static int real_prog_cmdline(char *out, size_t n) {  // loader [--library-path X] [--preload X] [--inhibit-cache] PROG ...
+  static char buf[65536]; int fd = open("/proc/self/cmdline", O_RDONLY); if (fd < 0) return -1;
+  ssize_t len = read(fd, buf, sizeof buf - 1); close(fd); if (len <= 0) return -1; buf[len] = 0;
+  char *a = buf, *end = buf + len; int i = 0;
+  const char *loader = getenv("FAKECHROOT_ELFLOADER");
+  if (!loader || !strstr(a, "ld-")) return -1;               // not started through the loader
+  for (a += strlen(a) + 1; a < end; a += strlen(a) + 1, i++) {
+    if (!strcmp(a, "--library-path") || !strcmp(a, "--preload") || !strcmp(a, "--audit")) { a += strlen(a) + 1; continue; }
+    if (!strncmp(a, "--", 2)) continue;
+    break;
+  }
+  if (a >= end) return -1;
+  if (a[0] != '/') {  // a name found by PATH: what the shell resolved is in /proc/self/... too late; keep realpath of cwd-relative
+    char cwd[4096]; if (!getcwd(cwd, sizeof cwd)) return -1; snprintf(out, n, "%s/%s", cwd, a);
+  } else snprintf(out, n, "%s", a);
+  return (int)strlen(out);
+}
+ssize_t readlink(const char *p, char *b, size_t n) {
+  static ssize_t (*r)(const char *, char *, size_t); if (!r) r = dlsym(RTLD_NEXT, "readlink");
+  if (is_self(p)) { char t[4096]; int l = real_prog(t, sizeof t); if (l > 0) { size_t c = (size_t)l < n ? (size_t)l : n; memcpy(b, t, c); return c; } }
+  return r(p, b, n);
+}
+#define OPEN_WRAP(name) int name(const char *p, int f, ...) { \
+  static int (*r)(const char *, int, ...); if (!r) r = dlsym(RTLD_NEXT, #name); \
+  mode_t m = 0; if (f & O_CREAT) { va_list ap; va_start(ap, f); m = va_arg(ap, mode_t); va_end(ap); } \
+  char t[4096]; if (is_self(p) && real_prog(t, sizeof t) > 0) return r(t, f, m); return r(p, f, m); }
+OPEN_WRAP(open)
+OPEN_WRAP(open64)
+SELFEXE_C
+  if [ -f "$FC_SHIM" ] && cmp -s "$new" "$FCR/opt/cyber_baseline/selfexe.c"; then rm -f "$new"; return 0; fi
+  mv "$new" "$FCR/opt/cyber_baseline/selfexe.c"
+  fc_env  # the shim is built by the image's gcc, under fakechroot without it
+  env -i "${FCENV[@]}" LD_PRELOAD="$FC_LIB" "$FCR/lib64/ld-linux-x86-64.so.2" --library-path "$FCLP" "$FCR/bin/bash" -c \
+    'gcc -Wall -Werror -shared -fPIC -O2 -o /opt/cyber_baseline/selfexe.so /opt/cyber_baseline/selfexe.c -ldl' || { echo "selfexe.so not built"; return 1; }
+  echo "  selfexe.so built from this script's source"
+}
+# 12/15 091c4f44: apollo.sh's CUDA configuration ran "/sbin/ldconfig -p", which died (SIGSEGV):
+# ldconfig.real is static, and fakechroot hands every program to the image's loader. In its place
+# (FAKECHROOT_CMD_SUBST) a static program, run by the kernel outside fakechroot, chroots into the
+# image for real and runs ldconfig.real: "-p" prints the image's cache, a rebuild rebuilds it.
+fc_ldconfig() {
+  [ -x "$FCR/opt/cyber_baseline/ldconfig_chroot" ] && return 0
+  mkdir -p "$FCR/opt/cyber_baseline"
+  cat > "$FCR/opt/cyber_baseline/ldconfig_chroot.c" <<'LDCONFIG_C'
+/* ldconfig_chroot: what fakechroot runs in place of /sbin/ldconfig.real (FAKECHROOT_CMD_SUBST).
+ * ldconfig.real is static, and a static program run under fakechroot dies (SIGSEGV: it is handed to
+ * the image's loader). A program run in a command's place is run by the kernel as it is, on the
+ * host's paths, outside fakechroot, with the image's root as FAKECHROOT_BASE_ORIG: this one is
+ * static too, chroots there for real (CAP_SYS_CHROOT is given in these pods, mount is not) and runs
+ * the real ldconfig.real with the same arguments, so "-p" prints the image's cache as it is and a
+ * rebuild rebuilds it. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  const char *base = getenv("FAKECHROOT_BASE_ORIG");
+  if (!base || !*base) base = getenv("FAKECHROOT_BASE");
+  if (!base || !*base) { fprintf(stderr, "ldconfig_chroot: no FAKECHROOT_BASE_ORIG\n"); return 1; }
+  if (chroot(base) != 0) { perror("ldconfig_chroot: chroot"); return 1; }
+  if (chdir("/") != 0) { perror("ldconfig_chroot: chdir"); return 1; }
+  (void)argc;
+  argv[0] = "/sbin/ldconfig.real";
+  execv("/sbin/ldconfig.real", argv);
+  perror("ldconfig_chroot: /sbin/ldconfig.real");
+  return 127;
+}
+LDCONFIG_C
+  fc_env
+  env -i "${FCENV[@]}" LD_PRELOAD="$FC_LIB" "$FCR/lib64/ld-linux-x86-64.so.2" --library-path "$FCLP" "$FCR/bin/bash" -c \
+    'gcc -static -O2 -Wall -Werror -o /opt/cyber_baseline/ldconfig_chroot /opt/cyber_baseline/ldconfig_chroot.c' \
+    || { echo "  ldconfig_chroot not built"; return 1; }
+  local c; c=$(in_fakechroot 'ldconfig -p | head -1' 2>/dev/null | tail -1)
+  echo "  ldconfig under fakechroot (through a real chroot): $c"
+  case "$c" in *"libs found in cache"*) ;; *) echo "  ldconfig -p does not answer"; return 1 ;; esac
+}
 fc_prepare() {
-  [ -f "$W/image/fakechroot.done" ] && return 0
+  if [ -f "$W/image/fakechroot.done" ]; then fc_shim && fc_ldconfig; return; fi
   say "fakechroot: preparing the image"
   if [ ! -f "$FC_LIB" ] && ! fc_fetch "$FC_LIB"; then  # the image's own apt, under proot: short, apt checks its signatures
     echo "  the image's apt, under proot:"
@@ -366,63 +514,12 @@ RELINK_PY
   mkdir -p "$FCR/dev" && rm -rf "$FCR/dev/shm" && mkdir -p "$FCR/dev/shm" && chmod 1777 "$FCR/dev/shm"
   cp /etc/resolv.conf "$FCR/etc/resolv.conf" 2>/dev/null; cp /etc/hosts "$FCR/etc/hosts" 2>/dev/null
   mkdir -p "$FCR/opt/cyber_baseline"
-  cat > "$FCR/opt/cyber_baseline/selfexe.c" <<'SELFEXE_C'
-// selfexe.so: under fakechroot every program is started through the rootfs's own loader
-// (FAKECHROOT_ELFLOADER), so /proc/self/exe is the loader. The program is the first argument after
-// the loader's own options in /proc/self/cmdline; for /proc/self/exe (and /proc/<own pid>/exe)
-// readlink and open answer with it. Everything else passes through.
-#define _GNU_SOURCE
-#include <dlfcn.h>
-#include <fcntl.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <sys/types.h>
-static int is_self(const char *p) {
-  char own[64];
-  if (!p) return 0;
-  if (!strcmp(p, "/proc/self/exe") || !strcmp(p, "/proc/thread-self/exe")) return 1;
-  snprintf(own, sizeof own, "/proc/%d/exe", (int)getpid());
-  return !strcmp(p, own);
-}
-static int real_prog(char *out, size_t n) {  // loader [--library-path X] [--preload X] [--inhibit-cache] PROG ...
-  static char buf[65536]; int fd = open("/proc/self/cmdline", O_RDONLY); if (fd < 0) return -1;
-  ssize_t len = read(fd, buf, sizeof buf - 1); close(fd); if (len <= 0) return -1; buf[len] = 0;
-  char *a = buf, *end = buf + len; int i = 0;
-  const char *loader = getenv("FAKECHROOT_ELFLOADER");
-  if (!loader || !strstr(a, "ld-")) return -1;               // not started through the loader
-  for (a += strlen(a) + 1; a < end; a += strlen(a) + 1, i++) {
-    if (!strcmp(a, "--library-path") || !strcmp(a, "--preload") || !strcmp(a, "--audit")) { a += strlen(a) + 1; continue; }
-    if (!strncmp(a, "--", 2)) continue;
-    break;
-  }
-  if (a >= end) return -1;
-  if (a[0] != '/') {  // a name found by PATH: what the shell resolved is in /proc/self/... too late; keep realpath of cwd-relative
-    char cwd[4096]; if (!getcwd(cwd, sizeof cwd)) return -1; snprintf(out, n, "%s/%s", cwd, a);
-  } else snprintf(out, n, "%s", a);
-  return (int)strlen(out);
-}
-ssize_t readlink(const char *p, char *b, size_t n) {
-  static ssize_t (*r)(const char *, char *, size_t); if (!r) r = dlsym(RTLD_NEXT, "readlink");
-  if (is_self(p)) { char t[4096]; int l = real_prog(t, sizeof t); if (l > 0) { size_t c = (size_t)l < n ? (size_t)l : n; memcpy(b, t, c); return c; } }
-  return r(p, b, n);
-}
-#define OPEN_WRAP(name) int name(const char *p, int f, ...) { \
-  static int (*r)(const char *, int, ...); if (!r) r = dlsym(RTLD_NEXT, #name); \
-  mode_t m = 0; if (f & O_CREAT) { va_list ap; va_start(ap, f); m = va_arg(ap, mode_t); va_end(ap); } \
-  char t[4096]; if (is_self(p) && real_prog(t, sizeof t) > 0) return r(t, f, m); return r(p, f, m); }
-OPEN_WRAP(open)
-OPEN_WRAP(open64)
-SELFEXE_C
-  fc_env  # the shim is built by the image's gcc, under fakechroot without it
-  env -i "${FCENV[@]}" LD_PRELOAD="$FC_LIB" "$FCR/lib64/ld-linux-x86-64.so.2" --library-path "$FCLP" "$FCR/bin/bash" -c \
-    'gcc -Wall -Werror -shared -fPIC -O2 -o /opt/cyber_baseline/selfexe.so /opt/cyber_baseline/selfexe.c -ldl' || { echo "selfexe.so not built"; return 1; }
+  fc_shim || return 1
   local chk
   chk=$(in_fakechroot '. /etc/os-release; echo "$VERSION_ID $(gcc -dumpversion) $(readlink /proc/self/exe)"' 2>/dev/null | tail -1)
   echo "  inside: $chk"
   case "$chk" in 18.04*) ;; *) echo "fakechroot does not run the image"; return 1 ;; esac
+  fc_ldconfig || return 1
   touch "$W/image/fakechroot.done"
 }
 
@@ -430,6 +527,9 @@ in_container() {
   if command -v docker >/dev/null && docker ps -q --filter "name=$C" | grep -q .; then
     docker exec -u root "$C" bash -lc "cd /apollo && $*"
   elif [ -f "$W/image/rootfs.done" ] && [ "${RUNNER:-fakechroot}" = fakechroot ] && [ -f "$W/image/fakechroot.done" ]; then
+    # 12/15 recheck ran with the old shim: only test prepared the image. Every mode does now, the
+    # prepared image's check being the shim's source compared and ldconfig's stand-in found
+    fc_prepare >&2 || return 1
     in_fakechroot "$*"
   elif [ -f "$W/image/rootfs.done" ]; then
     in_proot "$*"
@@ -460,7 +560,10 @@ env)
   echo "  WWW-Authenticate: ${wwa:-(none received)}"
   r_realm=$(echo "$wwa" | sed -n 's/.*realm="\([^"]*\)".*/\1/p'); r_svc=$(echo "$wwa" | sed -n 's/.*service="\([^"]*\)".*/\1/p')
   realm=""; [ -n "$r_realm" ] && realm="$r_realm?service=${r_svc}"
-  tok=""; [ -n "$realm" ] && tok=$(curl -s --max-time 15 "$realm&scope=repository:apolloauto/apollo:pull" | sed -n 's/.*"\(access_\)\{0,1\}token" *: *"\([^"]*\)".*/\2/p' | head -1)
+  # 12/15 091c4f44: the token endpoint answered 200 with "token" and "access_token", and sed read none: JSON, read as JSON
+  tok=""; [ -n "$realm" ] && tok=$(curl -s --max-time 15 "$realm&scope=repository:apolloauto/apollo:pull" | python3 -c 'import json,sys
+try: d=json.load(sys.stdin); print(d.get("token") or d.get("access_token") or "")
+except Exception: pass')
   mcode=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 ${tok:+-H "Authorization: Bearer $tok"} \
     -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
     "https://registry.baidubce.com/v2/apolloauto/apollo/manifests/$img_tag"); mcode=${mcode:-000}
@@ -603,7 +706,7 @@ fetch)
   ;;
 start)
   say "start $C"
-  command -v docker >/dev/null || { echo "no docker on this pod: its dev image is pulled and run by proot instead"; exec bash "$0" rootfs; }
+  command -v docker >/dev/null || { echo "no docker on this pod: its dev image is pulled and run without it"; exec bash "$0" rootfs; }
   (cd "$A" && bash docker/scripts/dev_start.sh -y) 2>&1 | tee "$R/$H-start.log" | grep -E 'ERROR|error|Pull|Start|Finished|image' | tail -15
   docker ps --filter "name=$C" --format '{{.Names}} {{.Image}} {{.Status}}'
   echo "fast-rtps in the image: $(docker exec "$C" bash -c 'ls /usr/local/fast-rtps/lib 2>/dev/null | head -3 | tr "\n" " "')"
@@ -612,12 +715,21 @@ test)
   say "test cyber in $C (Apollo's own entry: ./apollo.sh test cyber)"
   if [ -f "$W/image/rootfs.done" ] && ! command -v docker >/dev/null && [ "${RUNNER:-fakechroot}" = fakechroot ]; then
     fc_prepare || { say "fakechroot could not be prepared: RUNNER=proot runs it under proot"; exit 1; }
+    # 12/15 091c4f44 (jobs mode, //cyber/common:file_test from clean): at --jobs=128 process-wrapper and
+    # build-runfiles could not be run now and then, at 16 a repository's unlinkat failed while fetching,
+    # at 1 all 979 actions ran. Apollo's own CUSTOM_JOB_ARGS replaces its job arguments: the same, its
+    # concurrency CYBER_JOBS (1)
+    export CUSTOM_JOB_ARGS="--copt=-mavx2 --host_copt=-mavx2 --jobs=${CYBER_JOBS:-1} --loading_phase_threads=${CYBER_JOBS:-1} --local_ram_resources=HOST_RAM*0.7"
     cat >> "$R/$H-environment.txt" <<'FCENVTXT'
 - runner: fakechroot 2.19 (LD_PRELOAD, the image's own libfakechroot), not proot: under proot its one tracer
   ran at 100 % and bazel loaded nothing in 27 min. For it: the image's absolute links are relative, a
   self-link maps the rootfs's host path onto its root, a shim answers /proc/self/exe with the program
-  (not the loader), /dev/shm is a directory of the rootfs, /proc /sys and the basic /dev nodes are the pod's
+  (not the loader), /dev/shm is a directory of the rootfs, /proc /sys and the basic /dev nodes are the pod's;
+  ldconfig.real (static, which fakechroot cannot run) is run by a static stand-in under a real chroot;
+  the libraries' search is the image's ld.so.conf directories, given to its loader
 FCENVTXT
+    echo "- concurrency: $CUSTOM_JOB_ARGS (Apollo's CUSTOM_JOB_ARGS; Apollo's own is --jobs=\$(nproc), $(nproc) here):" >> "$R/$H-environment.txt"
+    echo "  under fakechroot many threads at once sometimes could not run bazel's own tools" >> "$R/$H-environment.txt"
   fi
   if [ -f "$W/image/rootfs.done" ] && ! command -v docker >/dev/null; then  # no mount, no linux-sandbox
     printf '%s\n' '# cyber_baseline.sh: no mount on this pod (AppArmor docker-default), so no linux-sandbox' \
@@ -626,17 +738,20 @@ FCENVTXT
   in_container "./apollo.sh test cyber" > "$R/$H-test.log" 2>&1; rc=$?
   grep -E '^\+ bazel test|PASSED|FAILED|TIMEOUT|FLAKY|NO STATUS|Executed|ERROR' "$R/$H-test.log" | tail -40
   echo "TEST_DONE: ./apollo.sh exit $rc (log: $R/$H-test.log)"
+  if grep -q 'Build did NOT complete successfully' "$R/$H-test.log"; then  # 12/15 02:31 it ended in ALL_DONE
+    echo "BUILD FAILED: these first errors:"; grep -E 'ERROR:' "$R/$H-test.log" | sed 's/^([0-9:]*) //' | awk '!seen[$0]++' | head -5 | cut -c1-250 | sed 's/^/  | /'
+  fi
   if ! grep -q '^+ bazel test' "$R/$H-test.log"; then  # 12/11 09:45 it ended before bazel, its reason only in the log
     echo "apollo.sh stopped before bazel; the end of its output:"; tail -40 "$R/$H-test.log" | sed 's/^/  | /'; exit 1
   fi
   ;;
 recheck)
   log=$R/$H-test.log
-  cmd=$(grep -m1 '^+ bazel test' "$log" | sed 's/^+ //; s/ -- .*$//')
+  cmd=$(plain "$log" | grep -m1 '^+ bazel test' | sed 's/^+ //; s/ -- .*$//')
   [ -n "$cmd" ] || { echo "no '+ bazel test' line in $log: run '$0 test' first"; exit 1; }
   echo "Apollo's options: ${cmd#bazel test }"
   : > "$R/$H-recheck.txt"
-  failed=$(grep -E '^//[^ ]+ +(\(cached\) )?(FAILED|TIMEOUT|FLAKY|NO STATUS)' "$log" | awk '{print $1}' | sort -u)
+  failed=$(plain "$log" | grep -E '^//[^ ]+ +(\(cached\) )?(FAILED|TIMEOUT|FLAKY|NO STATUS)' | awk '{print $1}' | sort -u)
   n=$(echo "$failed" | grep -c . || true); i=0
   for t in $failed; do
     i=$((i+1))
@@ -683,7 +798,7 @@ speed)  # each source for 20 s, through the pod's proxy and directly
   ;;
 rootfs)
   tag=$(img_tag)
-  say "rootfs: $IMG_REG/apolloauto/apollo:$tag, run by proot"
+  say "rootfs: $IMG_REG/apolloauto/apollo:$tag, run without docker"
   command -v proot >/dev/null || { apt-get install -y -q proot >/dev/null 2>&1 || { apt-get update -q >/dev/null 2>&1 && apt-get install -y -q proot >/dev/null 2>&1; }; }
   command -v proot >/dev/null || { echo "proot could not be installed by apt: send me 'apt-get install -y proot' output"; exit 1; }
   echo "proot: $(proot --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
@@ -717,7 +832,7 @@ SUDO_SHIM
   # bazel's linux-sandbox mounts; AppArmor denies it here. Apollo's .bazelrc imports this file
   cat > "$R/$H-environment.txt" <<ENVTXT
 measured without docker (cyber_baseline.sh rootfs), differences from Apollo's dev container:
-- image $(cat "$W/image/rootfs.done") unpacked, run by proot $(proot --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1) (ptrace), not docker
+- image $(cat "$W/image/rootfs.done") unpacked and run without docker (the runner: below)
 - /dev/shm: a directory on disk ($W/shm), not dev_start.sh's 2G tmpfs (pod /dev/shm is 64M and cannot be resized)
 - bazel --spawn_strategy=local (written to /apollo/.custom.bazelrc by test): linux-sandbox needs mount
 - sudo: runs its command as it is (all is uid 0 here); the image's sudo cannot load its plugins under proot
@@ -740,7 +855,7 @@ summary)
       print "cyber tests: " all; for (s in c) printf "  %-40s %d\n", s, c[s]
       print "of which DDS-touching (cyber/transport, cyber/service_discovery): " dds; for (s in dc) printf "  %-40s %d\n", s, dc[s]
       print "--- not passing:"; for (t in st) if (st[t] !~ /^PASSED/) print "  " st[t] "  " t
-    }' "$log" | tee "$R/$H-summary.txt"
+    }' <(plain "$log") | tee "$R/$H-summary.txt"
   echo "fast-rtps measured against: $(in_container 'ls /usr/local/fast-rtps/lib | grep -m1 libfastrtps' 2>/dev/null), apollo $(cut -c1-8 "$A/.apollo_sha" 2>/dev/null)"
   [ -f "$R/$H-environment.txt" ] && cat "$R/$H-environment.txt" | tee -a "$R/$H-summary.txt"
   ;;
@@ -768,16 +883,89 @@ stop)  # bg, and everything it started (it is its own process group)
     if group_alive "$g"; then kill -KILL -- "-$g" 2>/dev/null; echo "stopped: process group $g (KILL after TERM)"; else echo "stopped: process group $g"; fi
   else echo "not running$([ -f "$W/all.pid" ] && echo " (process group $(cat "$W/all.pid") has only zombies or nothing left)")"; fi
   ;;
+diag)  # 12/15 091c4f44: every action of the test run failed, bazel's server unable to run its
+  # process-wrapper (error=2); 02:40 a plain build of protobuf_lite under fakechroot built (34 actions),
+  # and the runs that started a server printed nothing the filter knew. What differs, one fact at a time,
+  # each with its exit code and the end of its own output
+  fc_env; T=${DIAG_TARGET:-//cyber/common:file_test}
+  say "diag: process-wrapper, the server's JDK, and $T four ways"
+  pw=$(ls "$FCR"/apollo/.cache/bazel/install/*/process-wrapper "$FCR"/root/.cache/bazel/_bazel_root/install/*/process-wrapper 2>/dev/null | head -1)
+  echo "--- process-wrapper on the host: ${pw:-none} $( [ -n "$pw" ] && stat -c '%s bytes, mode %a' "$pw")"
+  echo "--- run under fakechroot: $(in_container "${pw#"$FCR"} /bin/true && echo ran" 2>&1 | grep -v mesg | tail -1)"
+  jr=$(ls "$FCR"/apollo/.cache/bazel/install/*/embedded_tools/jdk/release "$FCR"/root/.cache/bazel/_bazel_root/install/*/embedded_tools/jdk/release 2>/dev/null | head -1)
+  echo "--- the server's JDK: $(grep -h JAVA_VERSION= "$jr" 2>/dev/null) $(ls "$(dirname "${jr:-/x}")"/lib/jspawnhelper 2>/dev/null | sed 's#.*/#has #')"
+  tl=$(ls -t "$R"/*-test.log 2>/dev/null | head -1)
+  ac=$(grep -m1 '^+ bazel test' "$tl" 2>/dev/null | sed 's/^+ //; s/ -- .*$//')  # Apollo's own options
+  echo "--- Apollo's command (from ${tl##*/}): ${ac:-none}"
+  one() {  # label command: its exit code, its first distinct ERROR lines and its last line; all of it in $R
+    # (12/15 03:00 the last lines were only the summary, every cause above them)
+    local out rc f="$R/$H-diag-${1%% *}.log"
+    out=$(in_container "$2; echo \"rc=\$?\"; bazel shutdown >/dev/null 2>&1" 2>&1 | grep -v mesg | sed 's/\x1b\[[0-9;]*m//g')
+    printf '%s\n' "$out" > "$f"
+    rc=$(echo "$out" | sed -n 's/^rc=//p' | tail -1)
+    echo "--- $1: exit ${rc:-?} (all of it: ${f##*/})"
+    echo "$out" | grep -E 'ERROR:|error:|Cannot run program|No such file' | sed 's/^([0-9:]*) //' | awk '!seen[$0]++' | head -4 | cut -c1-260 | sed 's/^/    /'
+    echo "$out" | grep -v '^rc=' | grep -v '^\s*$' | tail -1 | cut -c1-200 | sed 's/^/    /'
+  }
+  one "A plain build, --jobs=128" "bazel build --jobs=128 $T"
+  one "B the same, a server started with launchMechanism=VFORK" "bazel --host_jvm_args=-Djdk.lang.Process.launchMechanism=VFORK build --jobs=128 $T"
+  [ -n "$ac" ] && one "C Apollo's own test command, on $T only" "$ac -- $T"
+  [ -n "$ac" ] && one "D the same inside Apollo's environment (scripts/apollo.bashrc)" "source scripts/apollo.bashrc >/dev/null 2>&1; $ac -- $T"
+  ;;
+jobs)  # 12/15 03:12 diag: the same commands failed at different places run to run (a repository's
+  # unlinkat while fetching, process-wrapper's exec while building), where many threads do it at once;
+  # fakechroot 2.19 rewrites paths in each process, and a vfork'd child shares its parent's memory. Apollo's
+  # command on one target, its concurrency alone changed (Apollo's own CUSTOM_JOB_ARGS will carry it),
+  # each from a clean output and a new server
+  fc_env; T=${DIAG_TARGET:-//cyber/common:file_test}
+  tl=$(ls -t "$R"/*-test.log 2>/dev/null | head -1)
+  ac=$(grep -m1 '^+ bazel test' "$tl" 2>/dev/null | sed 's/^+ //; s/ -- .*$//')
+  [ -n "$ac" ] || { echo "no Apollo command in a test log: run '$0 test' once first"; exit 1; }
+  say "jobs: $T by Apollo's command, at ${DIAG_JOBS:-128 16 1} concurrent"
+  for n in ${DIAG_JOBS:-128 16 1}; do
+    f="$R/$H-jobs-$n.log"; s0=$(date +%s)
+    in_container "bazel clean >/dev/null 2>&1; $ac --jobs=$n --loading_phase_threads=$n -- $T; echo \"rc=\$?\"; bazel shutdown >/dev/null 2>&1" 2>&1 \
+      | grep -v mesg | sed 's/\x1b\[[0-9;]*m//g' > "$f"
+    rc=$(sed -n 's/^rc=//p' "$f" | tail -1)
+    echo "--- --jobs=$n: exit ${rc:-?} in $(( $(date +%s) - s0 ))s, $(grep -c 'Cannot run program' "$f") process-wrapper failure(s), $(grep -c 'unlinkat' "$f") unlinkat failure(s) (${f##*/})"
+    grep -E 'ERROR:|Cannot run program' "$f" | sed 's/^([0-9:]*) //' | awk '!seen[$0]++' | head -2 | cut -c1-220 | sed 's/^/    /'
+    grep -E 'PASSED|FAILED TO BUILD|Executed|Build completed' "$f" | tail -2 | cut -c1-160 | sed 's/^/    /'
+  done
+  ;;
+why)  # each test recheck found failing alone, run again with Cyber's own log on its output: the
+  # reason it gave. 12/15 the shm tests' "create shm failed, error code: ..." was in no file looked in:
+  # bazel's test environment carries no GLOG_log_dir, so Cyber logged into the test's runfiles directory
+  log=$R/$H-test.log
+  cmd=$(plain "$log" | grep -m1 '^+ bazel test' | sed 's/^+ //; s/ -- .*$//')
+  [ -n "$cmd" ] || { echo "no '+ bazel test' line in $log: run '$0 test' first"; exit 1; }
+  targets=${WHY_TARGETS:-$(awk '$1=="FAILS_ALONE"{print $2}' "$R/$H-recheck.txt" 2>/dev/null)}
+  [ -n "$targets" ] || { echo "nothing failed alone in $R/$H-recheck.txt"; exit 0; }
+  for t in $targets; do
+    f="$R/$H-why-$(echo "${t#//}" | tr '/:' '__').log"
+    in_container "$cmd --cache_test_results=no --test_output=all --test_env=GLOG_alsologtostderr=1 --test_env=GLOG_minloglevel=0 -- $t" 2>&1 \
+      | grep -v mesg | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' > "$f"
+    echo "=== $t (all of it: ${f##*/})"
+    echo "--- Cyber's errors and warnings:"
+    grep -E '^[EWF][0-9]{4} ' "$f" | sed -E 's/^([EWF])[0-9]{4} [0-9:.]+ +[0-9]+ /\1 /' | awk '!seen[$0]++' | head -8 | cut -c1-220 | sed 's/^/    /'
+    echo "--- shared memory:"
+    grep -iE 'shm|segment|notifier|arena' "$f" | grep -vE '^\[|Executing|PASSED|FAILED|^//' | sed -E 's/^[IEWF][0-9]{4} [0-9:.]+ +[0-9]+ //' | awk '!seen[$0]++' | head -8 | cut -c1-220 | sed 's/^/    /'
+    echo "--- what the assertions got:"
+    grep -A1 -E 'Which is:|Actual:|Value of:' "$f" | grep -E 'Which is:|Actual:|Value of:' | head -6 | cut -c1-200 | sed 's/^/    /'
+  done
+  echo WHY_DONE
+  ;;
 status)  # is the test run working or stuck: the time, the log's end, compilers, bazel's server, fetched repos
   echo "now $(date -u +%T) UTC | bg: $(bg_running && echo running || echo 'not running')"
   echo "--- test log, last lines:"; tail -4 "$(ls -t "$R"/*-test.log 2>/dev/null | head -1)" 2>/dev/null | cut -c1-160
-  echo "--- compilers running: $(ps -eo stat=,comm= | awk '$1 !~ /^Z/ && $2 ~ /^(cc1plus|cc1|gcc|g\+\+|clang|clang\+\+|ld|ld\.gold)$/' | wc -l) (zombies left out: this pod's pid 1 does not reap)"
+  # 12/15 04:20 under fakechroot every process is named after the image's loader (ld-linux-x86-64):
+  # compilers and the JVM are found by their command lines
+  echo "--- compilers running: $(ps -eo stat=,args= | awk '$1 !~ /^Z/ && /\/(cc1plus|cc1|collect2|ld\.gold|ld) /' | wc -l) (zombies left out: this pod's pid 1 does not reap)"
   # 12/11 10:13 bazel took 16 min from its invocation to its first line: proot traces every syscall
   # of every process in the image through one tracer. A tracer near 100 % is the bottleneck
   echo "--- proot (the one tracer every process in the image goes through): $(ps -eo stat=,pcpu=,nlwp=,etime=,comm= | awk '$1 !~ /^Z/ && $5=="proot" {n++; c+=$2; if ($2>m) m=$2} END {printf "%d process(es), busiest %.0f %% cpu, all %.0f %%", n, m, c}')"
-  echo "--- the JVM: $(ps -eo stat=,nlwp=,comm= | awk '$1 !~ /^Z/ && $3=="java" {print $2 " threads"}' | head -1)"
+  echo "--- the JVM: $(ps -eo stat=,nlwp=,args= | awk '$1 !~ /^Z/ && /jdk\/bin\/java|bazel\(/ {print $2 " threads"}' | head -1)"
   echo "--- busiest bazel/java processes (elapsed, %cpu, rss KB):"
-  ps -eo stat=,etime=,pcpu=,rss=,comm=,args= --sort=-pcpu | awk '$1 !~ /^Z/ && ($5=="java" || $5 ~ /^bazel/)' | cut -d' ' -f2- | head -3 | cut -c1-120
+  ps -eo stat=,etime=,pcpu=,rss=,args= --sort=-pcpu | awk '$1 !~ /^Z/ && /jdk\/bin\/java|bazel\(|bazel-real/' | cut -d' ' -f2- | head -3 | cut -c1-140
   # 12/11 10:09 not under the image's /root/.cache/bazel/_bazel_root: wherever bazel's server log is,
   # the output base is the directory holding it
   jl=$(find "$W/image/rootfs/root/.cache" "$A/.cache" -maxdepth 6 -name 'java.log' 2>/dev/null | head -1)
@@ -793,6 +981,6 @@ log)
   echo "== all: $st | $W/all.log, last 25 lines:"; tail -n 25 "$W/all.log" 2>/dev/null
   ;;
 *)
-  sed -n '2,23p' "$0"
+  sed -n '2,26p' "$0"
   ;;
 esac
