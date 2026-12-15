@@ -181,3 +181,25 @@ func TestEachCopysTestIsSaid(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// 12/15 one of six copies said to exit 0, a different one each verification: a copy that passes
+// once and fails run again is inconclusive, not unchecked.
+func TestACopyPassingOnceThenFailingIsInconclusive(t *testing.T) {
+	realRunner(t)
+	ws := t.TempDir()
+	unit := "u2726a197a5"
+	build, test := devVerifyScripts(unit)
+	write(t, ws, build, "true")
+	write(t, ws, "src/k.cu", "__global__ void l2_norm(float* o) {\n    o[0] = 1;\n}\n")
+	// passes on the first run only
+	write(t, ws, test, "if [ -e ran ]; then exit 1; fi; touch ran; exit 0")
+	files := map[string][]string{"l2_norm": {"src/k.cu"}}
+	unchecked, inconclusive := resultUnchecked(ws, build, test, "", files, time.Minute, time.Minute)
+	if len(unchecked) != 0 || len(inconclusive) != 1 || !strings.Contains(inconclusive[0], "exited 0, then 1 run again") {
+		t.Fatalf("unchecked %v inconclusive %v", unchecked, inconclusive)
+	}
+	write(t, ws, test, "exit 0")
+	if unchecked, _ := resultUnchecked(ws, build, test, "", files, time.Minute, time.Minute); len(unchecked) != 1 {
+		t.Fatalf("passing twice: unchecked, got %v", unchecked)
+	}
+}

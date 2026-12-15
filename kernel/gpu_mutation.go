@@ -285,11 +285,27 @@ func resultUncheckedTimed(ws, build, test, env string, files map[string][]string
 		// ("U272 UNIT TESTS FAILED (38)", exit 1) — nothing of the copies' runs was kept
 		log.Printf(mutationTestLogFmt, k, muts[i].dir, code, err, took.Round(time.Millisecond), mutationTail(out))
 		if err == nil && code == 0 {
+			// once more: a copy said to pass on one run is unchecked when it passes again, and
+			// inconclusive when the second run fails
+			ts = time.Now()
+			var code2 int
+			var out2 string
+			var err2 error
+			onGPUs(func() { code2, out2, err2 = devVerifyRunner(env+"bash "+test+" 2>&1", muts[i].dir, testTimeout) })
+			mt.test += time.Since(ts)
+			log.Printf(mutationTestLogFmt, k, muts[i].dir, code2, err2, time.Since(ts).Round(time.Millisecond), mutationTail(out2))
+			if err2 != nil || code2 != 0 {
+				inconclusive = append(inconclusive, fmt.Sprintf(mutationTwiceFmt, k, code2))
+				continue
+			}
 			unchecked = append(unchecked, k)
 		}
 	}
 	return unchecked, inconclusive, mt
 }
+
+// %[1]s the kernel, %[2]d the second run's exit
+const mutationTwiceFmt = "%[1]s (its copy's test.sh exited 0, then %[2]d run again)"
 
 // %[1]s the kernel, %[2]s the copy, %[3]d its test's exit, %[4]v the runner's error, %[5]s how long,
 // %[6]s the test's last lines
