@@ -87,6 +87,9 @@ func portMissing(ws, unitID string, syms []RefSymbol) []string {
 			for _, n := range cEnumeratorsOf(file, string(b)) { // port_enumerators.go
 				d[symbolBase(n)] = true
 			}
+			for _, n := range cBraceInitVarsOf(file, string(b)) { // port_brace_vars.go
+				d[symbolBase(n)] = true
+			}
 			defined[file] = d
 		}
 		if d == nil {
