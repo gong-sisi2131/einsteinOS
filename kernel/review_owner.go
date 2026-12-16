@@ -163,8 +163,15 @@ func reviewWrittenAsCode(verdict, w string) bool {
 // definesWithBody: src holds a definition of sym with its body — a declaration ending in ';'
 // is not one. 11/08 gr_norm is declared in include/baloon/prefill_kernels_api.hpp (unit
 // pf7b804cf95) and defined in src/prefill/kernels.cu (unit u41e2bf114f).
+// identLeft: where a C/C++ name begins — a line's start or a character no name holds. \b, its
+// earlier form, is that for a name beginning with a letter, and never for a destructor's: 12/16
+// moonds' unit uf85c58a5ba wrote CDRMessageCreator::~CDRMessageCreator with its body, and "::~"
+// holds no word boundary — "only declared there" in the .cpp, "not defined" in the header,
+// four verifications in a row, for a definition the reference's measure requires.
+const identLeft = `(?:^|[^\w])`
+
 func definesWithBody(src, sym string) bool {
-	re, err := regexp.Compile(`(?m)\b` + regexp.QuoteMeta(sym) + `\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{`)
+	re, err := regexp.Compile(`(?m)` + identLeft + regexp.QuoteMeta(sym) + `\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{`)
 	return err == nil && re.MatchString(src)
 }
 

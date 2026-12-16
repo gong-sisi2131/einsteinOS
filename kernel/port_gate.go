@@ -1035,7 +1035,7 @@ func definedInClassBody(text, name string) bool {
 	if !ok {
 		return false
 	}
-	re, err := regexp.Compile(`\b` + regexp.QuoteMeta(method) + `\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?\{`)
+	re, err := regexp.Compile(`(?m)` + identLeft + regexp.QuoteMeta(method) + `\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?\{`)
 	return err == nil && re.MatchString(body)
 }
 
