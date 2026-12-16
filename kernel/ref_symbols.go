@@ -67,7 +67,20 @@ func symbolsOfText(file, text string) []RefSymbol {
 				add("macro", m[1])
 			}
 		}
-		for _, st := range topLevelStatements(dialectQualifierRe.ReplaceAllString(stripCComments(text), " ")) {
+		stmts := topLevelStatements(dialectQualifierRe.ReplaceAllString(stripCComments(text), " "))
+		for i, st := range stmts {
+			// typedef struct [tag] {…} Name; — the names are the next statement's (ref_typedef_body.go)
+			if typedefWithBody(st) {
+				if i+1 < len(stmts) && !stmts[i+1].body {
+					for _, n := range typedefBodyNames(stmts[i+1].head) {
+						add("type", n)
+					}
+				}
+				continue
+			}
+			if i > 0 && typedefWithBody(stmts[i-1]) && !st.body {
+				continue // its declarators, taken above
+			}
 			switch {
 			case symTypeRe.MatchString(st.head):
 				add("type", symTypeRe.FindStringSubmatch(st.head)[1])
