@@ -23,20 +23,50 @@ type cursorState struct {
 	Revs map[string]string `json:"revs,omitempty"`
 }
 
+// The cursor outlives the machine. 12/16 02:14 pod 091c4f44 was reset, and with it
+// ~/.einsteinOS/cursor.json — moonds' two references (einsteinOS at commit 3 of 1959, Fast-DDS
+// in commit 2 of 6074), where each starts from and the revisions the task named: the run on the
+// next machine would have begun both from commit 0. With EINSTEINOS_CRASH_DIR, what outlives
+// the machine (dev_verify.go's crashDir), the cursor is kept there; one in the home of a run
+// before it is read until the next save writes it there.
 var (
 	cursorMu   sync.Mutex
-	cursorPath = func() string {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = os.TempDir()
+	cursorPath = cursorPathDefault
+	// cursorLegacyPath: the home's cursor, read while the crash directory holds none ("" when the
+	// cursor is the home's already)
+	cursorLegacyPath = func() string {
+		if crashDir() != "" {
+			return homeCursorPath()
 		}
-		return filepath.Join(home, ".einsteinOS", "cursor.json")
+		return ""
 	}
 )
 
+// cursorPathDefault: the crash directory's cursor, or the home's when there is none.
+func cursorPathDefault() string {
+	if d := crashDir(); d != "" {
+		return filepath.Join(d, "cursor.json")
+	}
+	return homeCursorPath()
+}
+
+func homeCursorPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = os.TempDir()
+	}
+	return filepath.Join(home, ".einsteinOS", "cursor.json")
+}
+
 func loadCursor() cursorState {
 	st := cursorState{Next: map[string]int{}, Bases: map[string]string{}}
-	if b, err := os.ReadFile(cursorPath()); err == nil {
+	b, err := os.ReadFile(cursorPath())
+	if err != nil {
+		if lp := cursorLegacyPath(); lp != "" {
+			b, err = os.ReadFile(lp)
+		}
+	}
+	if err == nil {
 		_ = json.Unmarshal(b, &st)
 	}
 	if st.Next == nil {
