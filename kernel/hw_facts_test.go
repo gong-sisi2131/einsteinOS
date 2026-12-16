@@ -137,6 +137,11 @@ func TestHardwareSectionAndToolchainInPrompts(t *testing.T) {
 	r := &devRun{pid: 1, repo: "o/r", devRepo: "o/d", branch: "b", task: "t", gpuAll: "0", hwInfo: HWFacts{GPUMeasured: true, GPUs: "0", GPUVendor: "iluvatar"}.Render()}
 	plan := newDevPlan("o/r", "s", []DevModule{{Name: "A.lean", Hash: "h", Bytes: 10}}, [][]string{{"A.lean"}}, "p")
 	r.plan = plan
+	// a GPU work's dev repo (gpu_work.go): the machine's GPUs and toolchain are its to know
+	gpuRepo := t.TempDir()
+	os.MkdirAll(filepath.Join(gpuRepo, "src"), 0o755)
+	os.WriteFile(filepath.Join(gpuRepo, "src", "k.cu"), []byte("__global__ void k() {}\n"), 0o644)
+	r.checkouts = map[string]string{plan.Leaves()[0].ID: gpuRepo}
 	p := r.unitPrompt(plan.Leaves()[0], 0, 1, 1, DevFailure{}, "b")
 	if !strings.Contains(p, "the compilers are in /opt/tc/bin:/opt/tc2/bin on this machine") {
 		t.Errorf("toolchain dirs not in the dev prompt")

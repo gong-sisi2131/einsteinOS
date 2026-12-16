@@ -119,7 +119,10 @@ type devRun struct {
 	owners                      map[string]string           // "file\tname" -> the unit that ports it
 	ownersFor                   string                      // the leaves the owners were computed for
 	alone                       map[string]bool             // units that run with no other beside them (dev_schedule.go)
-	unusableSaid                time.Time                   // the proxy's refusal of the account last logged (dev_schedule.go)
+	// checkouts: per unit, its clone of the dev repo once checked out to the base it starts
+	// from — what unitPrompt measures the dev repo's GPU code in (gpu_work.go)
+	checkouts    map[string]string
+	unusableSaid time.Time // the proxy's refusal of the account last logged (dev_schedule.go)
 	// mu holds the plan and the measurement caches above for the unit whose goroutine uses
 	// them; a unit lets go of it while it waits on a conversation (whileWaiting), so units
 	// side by side (dev_schedule.go) never touch the plan at once
@@ -569,6 +572,10 @@ func (r *devRun) runUnit(unit DevPlanNode, idx, total int) (stdout string, passe
 		log.Printf("dev_run: %s checkout %s: %v", r.repo, baseRef, err)
 		return "", false, true
 	}
+	if r.checkouts == nil {
+		r.checkouts = map[string]string{}
+	}
+	r.checkouts[unit.ID] = cloneDir
 	mirror := devUnitMirrorDir(r.devRepo, unit.ID)
 	// parts of the unit's last attempt still writing its mirror would write into this one's
 	if n := partsRunning(unit.ID); n > 0 {
@@ -1341,7 +1348,18 @@ func (r *devRun) unitPrompt(unit DevPlanNode, idx, total, attempt int, fail DevF
 		}
 		c.WriteString("\n")
 	}
-	c.WriteString(hardwareSection(r.hwInfo))
+	// the machine's GPUs and toolchain only for GPU work, as measured (gpu_work.go)
+	var gpuSrcs []string
+	if r.plan != nil {
+		gpuSrcs = unitGPUOwnSources(r.requirements(unit))
+	}
+	gpuWork, gpuWhy := unitWorksOnGPU(gpuSrcs, r.checkouts[unit.ID])
+	gpuSaid := gpuWorkWithheld
+	if gpuWork {
+		gpuSaid = gpuWorkGiven
+		c.WriteString(hardwareSection(r.hwInfo))
+	}
+	log.Printf(gpuWorkLogFmt, r.repo, unit.ID, gpuSaid, gpuWhy)
 	if r.plan != nil {
 		// the measured requirements name reference files: masked like everything else shown
 		c.WriteString(newRefMask(refMaskIdent, r.repo).Replace(r.requirements(unit).Block("(reference)", r.plan.RefSHA)))
@@ -1373,7 +1391,13 @@ func (r *devRun) unitPrompt(unit DevPlanNode, idx, total, attempt int, fail DevF
 	c.WriteString(fmt.Sprintf("[TASK]\n%s\n\n", r.task))
 	c.WriteString(newDevRepoFacts(r.devRepo, baseRef, devUnitMirrorDir(r.devRepo, unit.ID)).Block())
 	build, test := devVerifyScripts(unit.ID)
-	c.WriteString(fmt.Sprintf(dev_unit_instruction, idx+1, total, unit.ID, r.gpuAll, r.gpuUsable(), r.gpuUsable(), build, test, einsteinHelp, DoneInstruction()+DevDoneInToolRound, toolchainPATH()))
+	gpusLine, gpuEnv, toolchainLine := "", "", ""
+	if gpuWork {
+		gpusLine = fmt.Sprintf(devUnitGPUsLineFmt, r.gpuAll, r.gpuUsable())
+		gpuEnv = devUnitGPUEnvPart
+		toolchainLine = fmt.Sprintf(devUnitToolchainLineFmt, toolchainPATH())
+	}
+	c.WriteString(fmt.Sprintf(dev_unit_instruction, idx+1, total, unit.ID, gpusLine, build, test, gpuEnv, toolchainLine, einsteinHelp, DoneInstruction()+DevDoneInToolRound))
 	if fb := pr_feedback(r.pid); fb != "" {
 		c.WriteString(fmt.Sprintf("\n[PRIOR FEEDBACK]\n%s\n", fb))
 	}
@@ -1420,13 +1444,13 @@ const devScopeFmt = "[SCOPE] %[1]s\n"
 // the kernel's contracts with a dev unit, as facts: %[1]d/%[2]d/%[3]s unit, %[4]s all GPUs,
 // %[5]s/%[6]s usable, %[7]s/%[8]s the scripts it runs, %[9]s the commands, %[10]s the done
 // line, %[11]s where the compilers are.
+// %[4]s the GPUs line, %[7]s the GPU environment, %[8]s the toolchain line: each "" when the
+// unit's work is not GPU work (gpu_work.go)
 const dev_unit_instruction = `[UNIT %[1]d/%[2]d id=%[3]s]
-GPUs: %[4]s; usable: %[5]s (CUDA_VISIBLE_DEVICES=%[6]s)
-build: %[7]s
-test: %[8]s
-the kernel runs both on the real machine, with EINSTEINOS_GPUS and CUDA_VISIBLE_DEVICES set to the usable GPUs; their exit codes are compile= and smoke=.
-the compilers are in %[11]s on this machine.
-LAYER 2 placeholders: prjname, adj, Obj, typenameType, objtype, argname
+%[4]sbuild: %[5]s
+test: %[6]s
+the kernel runs both on the real machine%[7]s; their exit codes are compile= and smoke=.
+%[8]sLAYER 2 placeholders: prjname, adj, Obj, typenameType, objtype, argname
 [CONVERSATION COMMANDS]
 %[9]s
 %[10]s`
