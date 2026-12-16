@@ -161,6 +161,10 @@ func (s *ShadowExecutor) execute(toolName string, inputJSON string, why *string)
 		log.Printf(packageInstallNotRunFmt, m)
 		return ""
 	}
+	if m := terminalEditor(command); m != "" { // shadow_editor.go
+		log.Printf(terminalEditorNotRunFmt, m)
+		return ""
+	}
 
 	// a probe of whether a host resolves or answers (shadow_routes.go): of the sandbox's network,
 	// its result stands; of Axle's host, it runs here as any command does — this machine is the
