@@ -873,7 +873,8 @@ func devVerifyOnly(cloneDir, mirror, branch, baseRef, unitID, gpuUsable string, 
 	// a file of the delta another unit changed on the branch since this unit's mirror was primed
 	// is not written over (units side by side, dev_schedule.go): the unit runs again, alone
 	own := ownPushOn(unitID, baseRef)
-	if moved := movedByOthers(cloneDir, branchMovedUnder(cloneDir, mirror, base, changed, removed), own); len(moved) > 0 {
+	// a file git ignores is not one the branch changed (branch_moved_ignored.go)
+	if moved := movedByOthers(cloneDir, withoutIgnored(cloneDir, branchMovedUnder(cloneDir, mirror, base, changed, removed)), own); len(moved) > 0 {
 		out.Err = fmt.Errorf("%w: %s", errBranchMoved, strings.Join(moved, " "))
 		log.Printf("dev_verify: unit %s: %d file(s) of its delta changed on %s since its mirror was primed (%s) — not verified over them", unitID, len(moved), baseRef, strings.Join(moved, " "))
 		return out
