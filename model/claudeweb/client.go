@@ -271,6 +271,9 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 			}
 
 			if isOrgRefused(errStr) && req != nil {
+				if isAuthInvalid(errStr) {
+					log.Printf(authInvalidFmt, orgID, orgRefusedFor)
+				}
 				c.acc.spend(orgID, "", time.Now().Add(orgRefusedFor))
 				handled, _, end := onQuota(errStr, orgRefusedFor)
 				if end != nil {
@@ -820,8 +823,21 @@ func isRateLimit(body string) bool {
 const orgRefusedFor = time.Hour
 
 func isOrgRefused(body string) bool {
-	return contains(body, "can't receive replies from Claude")
+	return contains(body, "can't receive replies from Claude") || isAuthInvalid(body)
 }
+
+// isAuthInvalid: the account's authorization is no longer accepted (12/15 22:38-23:18 moonds'
+// account ec24a5e3: 'API 400 … "Invalid authorization","type":"permission_error"' — its cookie
+// expired). No conversation of the account starts again until it is renewed: 38 conversations
+// were started one after another in 40 minutes, each failing at once and leaving a diag branch.
+// It is an organization refused (f5cc6a35): every model of it counted spent for orgRefusedFor,
+// the next account taken, or the run waiting, and the log says what to renew.
+func isAuthInvalid(body string) bool {
+	return contains(body, "Invalid authorization")
+}
+
+// authInvalidFmt: %[1]s the account, %[2]s how long it is set aside.
+const authInvalidFmt = "claudeweb: account %[1]s: its authorization is invalid (its cookie expired or was revoked) — no conversation starts in it for %[2]s; renew its cookie in the accounts file (CLAUDE_WEB_ACCOUNTS) and restart"
 
 func isAccountRefused(body string) bool {
 	return contains(body, "重新选择车辆") || contains(body, "车暂时无法使用")
