@@ -96,3 +96,14 @@ func TestFddsSazReadsOverSSHAlone(t *testing.T) {
 		}
 	}
 }
+
+// The live conversation is not ended by two text rounds, as a judge is, and runs only in its sandbox.
+func TestFddsLiveConversationOutlastsAJudgesTextRounds(t *testing.T) {
+	c := TerminationForRole(RoleFddsLive).String()
+	if !strings.Contains(c, "ConsecutiveTextRounds(3)") || !strings.Contains(c, "MaxRounds(60)") {
+		t.Fatalf("termination of %s: %s", RoleFddsLive, c)
+	}
+	if !RoleRunsInSandbox(RoleFddsLive) {
+		t.Fatalf("%s runs here", RoleFddsLive)
+	}
+}

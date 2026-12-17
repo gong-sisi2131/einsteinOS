@@ -545,6 +545,16 @@ func terminationForRoleBase(role string) TerminationCondition {
 			&ConsecutiveTextRounds{Threshold: 3},
 			&MaxRounds{Limit: 25},
 		)
+	case role == RoleFddsLive:
+		// one conversation stays on the capture's commits and answers in its tool calls, many in one
+		// round (a round is one request; 12/17 17:49-18:01 one conversation a commit, ended after two
+		// text rounds, spent 80008ad8's and 36fe9383's 40 requests and the proxy's 9 in 10 minutes in 71
+		// conversations of which none answered): text rounds end it only when three come in a row,
+		// MaxRounds the safety net
+		return OrConditions(
+			&ConsecutiveTextRounds{Threshold: 3},
+			&MaxRounds{Limit: 60},
+		)
 	case strings.HasPrefix(role, "spawn_judge"):
 		return OrConditions(
 			&ConsecutiveTextRounds{Threshold: 2},

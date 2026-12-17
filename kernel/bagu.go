@@ -123,8 +123,12 @@ func RoleSearchesOnly(role string) bool {
 // machine and no twin of what they clone is made here: linux1 reaches GitHub through the
 // country's lines alone, and the capture is the conversation's to fetch, not this machine's.
 func RoleRunsInSandbox(role string) bool {
-	return role == "spawn_judge_fdds"
+	return role == "spawn_judge_fdds" || role == RoleFddsLive
 }
+
+// RoleFddsLive: the one conversation that stays on the commits PC1 pushes of the capture and
+// answers each decision point in a tool call (fdds_saz.go)
+const RoleFddsLive = "fdds_live"
 
 // RoleWritesCode: the conversations the shell is for — the ones whose work is code (a dev
 // unit, its fix, the legacy dev step, a spawned work conversation) or theory (a theory
