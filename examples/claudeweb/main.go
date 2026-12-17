@@ -92,6 +92,8 @@ func main() {
 	kernel.Init()
 	kernel.SyscallInit()
 
+	startFiddlerWatch()
+
 	// the request window survives a restart: the proxy still remembers what the last
 	// process sent, so a new process must not start with a full budget
 	apiWindowPath := os.Getenv("EINSTEINOS_API_WINDOW")

@@ -1,0 +1,228 @@
+package nnmj
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"google.golang.org/adk/v2/net/fiddler"
+)
+
+// testdata/1215_game.tap: the game sockets of 1215_majiang.saz as fiddler_tap writes them, nothing
+// personal left (fiddler_dds tools/make_tap_fixture.py); 1215_majiang.events.jsonl: what
+// fiddler_dds tools/nnmj.py decodes from the capture itself.
+
+func readTap(t *testing.T) []any {
+	t.Helper()
+	f, err := os.Open("testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var recs []any
+	rd := fiddler.NewReader(f)
+	for {
+		r, err := rd.Next()
+		if err == io.EOF {
+			return recs
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+	}
+}
+
+func golden(t *testing.T) []map[string]any {
+	t.Helper()
+	f, err := os.Open("testdata/1215_majiang.events.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []map[string]any
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var m map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// as JSON both ways, so ints and lists compare the same
+func norm(t *testing.T, e Event) map[string]any {
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	return m
+}
+
+func decodeAll(t *testing.T, recs []any) ([]Event, *Table) {
+	tb := NewTable()
+	var evs []Event
+	for _, r := range recs {
+		evs = append(evs, tb.Feed(r)...)
+	}
+	return evs, tb
+}
+
+func TestDecodesTheReferenceHandAsThePythonDecoderDoes(t *testing.T) {
+	evs, tb := decodeAll(t, readTap(t))
+	if len(tb.Errors) != 0 {
+		t.Fatalf("decode errors: %v", tb.Errors)
+	}
+	want := golden(t)
+	if len(evs) != len(want) {
+		t.Fatalf("%d events, %d expected", len(evs), len(want))
+	}
+	for i := range want {
+		if got := norm(t, evs[i]); !reflect.DeepEqual(got, want[i]) {
+			t.Fatalf("event %d:\n got  %v\n want %v", i, got, want[i])
+		}
+	}
+}
+
+func TestTheReferenceHandReplaysToItsSettlement(t *testing.T) {
+	evs, _ := decodeAll(t, readTap(t))
+	if f := Check(evs); len(f) != 0 {
+		t.Fatalf("check: %v", f)
+	}
+	// and the golden events as read back from JSON
+	var back []Event
+	for _, m := range golden(t) {
+		back = append(back, Event(m))
+	}
+	if f := Check(back); len(f) != 0 {
+		t.Fatalf("check on golden: %v", f)
+	}
+}
+
+func TestCheckFindsAHandThatDoesNotAddUp(t *testing.T) {
+	evs, _ := decodeAll(t, readTap(t))
+	cases := map[string]func([]Event) []Event{
+		"a draw lost": func(es []Event) (o []Event) {
+			for _, e := range es {
+				if !(e["ev"] == "draw" && num(e["seq"]) == 19) {
+					o = append(o, e)
+				}
+			}
+			return
+		},
+		"a discard misread": func(es []Event) (o []Event) {
+			for _, e := range es {
+				if e["ev"] == "discard" && num(e["seq"]) == 20 {
+					c := Event{}
+					for k, v := range e {
+						c[k] = v
+					}
+					c["tile"] = "9s"
+					e = c
+				}
+				o = append(o, e)
+			}
+			return
+		},
+		"a claim lost": func(es []Event) (o []Event) {
+			for _, e := range es {
+				if !(e["ev"] == "meld" && num(e["seq"]) == 39) {
+					o = append(o, e)
+				}
+			}
+			return
+		},
+	}
+	for name, f := range cases {
+		if fails := Check(f(evs)); len(fails) == 0 {
+			t.Errorf("%s: Check found nothing", name)
+		}
+	}
+}
+
+func TestFramesBeforeTheirSessionWaitAndFramesSentTwiceArePassedOver(t *testing.T) {
+	recs := readTap(t)
+	var sessions, frames []any
+	for _, r := range recs {
+		if _, ok := r.(*fiddler.Session); ok {
+			sessions = append(sessions, r)
+		} else {
+			frames = append(frames, r)
+		}
+	}
+	// every frame first, twice (a writer that restarted), then the sessions
+	mixed := append(append(append([]any{}, frames...), frames...), sessions...)
+	evs, tb := decodeAll(t, mixed)
+	if len(tb.Errors) != 0 {
+		t.Fatalf("decode errors: %v", tb.Errors)
+	}
+	if len(evs) != len(golden(t)) {
+		t.Fatalf("%d events, %d expected", len(evs), len(golden(t)))
+	}
+}
+
+func TestOtherSocketsAreLeftAlone(t *testing.T) {
+	recs := readTap(t)
+	for _, r := range recs {
+		if s, ok := r.(*fiddler.Session); ok {
+			s.Request = bytes.Replace(s.Request, []byte("jiaxiangxm.com"), []byte("example.test"), 1)
+		}
+	}
+	if evs, _ := decodeAll(t, recs); len(evs) != 0 {
+		t.Fatalf("%d events from a socket that is not the game's", len(evs))
+	}
+}
+
+func TestTileNames(t *testing.T) {
+	var all []string
+	for _, c := range []byte{0x01, 0x09, 0x11, 0x19, 0x21, 0x29, 0x31, 0x37, 0xff, 0x0a, 0x38} {
+		all = append(all, TileName(c))
+	}
+	if got := strings.Join(all, " "); got != "1m 9m 1s 9s 1p 9p E P ? #0a #38" {
+		t.Fatal(got)
+	}
+}
+
+func TestOpenRefusesALengthThatDisagrees(t *testing.T) {
+	if _, err := Open([]byte{9, 0, 36, 0, 0, 0x40, 0, 8}); err == nil {
+		t.Fatal("a message whose length field disagrees was opened")
+	}
+}
+
+func TestWatcherWritesTheHandAndMailsItWhenSettled(t *testing.T) {
+	var buf bytes.Buffer
+	f, _ := os.ReadFile("testdata/1215_game.tap")
+	var mails []string
+	var mu sync.Mutex
+	w := &Watcher{Out: &buf, Mail: func(s, b string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		mails = append(mails, s+"\n"+b)
+		return nil
+	}}
+	if err := w.Run(context.Background(), bytes.NewReader(f)); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"发牌: 1m 6m 9m 9s 1p 2p 5p 9p E W C F P", "#40 1号位 打 9s", "#39 1号位 pong 1m (来自3号位)",
+		"2号位 +7380000  手牌 2m 2m 3m 3m 3m 3m 4m 4m 7m 7m 4s 4s 9s 9s"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("no %q in:\n%s", want, out)
+		}
+	}
+	if len(mails) != 1 || !strings.HasPrefix(mails[0], "南宁麻将 第1局 结束\n") || !strings.Contains(mails[0], "结算") {
+		t.Fatalf("mails: %q", mails)
+	}
+}
