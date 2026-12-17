@@ -134,3 +134,24 @@ func TestFddsLiveConversationOutlastsAJudgesTextRounds(t *testing.T) {
 		t.Fatalf("%s runs here", RoleFddsLive)
 	}
 }
+
+// `einsteinos fdds answer <sha> <choice>`, run by the live conversation, reaches the kernel as an
+// answer for that commit; a seq still goes to the shadow decisions.
+func TestFddsAnswerBySha(t *testing.T) {
+	oldNow := fddsSazNow
+	defer func() {
+		fddsSazNow = oldNow
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	now := time.Unix(2000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: "0000000aaaa", live: true, forks: 1, forkedAt: now,
+		seenAt: map[string]time.Time{"1234567bbbb": now}, order: []string{"1234567bbbb"}, answers: map[string]*fddsSazAnswer{}}
+	out := HandleEinsteinCommand("c-live", "einsteinos fdds answer 1234567 7m")
+	if !strings.Contains(out, `"answer":"7m"`) || fddsSaz.answers["1234567bbbb"] == nil {
+		t.Fatalf("answer by sha: %s", out)
+	}
+	if out := HandleEinsteinCommand("c-live", "einsteinos fdds answer 999999 7m"); !strings.Contains(out, "no decision") {
+		t.Fatalf("a seq not open: %s", out)
+	}
+}

@@ -446,16 +446,22 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 			return jsonOut(map[string]string{"state": FddsShadowState()})
 		}
 		if len(args) >= 5 && args[2] == "answer" {
+			if FddsSazCommitArg(args[3]) { // a commit of the capture's repository (fdds_saz.go)
+				if err := fddsSazAnswerSha(args[3], args[4]); err != nil {
+					return errOut(err.Error())
+				}
+				return jsonOut(map[string]string{"sha": args[3], "answer": args[4]})
+			}
 			seq, err := strconv.Atoi(args[3])
 			if err != nil {
-				return errOut("usage: einsteinos fdds answer <seq> <choice>")
+				return errOut("usage: einsteinos fdds answer <seq|sha> <choice>")
 			}
 			if err := FddsAnswer(seq, args[4]); err != nil {
 				return errOut(err.Error())
 			}
 			return jsonOut(map[string]string{"seq": args[3], "answer": args[4]})
 		}
-		return errOut("usage: einsteinos fdds state | einsteinos fdds answer <seq> <choice>")
+		return errOut("usage: einsteinos fdds state | einsteinos fdds answer <seq|sha> <choice>")
 
 	case "conv":
 		if len(args) < 3 {
