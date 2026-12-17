@@ -8,6 +8,8 @@ clearing anything:
   - every WebSocket that got messages since the last segment, with all its messages so far
   - a tick with nothing new writes no segment (--every-tick: write one anyway)
   - --full: every session in the list each tick, as a plain "save all" would
+  - --keep REGEX: only the WebSocket sessions (101) to a host REGEX matches, as fdds_5hz.js's
+    fddsKeep: the game's socket, not the hall's pages and assets
 
 Each segment is written to a .tmp name and renamed, so a reader never sees half a file.  As Fiddler
 does, the files of each archive are numbered from 1 (raw/001_c.txt ...): a session is known by the
@@ -51,9 +53,15 @@ def main() -> None:
     ap.add_argument("--hz", type=float, default=5.0)
     ap.add_argument("--full", action="store_true")
     ap.add_argument("--every-tick", action="store_true")
+    ap.add_argument("--keep", default="", help="host regex: only WebSocket sessions to it")
     a = ap.parse_args()
     os.makedirs(a.dir, exist_ok=True)
     ss = read_saz(a.saz)
+    if a.keep:
+        keep = re.compile(a.keep, re.I)
+        def host(x):
+            return re.sub(rb"^\S+ (https?://)?", b"", x.request.split(b"\r\n", 1)[0]).split(b"/")[0].split(b":")[0].decode("latin1")
+        ss = [x for x in ss if x.response.startswith(b"HTTP/1.1 101") and keep.search(host(x))]
     t0 = min(when(s.timer("ClientBeginRequest")) for s in ss)
     end = max(max([when(s.timer("ClientDoneResponse"))] + [when(m.done_read) for m in s.ws]) for s in ss) - t0
     saved: dict[int, tuple[str, int]] = {}      # sid -> (state, ws count) when last written
