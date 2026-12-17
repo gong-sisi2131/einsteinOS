@@ -1,0 +1,20 @@
+# fiddler_dds
+
+Fiddler's capture as two DDS topics, so saving and reading run as separate processes at once,
+without clearing Fiddler or cutting a WebSocket.  C++ against the Fast-DDS 2.14 API (what moonds
+ports); readers relink against moonds once it provides it.
+
+    Fiddler (FiddlerScript) --TCP, seq/ack/resume--> [ssh -L] --> fiddler_bridge --DDS--> fiddler_recorder
+                                                                                    \--> fiddler_analyzer
+
+    cmake -S . -B build -DCMAKE_PREFIX_PATH=<Fast-DDS install> && cmake --build build -j8
+    export LD_LIBRARY_PATH=<Fast-DDS install>/lib FIDDLER_DDS_DOMAIN=42
+    build/fiddler_bridge --port 8855 &
+    build/fiddler_recorder STORE &          # STORE/<capture>/sessions, STORE/<capture>/saz/*.saz
+    build/fiddler_analyzer OUT.jsonl &      # one decoded message per line
+    build/fiddler_recorder STORE --export CAPTURE OUT.saz
+
+Tests (tools/replay_saz.py plays Fiddler from a .saz):
+  tests/stall.sh   late reader gets history; a reader killed -9 does not hold the writer
+  tests/e2e.sh     slow, late analyzer; recorder and analyzer each killed -9 mid-capture
+  tests/tunnel.sh  the link to the bridge dropped twice mid-capture
