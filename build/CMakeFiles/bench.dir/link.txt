@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/bench.dir/link.d CMakeFiles/bench.dir/tests/bench.cpp.o -o bench  -Wl,-rpath,/opt/fdds/install/lib /opt/fdds/install/lib/libfastrtps.so.2.14.8 /opt/fdds/install/lib/libfastcdr.so.2.2.9 /opt/fdds/install/lib/libfoonathan_memory-0.7.3.a -lpthread -ldl -lpthread -ldl -lrt

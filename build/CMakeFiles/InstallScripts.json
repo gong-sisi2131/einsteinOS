@@ -1,7 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/tmp/fdpush/build/cmake_install.cmake"
-	],
-	"Parallel" : false
-}

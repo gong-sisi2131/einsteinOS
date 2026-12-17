@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/fiddler_bridge.dir/link.d CMakeFiles/fiddler_bridge.dir/src/bridge.cpp.o -o fiddler_bridge  -Wl,-rpath,/opt/fdds/install/lib /opt/fdds/install/lib/libfastrtps.so.2.14.8 /opt/fdds/install/lib/libfastcdr.so.2.2.9 -lpthread /opt/fdds/install/lib/libfoonathan_memory-0.7.3.a -lpthread -ldl -lpthread -ldl -lrt
