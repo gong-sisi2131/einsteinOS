@@ -5,7 +5,9 @@
 //   fiddler_recorder STORE --export CAPTURE OUT.saz        one .saz of all that is stored
 //
 // STORE/<capture>/sessions/<sid>_c.txt _s.txt _m.xml   written when the session arrives (_m.xml
-//                                                      last: its presence says the session is whole)
+//                                                      last: its presence says the session is whole);
+//                                                      a later sample of it (a WebSocket at its handshake,
+//                                                      then finished) is written over it
 // STORE/<capture>/sessions/<sid>_w.txt                 a WebSocket, each message appended on arrival
 // STORE/<capture>/saz/<capture>-NNNN.saz               live archives Fiddler opens: each session is
 //     appended when it arrives.  A WebSocket's _w.txt goes in when the connection is closed (a close
@@ -122,7 +124,15 @@ public:
     }
 
     bool on_session(const HttpSession& s) {
-        if (done_.count(s.sid)) return false;
+        if (done_.count(s.sid)) {
+            // the same instance again: a WebSocket written at its handshake, now finished.  The store
+            // holds the latest sample; a live segment holds the session as it stood when it went in
+            fs::path m = sdir_ / (std::to_string(s.sid) + "_m.xml");
+            if (Bytes(s.meta) == [&] { auto t = slurp(m); return Bytes(t.begin(), t.end()); }()) return false;
+            write_file(sdir_ / (std::to_string(s.sid) + "_s.txt"), s.response);
+            write_file(m, s.meta);
+            return true;
+        }
         write_file(sdir_ / (std::to_string(s.sid) + "_c.txt"), s.request);
         write_file(sdir_ / (std::to_string(s.sid) + "_s.txt"), s.response);
         write_file(sdir_ / (std::to_string(s.sid) + "_m.xml"), s.meta);

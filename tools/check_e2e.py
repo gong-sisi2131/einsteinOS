@@ -7,6 +7,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import re
 import sys
 import zipfile
 
@@ -48,7 +49,9 @@ for name in sorted(os.listdir(segdir)):
     for s in read_saz(os.path.join(segdir, name)):
         seen.add(s.sid)
         o = orig[s.sid]
-        check(s.request == o.request and s.response == o.response and s.meta == o.meta,
+        # a WebSocket goes in as it stood: at its handshake, before Fiddler finished it at the close
+        early = o.has_ws and s.meta == re.sub(rb'ClientDoneResponse="[^"]*"', b'ClientDoneResponse="0001-01-01T00:00:00"', o.meta)
+        check(s.request == o.request and s.response == o.response and (s.meta == o.meta or early),
               f"{name}: sid {s.sid} differs from the original")
         if s.has_ws:
             ws_in_seg[s.sid] += 1
