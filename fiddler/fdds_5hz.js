@@ -11,6 +11,7 @@
 //   1. inside "class Handlers", paste everything below the line;
 //   2. in the OnBoot() that CustomRules.js already has, add one line:   FddsStart();
 //      (no OnBoot? paste:  static function OnBoot() { FddsStart(); } )
+//      and the first line of OnPeekAtResponseHeaders and of OnBeforeResponse:  FddsNote(oSession);
 //   3. save, then restart Fiddler (OnBoot runs only when Fiddler starts, so saving the rules again
 //      mid-run does not start a second timer).  The Log tab says "fdds: sealing ... at 5 Hz".
 // fiddler/CustomRules.js is the stock rules file with all of this already in it.
@@ -27,6 +28,19 @@
     // frames for the whole hand, of the 6.8 MB the capture holds — the rest is the hall's pages and assets)
     static var fddsKeep: System.Text.RegularExpressions.Regex =
         new System.Text.RegularExpressions.Regex("^dif\\d*\\.jiaxiangxm\\.com$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    // the game's sockets, noted from the proxy's threads as their handshake's headers come
+    static var fddsLive: System.Collections.ArrayList = new System.Collections.ArrayList();
+    static var fddsNoted: System.Collections.Hashtable = new System.Collections.Hashtable();
+    static function FddsNote(s: Session) {
+        if (!FddsKept(s)) return;
+        System.Threading.Monitor.Enter(fddsLive);
+        try {
+            if (fddsNoted[s.id] == null) { fddsNoted[s.id] = true; fddsLive.Add(s); FddsLog("fdds: game socket " + s.id + " " + s.hostname); }
+        } finally {
+            System.Threading.Monitor.Exit(fddsLive);
+        }
+    }
 
     static function FddsKept(s: Session): Boolean {
         return s.responseCode == 101 && !s.HTTPMethodIs("CONNECT") && fddsKeep.IsMatch(s.hostname);
@@ -66,7 +80,17 @@
 
     static function FddsTick(sender: Object, e: System.Timers.ElapsedEventArgs) {
         try {
-            var all: Session[] = FiddlerApplication.UI.GetAllSessions();
+            // the game's sockets noted as their handshake came (FddsNote), not the session list: GetAllSessions()
+            // reads the UI's ListView, which this timer's thread-pool thread is not; 12/17 23:51 on PC1 every
+            // tick failed "InvalidArgument='128' ... 'index'" while the list changed under it, and nothing was sealed
+            var all: Session[];
+            System.Threading.Monitor.Enter(fddsLive);
+            try {
+                all = new Session[fddsLive.Count];
+                for (var a: int = 0; a < fddsLive.Count; a++) all[a] = Session(fddsLive[a]);
+            } finally {
+                System.Threading.Monitor.Exit(fddsLive);
+            }
             var pick = new System.Collections.ArrayList();
             var marks = new System.Collections.ArrayList();
             for (var i: int = 0; i < all.Length; i++) {
