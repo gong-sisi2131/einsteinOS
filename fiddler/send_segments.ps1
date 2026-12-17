@@ -9,7 +9,7 @@ param(
     [string]$Root = "$env:USERPROFILE\Documents\Fiddler2\Captures\fdds",
     [string]$BridgeHost = "192.168.70.214",
     [int]$Port = 8855,
-    [int]$Window = 20,
+    [int]$Window = 500,        # pending segments merged into one at most
     [double]$Hold = 30,        # seconds an idle connection stays open
     [double]$UntilIdle = 0,    # > 0: exit after this many seconds with nothing to send (tests)
     [double]$MinRate = 20000   # bytes/s the tunnel is taken to carry at worst: the wait for an ack is
@@ -39,6 +39,95 @@ function Read-U64([System.IO.Stream]$s) {
         $got += $k
     }
     [BitConverter]::ToUInt64($b, 0)
+}
+
+# ---- merging: the pending segments as one, each session as it stands in the newest of them and of
+# a WebSocket only the messages after the last one the bridge acked.  Fiddler's segments each carry
+# an open WebSocket whole; through a tunnel slower than they come (12/17 PC2: 0.3 MB in 38 s) the
+# same frames went again and again and the hand fell further behind with each batch.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$latin1 = [System.Text.Encoding]::GetEncoding(28591)   # one char a byte: string search on raw bytes
+$lastSent = @{}                                        # capture -> @{ sid -> last message id acked }
+
+function Read-Entry($e) {
+    $st = $e.Open(); $ms = New-Object System.IO.MemoryStream
+    try { $st.CopyTo($ms) } finally { $st.Dispose() }
+    ,$ms.ToArray()
+}
+
+# _w.txt -> list of @{ Id; Bytes } (each message as in the file, its header lines and its CRLF)
+function Split-Ws([byte[]]$d) {
+    $out = New-Object System.Collections.ArrayList
+    $t = $latin1.GetString($d)
+    $i = 2
+    while ($i -lt $t.Length) {
+        $end = $t.IndexOf("`r`n`r`n", $i, [System.StringComparison]::Ordinal)
+        if ($end -lt 0) { throw "_w.txt: a message header without its end" }
+        $head = $t.Substring($i, $end - $i)
+        $len = [int]($head.Split("`r")[0].Split(':')[1].Trim())
+        $id = 0
+        if ($head -match "`nID: (\d+)") { $id = [int]$Matches[1] }
+        $stop = $end + 4 + $len + 2
+        $b = New-Object byte[] ($stop - $i)
+        [Array]::Copy($d, $i, $b, 0, $b.Length)
+        [void]$out.Add(@{ Id = $id; Bytes = $b })
+        $i = $stop
+    }
+    ,$out
+}
+
+function Merge-Segments($segs, [hashtable]$sent) {
+    $sess = @{}; $msgs = @{}
+    foreach ($seg in $segs) {
+        $z = [System.IO.Compression.ZipFile]::OpenRead($seg.Path)
+        try {
+            $byFile = @{}
+            foreach ($e in $z.Entries) {
+                if ($e.FullName -match '^raw/0*(\d+)_([csmw])\.(txt|xml)$') {
+                    if (-not $byFile.ContainsKey($Matches[1])) { $byFile[$Matches[1]] = @{} }
+                    $byFile[$Matches[1]][$Matches[2]] = Read-Entry $e
+                }
+            }
+            foreach ($parts in $byFile.Values) {
+                if (-not $parts.ContainsKey('m')) { continue }
+                if ($latin1.GetString($parts['m']) -notmatch '<Session SID="(\d+)"') { continue }
+                $sid = [int]$Matches[1]
+                if (-not $sess.ContainsKey($sid)) { $sess[$sid] = @{} }
+                foreach ($k in @('c', 's', 'm')) { if ($parts.ContainsKey($k)) { $sess[$sid][$k] = $parts[$k] } }
+                if ($parts.ContainsKey('w')) {
+                    if (-not $msgs.ContainsKey($sid)) { $msgs[$sid] = @{} }
+                    $after = 0; if ($sent.ContainsKey($sid)) { $after = $sent[$sid] }
+                    foreach ($m in (Split-Ws $parts['w'])) { if ($m.Id -gt $after) { $msgs[$sid][$m.Id] = $m.Bytes } }
+                }
+            }
+        } finally { $z.Dispose() }
+    }
+    $upto = @{}; foreach ($k in $sent.Keys) { $upto[$k] = $sent[$k] }
+    $out = New-Object System.IO.MemoryStream
+    $zip = New-Object System.IO.Compression.ZipArchive($out, [System.IO.Compression.ZipArchiveMode]::Create, $true)
+    function Put($name, [byte[]]$b) {
+        $st = $zip.CreateEntry($name, [System.IO.Compression.CompressionLevel]::Optimal).Open()
+        try { $st.Write($b, 0, $b.Length) } finally { $st.Dispose() }
+    }
+    Put '[Content_Types].xml' $utf8.GetBytes('<?xml version="1.0" encoding="utf-8" ?><Types/>')
+    $k = 0
+    foreach ($sid in ($sess.Keys | Sort-Object)) {
+        $k++; $n = '{0:D3}' -f $k
+        if ($sess[$sid].ContainsKey('c')) { Put "raw/${n}_c.txt" $sess[$sid]['c'] }
+        if ($sess[$sid].ContainsKey('s')) { Put "raw/${n}_s.txt" $sess[$sid]['s'] }
+        Put "raw/${n}_m.xml" $sess[$sid]['m']
+        if ($msgs.ContainsKey($sid) -and $msgs[$sid].Count -gt 0) {
+            $w = New-Object System.IO.MemoryStream
+            $w.Write([byte[]](13, 10), 0, 2)
+            $ids = @($msgs[$sid].Keys | Sort-Object)
+            foreach ($id in $ids) { $b = $msgs[$sid][$id]; $w.Write($b, 0, $b.Length) }
+            Put "raw/${n}_w.txt" $w.ToArray()
+            $upto[$sid] = $ids[-1]
+        }
+    }
+    $zip.Dispose()
+    @{ Bytes = $out.ToArray(); Upto = $upto }
 }
 
 function Move-Sent($seg, [string]$sentDir) {
@@ -73,28 +162,23 @@ function Send-Capture([string]$cap) {
                 continue
             }
             $stats.LastBusy = [DateTime]::UtcNow
-            $inFlight = 0
-            foreach ($s in $todo) {
-                $data = [System.IO.File]::ReadAllBytes($s.Path)
-                $inFlight += $data.Length
-                if ($data.Length -ge 1MB) { Write-Host ("send_segments: {0} is {1:N1} MB" -f $s.Name, ($data.Length / 1MB)) }
-                $ms = New-Object System.IO.MemoryStream; $bw = New-Object System.IO.BinaryWriter($ms)
-                $bw.Write([uint64]$s.Seq); Write-Str $bw $capBytes; Write-Str $bw $utf8.GetBytes($s.Name); Write-Str $bw $data; $bw.Flush()
-                Send-Record $w 'Z' $ms.ToArray()
-                $stats.Bytes += $data.Length
-            }
+            if (-not $lastSent.ContainsKey($cap)) { $lastSent[$cap] = @{} }
+            $merged = Merge-Segments $todo $lastSent[$cap]
+            $data = $merged.Bytes
             $last = $todo[-1].Seq
-            $tcp.ReceiveTimeout = [int](30000 + 1000 * $inFlight / $MinRate)
+            $name = 'seg{0:D6}-{1:D6}.saz' -f $todo[0].Seq, $last
+            $ms = New-Object System.IO.MemoryStream; $bw = New-Object System.IO.BinaryWriter($ms)
+            $bw.Write([uint64]$last); Write-Str $bw $capBytes; Write-Str $bw $utf8.GetBytes($name); Write-Str $bw $data; $bw.Flush()
+            Send-Record $w 'Z' $ms.ToArray()
+            $stats.Bytes += $data.Length
+            $tcp.ReceiveTimeout = [int](30000 + 1000 * $data.Length / $MinRate)
             $t0 = [DateTime]::UtcNow
-            while ($acked -lt $last) {
-                $acked = Read-U64 $ns
-                foreach ($s in $todo) {
-                    if ($s.Seq -le $acked -and (Test-Path -LiteralPath $s.Path)) { Move-Sent $s $sentDir; $stats.Segments++ }
-                }
-            }
+            while ($acked -lt $last) { $acked = Read-U64 $ns }
+            $lastSent[$cap] = $merged.Upto               # the bridge has these: the next merge starts after them
+            foreach ($s in $todo) { Move-Sent $s $sentDir; $stats.Segments++ }
             $took = ([DateTime]::UtcNow - $t0).TotalSeconds
-            if ($inFlight -ge 1MB -or $took -ge 5) {
-                Write-Host ("send_segments: up to seq {0}: {1:N1} MB acked in {2:N1} s" -f $last, ($inFlight / 1MB), $took)
+            if ($data.Length -ge 1MB -or $took -ge 5) {
+                Write-Host ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, acked in {3:N1} s" -f $todo.Count, $last, ($data.Length / 1KB), $took)
             }
         }
     } finally {
