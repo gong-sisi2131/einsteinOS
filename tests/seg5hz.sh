@@ -10,6 +10,8 @@
 set -u
 cd "$(dirname "$0")/.."
 SPEED=${SPEED:-2}; WORK=${WORK:-60}; B=${B:-build}; PORT=${PORT:-8855}; TPORT=$((PORT + 1))
+python3 -c "import socket,sys; s=socket.socket(); s.bind(('127.0.0.1',$PORT)); s.close()" 2>/dev/null || {
+  echo "port $PORT is taken (a bridge left from an earlier run?): stop it first"; exit 2; }
 W=/tmp/seg5hz-fdds; rm -rf $W; mkdir -p $W/store $W/captures
 SAZ=${1:-$W/test.saz}; [ -f "$SAZ" ] || python3 tools/make_test_saz.py "$SAZ" --seconds ${SECONDS_:-40}
 CAP=fiddler-$(date +%Y%m%d-%H%M%S); ts() { date +%T.%3N; }
@@ -63,11 +65,14 @@ import json, sys
 from nnmj import events_of_saz, check
 want = [{k: v for k, v in e.items()} for e in events_of_saz(sys.argv[1])]
 got = [json.loads(l) for l in open(sys.argv[2])]
+ticks = [e.pop("tick", None) for e in got]          # the kernel's 5 Hz frame each event came in
 norm = lambda es: sorted(json.dumps(e, sort_keys=True, ensure_ascii=False) for e in es)
 same = norm(got) == norm(json.loads(json.dumps(want)))
-print(f"einsteinOS fiddlerwatch: {len(got)} events through DDS, {len(want)} decoded from the capture; "
-      f"same: {same}; replay check: {check(got) or 'PASS'}")
-sys.exit(0 if same and not check(got) else 1)
+ordered = all(a <= b for a, b in zip(ticks, ticks[1:]))
+print(f"einsteinOS fdds device: {len(got)} events through DDS in {len(set(ticks))} frames of the kernel's 5 Hz clock "
+      f"(ticks {min(ticks)}..{max(ticks)}), {len(want)} decoded from the capture; same: {same}; "
+      f"frames in order: {ordered}; replay check: {check(got) or 'PASS'}")
+sys.exit(0 if same and ordered and not check(got) else 1)
 PY
 fi
 exit $RC_
