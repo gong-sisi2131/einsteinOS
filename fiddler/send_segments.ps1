@@ -5,6 +5,14 @@
 # and goes on after it.  Same behaviour as tools/send_segments.py.  Windows PowerShell 5.1 or 7.
 #
 #   powershell -ExecutionPolicy Bypass -File send_segments.ps1 [-Root DIR] [-BridgeHost 192.168.70.214] [-Port 8855]
+#
+# -GitRepo DIR: instead of the tunnel, through GitHub.  DIR is a clone of a private repository
+# (gong-sisi2131/dds_einsteinOS); each time the pending segments are merged (as for the tunnel) into
+# one, written as DIR\<capture>\seg<last>.saz, committed and pushed; a push that went through is the
+# ack.  On linux1 tools/git_relay.py fetches them and hands them to the bridge.  12/17: PC2's tunnel
+# to linux1 carried 5 MB in more than 10 minutes; PC1 reaches GitHub through SSR at once.
+#
+#   powershell -ExecutionPolicy Bypass -File send_segments.ps1 -GitRepo C:\...\dds_einsteinOS [-GitBranch main]
 param(
     [string]$Root = "$env:USERPROFILE\Documents\Fiddler2\Captures\fdds",
     [string]$BridgeHost = "192.168.70.214",
@@ -12,8 +20,10 @@ param(
     [int]$Window = 500,        # pending segments merged into one at most
     [double]$Hold = 30,        # seconds an idle connection stays open
     [double]$UntilIdle = 0,    # > 0: exit after this many seconds with nothing to send (tests)
-    [double]$MinRate = 20000   # bytes/s the tunnel is taken to carry at worst: the wait for an ack is
+    [double]$MinRate = 20000,  # bytes/s the tunnel is taken to carry at worst: the wait for an ack is
                                # 30 s + what is in flight at this rate (an 8.5 MB segment: 7 minutes)
+    [string]$GitRepo = "",
+    [string]$GitBranch = "main"
 )
 $ErrorActionPreference = "Stop"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -186,7 +196,66 @@ function Send-Capture([string]$cap) {
     }
 }
 
+# through GitHub: merge what is pending, commit it as one file, push; pushed is acked
+function Invoke-Git([string[]]$a) {
+    $ErrorActionPreference = 'Continue'    # git speaks on stderr; only its exit code says it failed
+    $out = & git -C $GitRepo -c user.name=fdds -c user.email=fdds@localhost @a 2>&1
+    if ($LASTEXITCODE -ne 0) { throw ("git " + ($a -join ' ') + ": " + ($out | Out-String).Trim()) }
+}
+
+function Push-Capture([string]$cap) {
+    $capDir = Join-Path $Root $cap
+    $sentDir = Join-Path $capDir "sent"
+    New-Item -ItemType Directory -Force -Path $sentDir | Out-Null
+    $outDir = Join-Path $GitRepo $cap
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    while ($true) {
+        $todo = @(Get-Pending $capDir | Select-Object -First $Window)
+        if ($todo.Count -eq 0) { return }
+        $stats.LastBusy = [DateTime]::UtcNow
+        if (-not $lastSent.ContainsKey($cap)) { $lastSent[$cap] = @{} }
+        $merged = Merge-Segments $todo $lastSent[$cap]
+        $last = $todo[-1].Seq
+        $name = 'seg{0:D6}.saz' -f $last
+        [System.IO.File]::WriteAllBytes((Join-Path $outDir $name), $merged.Bytes)
+        $t0 = [DateTime]::UtcNow
+        Invoke-Git @('add', '--', "$cap/$name")
+        Invoke-Git @('commit', '-q', '--allow-empty', '-m', "$cap $name")   # empty: the same file again after a failed push
+        Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
+        $lastSent[$cap] = $merged.Upto
+        foreach ($s in $todo) { Move-Sent $s $sentDir; $stats.Segments++ }
+        $stats.Bytes += $merged.Bytes.Length
+        $took = ([DateTime]::UtcNow - $t0).TotalSeconds
+        if ($took -ge 5) {
+            Write-Host ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took)
+        }
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
+if ($GitRepo) {
+    Write-Host "send_segments: $Root -> $GitRepo (git push to its origin, branch $GitBranch)"
+    $idleSince = [DateTime]::UtcNow
+    while ($true) {
+        $busy = $false
+        foreach ($d in (Get-ChildItem -LiteralPath $Root -Directory | Sort-Object Name)) {
+            if (@(Get-Pending $d.FullName).Count -eq 0) { continue }
+            $busy = $true
+            try {
+                Push-Capture $d.Name
+            } catch {   # a push that failed: the commit stays, the next push carries it
+                $stats.Reconnects++
+                Write-Host "send_segments: $($d.Name): $($_.Exception.Message); again"
+                Start-Sleep -Seconds 1
+            }
+        }
+        if ($busy) { $idleSince = [DateTime]::UtcNow }
+        elseif ($UntilIdle -gt 0 -and ([DateTime]::UtcNow - $idleSince).TotalSeconds -gt $UntilIdle) { break }
+        Start-Sleep -Milliseconds 20
+    }
+    Write-Host ("send_segments: {0} segments pushed, {1:N1} MB, {2} failed pushes" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects)
+    exit 0
+}
 Write-Host "send_segments: $Root -> ${BridgeHost}:$Port"
 $idleSince = [DateTime]::UtcNow
 while ($true) {
