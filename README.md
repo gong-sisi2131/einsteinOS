@@ -10,8 +10,8 @@ ports); readers relink against moonds once it provides it.
     cmake -S . -B build -DCMAKE_PREFIX_PATH=<Fast-DDS install> && cmake --build build -j8
     export LD_LIBRARY_PATH=<Fast-DDS install>/lib FIDDLER_DDS_DOMAIN=42
     build/fiddler_bridge --port 8855 &
-    build/fiddler_recorder STORE &          # STORE/<capture>/sessions, STORE/<capture>/saz/*.saz
-    build/fiddler_analyzer OUT.jsonl &      # one decoded message per line
+    build/fiddler_recorder STORE &          # STORE/<capture>/sessions, STORE/<capture>/saz/*.saz; one per STORE (STORE.lock)
+    build/fiddler_analyzer OUT.jsonl &      # one decoded message per line; one per OUT (OUT.jsonl.lock)
     build/fiddler_recorder STORE --export CAPTURE OUT.saz
 
 Tests (tools/replay_saz.py plays Fiddler from a .saz):

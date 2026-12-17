@@ -28,6 +28,7 @@
 #include <fastdds/dds/subscriber/SampleInfo.hpp>
 
 #include "fiddler_dds/endpoint.hpp"
+#include "fiddler_dds/lock.hpp"
 #include "fiddler_dds/wire.hpp"
 
 using namespace fiddler_dds;
@@ -120,6 +121,7 @@ int main(int argc, char** argv) {
         if (a == "--state") state_path = argv[++i];
         else if (a == "--work-ms") work_ms = std::atof(argv[++i]);
     }
+    hold_lock_or_exit("analyzer", std::filesystem::weakly_canonical(std::filesystem::absolute(out_path)).string());   // OUT.jsonl.lock
     std::map<std::string, int32_t> state;   // "capture\tsid" -> last frame id whose message is done
     {
         std::ifstream f(state_path);

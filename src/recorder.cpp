@@ -29,6 +29,7 @@
 #include <fastdds/dds/subscriber/SampleInfo.hpp>
 
 #include "fiddler_dds/endpoint.hpp"
+#include "fiddler_dds/lock.hpp"
 #include "fiddler_dds/wire.hpp"
 #include "fiddler_dds/zip.hpp"
 
@@ -200,6 +201,10 @@ private:
 
 static int do_export(const fs::path& root, const std::string& cap, const std::string& out) {
     fs::path sdir = root / safe(cap) / "sessions";
+    if (!fs::is_directory(sdir)) {
+        std::fprintf(stderr, "export: no capture %s in %s\n", cap.c_str(), root.c_str());
+        return 1;
+    }
     std::set<int32_t> sids;
     for (auto& e : fs::directory_iterator(sdir)) {
         std::string n = e.path().filename().string();
@@ -237,6 +242,10 @@ int main(int argc, char** argv) {
         else if (a == "--fsync") fsync = true;
         else { std::fprintf(stderr, "recorder: unknown argument %s\n", a.c_str()); return 2; }
     }
+    fs::create_directories(root);
+    fs::path store_id = fs::weakly_canonical(fs::absolute(root));   // one name per directory: "s", "./s/", a link to it
+    if (!store_id.has_filename()) store_id = store_id.parent_path();
+    hold_lock_or_exit("recorder", store_id.string());   // STORE.lock, beside STORE
     Endpoint ep("fiddler_recorder");
     auto [r_session, r_ws] = ep.readers();
     eprosima::fastdds::dds::WaitSet waitset;

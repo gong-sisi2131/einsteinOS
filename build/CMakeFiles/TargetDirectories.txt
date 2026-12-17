@@ -1,0 +1,6 @@
+/tmp/fdpush/build/CMakeFiles/bench.dir
+/tmp/fdpush/build/CMakeFiles/fiddler_bridge.dir
+/tmp/fdpush/build/CMakeFiles/fiddler_recorder.dir
+/tmp/fdpush/build/CMakeFiles/fiddler_analyzer.dir
+/tmp/fdpush/build/CMakeFiles/edit_cache.dir
+/tmp/fdpush/build/CMakeFiles/rebuild_cache.dir
