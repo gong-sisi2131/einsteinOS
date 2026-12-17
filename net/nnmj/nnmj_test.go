@@ -150,7 +150,7 @@ func TestCheckFindsAHandThatDoesNotAddUp(t *testing.T) {
 	}
 }
 
-func TestFramesBeforeTheirSessionAreTheGamesByTheirEnvelopeAndFramesSentTwiceArePassedOver(t *testing.T) {
+func TestFramesBeforeTheirSessionWaitAndFramesSentTwiceArePassedOver(t *testing.T) {
 	recs := readTap(t)
 	var sessions, frames []any
 	for _, r := range recs {
@@ -219,10 +219,35 @@ func TestLinesOfTheReferenceHand(t *testing.T) {
 	}
 }
 
-func TestASocketWithoutTheEnvelopeIsNotTakenBeforeItsSession(t *testing.T) {
+func TestAFrameWaitsForItsSessionAndGoesOnTheMomentItComes(t *testing.T) {
+	recs := readTap(t)
+	var session *fiddler.Session
+	var frames []*fiddler.Frame
+	for _, r := range recs {
+		switch x := r.(type) {
+		case *fiddler.Session:
+			if session == nil {
+				session = x
+			}
+		case *fiddler.Frame:
+			if session != nil && x.SID == session.SID {
+				frames = append(frames, x)
+			}
+		}
+	}
 	tb := NewTable()
-	text := []byte{0x81, 0x06, '2', 'p', 'r', 'o', 'b', 'e'} // socket.io, as the chat widget's
-	if evs := tb.Feed(&fiddler.Frame{Capture: "c", SID: 15, ID: 1, Raw: text}); len(evs) != 0 || tb.game[conn{"c", 15}] {
-		t.Fatalf("a text socket taken for the game's: %v", evs)
+	n := 0
+	for _, f := range frames[:20] {
+		n += len(tb.Feed(f))
+	}
+	if n != 0 {
+		t.Fatalf("%d events before the socket's session", n)
+	}
+	got := len(tb.Feed(session)) // the session: the frames that waited go on at once
+	for _, f := range frames[20:] {
+		got += len(tb.Feed(f))
+	}
+	if got != len(golden(t)) {
+		t.Fatalf("%d events, %d expected", got, len(golden(t)))
 	}
 }

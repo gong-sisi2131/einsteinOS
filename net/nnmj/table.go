@@ -17,38 +17,56 @@ type conn struct {
 
 // Table follows the game sockets in a stream of fiddler records and gives each message of a hand
 // as an event, as soon as its frame comes.  A socket is the game's when its session's request line
-// names GameHost; until that session is on the topic — the bridge writes a session once Fiddler
-// has finished it, and Fiddler finishes a WebSocket's session when the socket closes (12/17: the
-// game socket's ClientDoneResponse is 12:35:32, three minutes after its handshake) — a socket whose
-// first binary message opens as the game's envelope is taken for the game's.  A session that comes
-// later and names another host stops it.  A frame sent twice is passed over.
+// names GameHost.  The bridge writes a WebSocket's session at its handshake (and again once Fiddler
+// finishes it at the close), so it comes with the socket's first frames; the two topics are not
+// ordered against each other, so a frame that comes before its session waits for it.  A frame sent
+// twice is passed over.
 type Table struct {
-	game   map[conn]bool // decided: the game's socket or not
-	byHost map[conn]bool // decided by its session (not by the envelope)
-	seen   map[conn]map[int32]bool
-	asm    map[conn]*fiddler.Assembler
-	Errors []error // messages that did not decode (the stream goes on)
+	game    map[conn]bool // known sessions: the game's socket or not
+	pending map[conn][]*fiddler.Frame
+	seen    map[conn]map[int32]bool
+	asm     map[conn]*fiddler.Assembler
+	Errors  []error // messages that did not decode (the stream goes on)
 }
 
 func NewTable() *Table {
-	return &Table{game: map[conn]bool{}, byHost: map[conn]bool{}, seen: map[conn]map[int32]bool{},
+	return &Table{game: map[conn]bool{}, pending: map[conn][]*fiddler.Frame{}, seen: map[conn]map[int32]bool{},
 		asm: map[conn]*fiddler.Assembler{}}
 }
+
+// MaxPending bounds the frames kept for a socket whose session has not come.
+const MaxPending = 100000
 
 // Feed takes one record (*fiddler.Session or *fiddler.Frame) and returns the events it completes.
 func (t *Table) Feed(rec any) []Event {
 	switch r := rec.(type) {
 	case *fiddler.Session:
 		c := conn{r.Capture, r.SID}
+		if _, known := t.game[c]; known {
+			return nil // the same session again (finished, or sent twice)
+		}
 		line, _, _ := bytes.Cut(r.Request, []byte("\r\n"))
 		t.game[c] = r.WebSocket && bytes.Contains(line, GameHost)
-		t.byHost[c] = true
+		var out []Event
+		if t.game[c] {
+			for _, f := range t.pending[c] {
+				out = append(out, t.frame(c, f)...)
+			}
+		}
+		delete(t.pending, c)
+		return out
 	case *fiddler.Frame:
 		c := conn{r.Capture, r.SID}
-		if g, known := t.game[c]; known && !g {
+		g, known := t.game[c]
+		if !known {
+			if len(t.pending[c]) < MaxPending {
+				t.pending[c] = append(t.pending[c], r)
+			}
 			return nil
 		}
-		return t.frame(c, r)
+		if g {
+			return t.frame(c, r)
+		}
 	}
 	return nil
 }
@@ -76,19 +94,10 @@ func (t *Table) frame(c conn, f *fiddler.Frame) []Event {
 		t.Errors = append(t.Errors, fmt.Errorf("sid %d id %d: %w", f.SID, f.ID, err))
 		return nil
 	}
-	if !ok || (op != 1 && op != 2) {
+	if !ok || op != 2 {
 		return nil
 	}
 	env, err := Open(msg)
-	if _, known := t.game[c]; !known { // no session yet: the first data message decides
-		t.game[c] = op == 2 && err == nil && env.Flags&0x40 != 0
-		if !t.game[c] {
-			return nil
-		}
-	}
-	if op != 2 {
-		return nil
-	}
 	if err != nil {
 		t.Errors = append(t.Errors, fmt.Errorf("sid %d id %d: %w", f.SID, f.ID, err))
 		return nil
