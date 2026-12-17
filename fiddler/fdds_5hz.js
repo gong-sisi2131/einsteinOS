@@ -11,7 +11,9 @@
 //   1. inside "class Handlers", paste everything below the line;
 //   2. in the OnBoot() that CustomRules.js already has, add one line:   FddsStart();
 //      (no OnBoot? paste:  static function OnBoot() { FddsStart(); } )
-//   3. save, then restart Fiddler.  The Log tab says "fdds: sealing ... at 5 Hz".
+//   3. save, then restart Fiddler (OnBoot runs only when Fiddler starts, so saving the rules again
+//      mid-run does not start a second timer).  The Log tab says "fdds: sealing ... at 5 Hz".
+// fiddler/CustomRules.js is the stock rules file with all of this already in it.
 // Members of Fiddler this uses that I could not run here: Utilities.WriteSessionArchive,
 // Session.bHasWebSocketMessages, Session.__oTunnel (IngressByteCount / EgressByteCount).  If the
 // Log tab shows "fdds: tick failed", send me that line.
@@ -56,7 +58,8 @@
                 if (fddsSaved[all[i].id] != m) { pick.Add(all[i]); marks.Add(m); }
             }
             if (pick.Count > 0) {
-                var arr: Session[] = pick.ToArray(Session);
+                var arr: Session[] = new Session[pick.Count];
+                for (var j: int = 0; j < pick.Count; j++) arr[j] = Session(pick[j]);
                 var name: String = System.IO.Path.Combine(fddsDir, "seg" + (fddsSeg + 1).ToString("000000") + ".saz");
                 if (Utilities.WriteSessionArchive(name + ".tmp", arr, null, false)) {
                     System.IO.File.Move(name + ".tmp", name);
