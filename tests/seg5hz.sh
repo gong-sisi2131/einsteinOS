@@ -6,6 +6,7 @@
 #
 #   tests/seg5hz.sh [ORIGINAL.saz]      no argument: a synthetic capture (tools/make_test_saz.py)
 #   FULL=1 tests/seg5hz.sh              every session in every segment ("save all" at 5 Hz)
+#   TRATE=8000 tests/seg5hz.sh          a tunnel of 8 kB/s each way (12/17 PC2: 0.3 MB in 38 s)
 #   SENDER=ps1 tests/seg5hz.sh          PC1's fiddler/send_segments.ps1 instead of the Python sender
 #   KEEP='^dif\d*\.jiaxiangxm\.com$' WATCH=... tests/seg5hz.sh CAPTURE.saz
 #                                       Fiddler seals only the game's socket (fdds_5hz.js fddsKeep):
@@ -21,7 +22,7 @@ CAP=fiddler-$(date +%Y%m%d-%H%M%S); ts() { date +%T.%3N; }
 WANT=$(cd tools && python3 count_ws.py "$SAZ")
 $B/fiddler_bridge --port $PORT 2>$W/bridge.log & BR=$!
 $B/fiddler_recorder $W/store --seg-sessions 200 2>$W/recorder1.log & RC=$!
-python3 tools/tunnel.py $TPORT $PORT & TU=$!
+python3 tools/tunnel.py $TPORT $PORT ${TRATE:-} & TU=$!
 sleep 1.5
 echo "$(ts) fiddler starts sealing a segment every 200 ms (speed ${SPEED}x)"
 python3 tools/fiddler_5hz.py "$SAZ" $W/captures/$CAP --speed $SPEED ${FULL:+--full} ${KEEP:+--keep "$KEEP"} >$W/fiddler.log 2>&1 & FD=$!
@@ -37,13 +38,13 @@ if [ -n "${WATCH:-}" ]; then   # einsteinOS's reader (cmd/fiddlerwatch) through 
 fi
 $B/fiddler_analyzer $W/an.jsonl --work-ms $WORK 2>$W/analyzer1.log & AN=$!
 sleep 2; echo "$(ts) tunnel dropped (kill -9)"; kill -9 $TU; sleep 2
-python3 tools/tunnel.py $TPORT $PORT & TU=$!; echo "$(ts) tunnel up again"
+python3 tools/tunnel.py $TPORT $PORT ${TRATE:-} & TU=$!; echo "$(ts) tunnel up again"
 sleep 2; echo "$(ts) kill -9 recorder ($(ls $W/store/$CAP/sessions 2>/dev/null | grep -c _m.xml) sessions stored)"; kill -9 $RC
 sleep 1; $B/fiddler_recorder $W/store --seg-sessions 200 2>$W/recorder2.log & RC=$!; echo "$(ts) recorder starts again"
 sleep 2; echo "$(ts) kill -9 analyzer ($(wc -l < $W/an.jsonl) messages done)"; kill -9 $AN
 sleep 1; $B/fiddler_analyzer $W/an.jsonl --work-ms $WORK 2>$W/analyzer2.log & AN=$!; echo "$(ts) analyzer starts again"
 sleep 2; echo "$(ts) tunnel dropped again"; kill -9 $TU; sleep 3
-python3 tools/tunnel.py $TPORT $PORT & TU=$!; echo "$(ts) tunnel up again"
+python3 tools/tunnel.py $TPORT $PORT ${TRATE:-} & TU=$!; echo "$(ts) tunnel up again"
 wait $FD; echo "$(ts) $(tail -1 $W/fiddler.log); $(ls $W/captures/$CAP/*.saz 2>/dev/null | wc -l) still waiting to be sent"
 wait $SD; echo "$(ts) $(tail -1 $W/send.log)"
 echo "$(ts) the analyzer has $(wc -l < $W/an.jsonl) of $WANT messages at that moment"
