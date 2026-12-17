@@ -117,6 +117,15 @@ func RoleSearchesOnly(role string) bool {
 	return role == "ref_discover" || role == "eval_discover"
 }
 
+// RoleRunsInSandbox: the conversations whose commands are all their sandbox's but `einsteinos …` —
+// the fdds conversations (spawn_judge_fdds: a hand's review, a shadow decision), which read the
+// capture PC1 pushed to its own repository in their sandbox. Nothing else of them runs on this
+// machine and no twin of what they clone is made here: linux1 reaches GitHub through the
+// country's lines alone, and the capture is the conversation's to fetch, not this machine's.
+func RoleRunsInSandbox(role string) bool {
+	return role == "spawn_judge_fdds"
+}
+
 // RoleWritesCode: the conversations the shell is for — the ones whose work is code (a dev
 // unit, its fix, the legacy dev step, a spawned work conversation) or theory (a theory
 // conversation, a proof repair). The others give a judgement or a list.

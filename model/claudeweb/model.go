@@ -87,7 +87,7 @@ const localExecFactsFmt = `[THIS MACHINE] every tool call is mirrored and run on
 // the evaluation's search a07300a2 tried pr_setup and sync_repo, looked for their socket, a
 // fifo and open ports, and went on to treat the machine as one it was to build on.
 func localFactsFor(role string) string {
-	if kernel.RoleAnswersInText(role) || kernel.RoleSearchesOnly(role) || kernel.RoleReadsItsFiles(role) {
+	if kernel.RoleAnswersInText(role) || kernel.RoleSearchesOnly(role) || kernel.RoleReadsItsFiles(role) || kernel.RoleRunsInSandbox(role) {
 		return ""
 	}
 	return localExecPrefix
@@ -443,6 +443,18 @@ func (m *Model) shadowExecute(convID, toolName, inputJSON string) string {
 }
 
 func (m *Model) shadowExecuteRaw(convID, toolName, inputJSON string) string {
+	// an fdds conversation's commands are its sandbox's, `einsteinos …` aside: its answer reaches
+	// the kernel, and nothing else of it runs here — not the clone of the capture's repository,
+	// not its twin, not the reading of the segments (kernel.RoleRunsInSandbox)
+	if r := convRole(convID); kernel.RoleRunsInSandbox(r) {
+		if cmd, ok := kernel.EinsteinCommandFrom(toolName, inputJSON); ok {
+			out := kernel.HandleEinsteinCommand(convID, cmd)
+			log.Printf("[kernel-cmd] %s: %s → %s", truncate(convID, 8), truncateCmd(cmd, 100), truncate(out, 160))
+			return out
+		}
+		log.Printf(sandboxNotRunHereFmt, r)
+		return ""
+	}
 	// a conversation whose answer is text or the web's results has nothing run here — not a
 	// command, not a write, not the twin of a clone made with the kernel's credentials:
 	// 11/21 06:37:42 the evaluation's search a07300a2 had zeng-bin3123/baloon cloned into
@@ -497,6 +509,9 @@ func (m *Model) shadowExecuteRaw(convID, toolName, inputJSON string) string {
 	}
 	return out
 }
+
+// sandboxNotRunHereFmt: %[1]s the role whose commands are its sandbox's.
+const sandboxNotRunHereFmt = "[shadow] not run here: role=%[1]s fetches and reads in its sandbox (the sandbox's result stands)"
 
 // searchNotRunHereFmt: %[1]s the role whose tool call is not run on this machine.
 const searchNotRunHereFmt = "[shadow] not run here: role=%[1]s answers with text or the web's results (the sandbox's result stands)"
