@@ -1,0 +1,73 @@
+// fiddler_dds, PC1: every 200 ms (5 Hz) Fiddler seals one segment, Captures\fdds\<capture>\segNNNNNN.saz,
+// and clears nothing, so a WebSocket is never cut.  A segment holds
+//   - every session new since the last segment, or whose state changed (an in-flight one as it
+//     stands; the bridge writes a session to DDS only once it is finished)
+//   - every WebSocket that moved since the last segment, with all its messages so far
+// A tick with nothing new writes nothing.  Each segment is written to a .tmp name and renamed, so
+// send_segments.ps1 never picks up half a file.  What it saves is what tools/fiddler_5hz.py plays
+// in tests/seg5hz.sh.
+//
+// Rules > Customize Rules (CustomRules.js):
+//   1. inside "class Handlers", paste everything below the line;
+//   2. in the OnBoot() that CustomRules.js already has, add one line:   FddsStart();
+//      (no OnBoot? paste:  static function OnBoot() { FddsStart(); } )
+//   3. save, then restart Fiddler.  The Log tab says "fdds: sealing ... at 5 Hz".
+// Members of Fiddler this uses that I could not run here: Utilities.WriteSessionArchive,
+// Session.bHasWebSocketMessages, Session.__oTunnel (IngressByteCount / EgressByteCount).  If the
+// Log tab shows "fdds: tick failed", send me that line.
+// ------------------------------------------------------------------------------------------------
+    static var fddsDir: String = null;
+    static var fddsSeg: int = 0;
+    static var fddsSaved: System.Collections.Hashtable = new System.Collections.Hashtable();  // id -> what it was when saved
+    static var fddsTimer: System.Timers.Timer = null;
+    static var fddsErrors: int = 0;
+
+    static function FddsStart() {
+        var cap: String = "fiddler-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        fddsDir = System.IO.Path.Combine(CONFIG.GetPath("Captures"), "fdds\\" + cap);
+        System.IO.Directory.CreateDirectory(fddsDir);
+        fddsTimer = new System.Timers.Timer(200);
+        fddsTimer.AutoReset = false;                 // the next tick is armed when this one is done
+        fddsTimer.add_Elapsed(FddsTick);
+        fddsTimer.Start();
+        FiddlerApplication.Log.LogString("fdds: sealing " + fddsDir + "\\segNNNNNN.saz at 5 Hz");
+    }
+
+    static function FddsMark(s: Session): String {
+        var m: String = s.state.ToString();
+        if (s.bHasWebSocketMessages) {
+            try {
+                var t = s.__oTunnel;
+                m += "|" + (t == null ? "closed" : (t.IngressByteCount + t.EgressByteCount).ToString());
+            } catch (e) {
+                m += "|" + DateTime.Now.Ticks;      // cannot tell whether it moved: take it every tick
+            }
+        }
+        return m;
+    }
+
+    static function FddsTick(sender: Object, e: System.Timers.ElapsedEventArgs) {
+        try {
+            var all: Session[] = FiddlerApplication.UI.GetAllSessions();
+            var pick = new System.Collections.ArrayList();
+            var marks = new System.Collections.ArrayList();
+            for (var i: int = 0; i < all.Length; i++) {
+                var m: String = FddsMark(all[i]);
+                if (fddsSaved[all[i].id] != m) { pick.Add(all[i]); marks.Add(m); }
+            }
+            if (pick.Count > 0) {
+                var arr: Session[] = pick.ToArray(Session);
+                var name: String = System.IO.Path.Combine(fddsDir, "seg" + (fddsSeg + 1).ToString("000000") + ".saz");
+                if (Utilities.WriteSessionArchive(name + ".tmp", arr, null, false)) {
+                    System.IO.File.Move(name + ".tmp", name);
+                    fddsSeg++;
+                    for (var k: int = 0; k < arr.Length; k++) fddsSaved[arr[k].id] = marks[k];
+                    if (fddsSeg % 300 == 0) FiddlerApplication.Log.LogString("fdds: " + fddsSeg + " segments sealed");
+                }
+            }
+        } catch (ex) {
+            if (fddsErrors++ < 20) FiddlerApplication.Log.LogString("fdds: tick failed: " + ex);   // nothing marked: the next tick takes it again
+        } finally {
+            fddsTimer.Start();
+        }
+    }

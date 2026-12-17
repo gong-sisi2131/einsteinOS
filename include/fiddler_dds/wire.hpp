@@ -5,6 +5,9 @@
 //   kind 'H' = str sender                       first record of a connection: who is sending
 //   kind 'S' = u64 seq, str capture, i32 sid, u8 websocket, bytes request(_c), bytes response(_s), bytes meta(_m)
 //   kind 'W' = u64 seq, str capture, i32 sid, i32 id, u8 outbound, u32 n, n x (str name, str value), bytes raw frame
+//   kind 'Z' = u64 seq, str capture, str name, bytes saz      one sealed .saz segment as Fiddler wrote it
+//              (5 Hz, nothing cleared): sessions new or changed since the last one, each open WebSocket
+//              as it stands.  Segments overlap; the bridge passes over what it already wrote.
 //   str / bytes = u32 length, then that many bytes (UTF-8 for str)
 //
 // bridge -> sender: u64, the highest seq of this sender that is written to DDS -- once in answer
@@ -60,7 +63,11 @@ private:
 struct Hello {
     std::string sender;
 };
-using Record = std::variant<Hello, HttpSession, WsMessage>;
+struct SazSegment {
+    std::string capture, name;
+    Bytes saz;
+};
+using Record = std::variant<Hello, HttpSession, WsMessage, SazSegment>;
 
 // seq: the record's sequence number ('S' and 'W'; 0 for 'H')
 inline Record parse_record(const uint8_t* p, size_t n, uint64_t& seq) {
@@ -72,7 +79,15 @@ inline Record parse_record(const uint8_t* p, size_t n, uint64_t& seq) {
         if (!r.done()) throw std::runtime_error("hello record has bytes past its fields");
         return h;
     }
-    if (kind == 'S' || kind == 'W') seq = r.u64();
+    if (kind == 'S' || kind == 'W' || kind == 'Z') seq = r.u64();
+    if (kind == 'Z') {
+        SazSegment z;
+        z.capture = r.str();
+        z.name = r.str();
+        z.saz = r.bytes();
+        if (!r.done()) throw std::runtime_error("segment record has bytes past its fields");
+        return z;
+    }
     if (kind == 'S') {
         HttpSession s;
         s.capture = r.str();
@@ -121,6 +136,7 @@ struct WsEntry {
     int32_t id;
     bool outbound;
     Bytes raw;
+    std::vector<std::pair<std::string, std::string>> headers;   // after the -Length line, in order
 };
 
 // the ids (and frames) already in a _w.txt; throws on a file that is not whole
@@ -136,12 +152,21 @@ inline std::vector<WsEntry> parse_ws_file(const std::string& d) {
         bool out_ = head.rfind("Request-Length: ", 0) == 0;
         if (!out_ && head.rfind("Response-Length: ", 0) != 0) throw std::runtime_error("_w.txt: unknown message kind");
         size_t len = std::stoul(head.substr(head.find(": ") + 2));
-        int32_t id = 0;
-        size_t p = head.find("\r\nID: ");
-        if (p != std::string::npos) id = std::stoi(head.substr(p + 6));
+        int32_t id = int32_t(out.size()) + 1;
+        std::vector<std::pair<std::string, std::string>> hs;
+        size_t q = head.find("\r\n");
+        while (q != std::string::npos) {
+            size_t e = head.find("\r\n", q + 2);
+            std::string line = head.substr(q + 2, e == std::string::npos ? std::string::npos : e - q - 2);
+            size_t c = line.find(": ");
+            if (c == std::string::npos) throw std::runtime_error("_w.txt: a header without ': '");
+            hs.emplace_back(line.substr(0, c), line.substr(c + 2));
+            if (hs.back().first == "ID") id = std::stoi(hs.back().second);
+            q = e;
+        }
         i = end + 4;
         if (i + len + 2 > d.size() || d.compare(i + len, 2, "\r\n")) throw std::runtime_error("_w.txt: message cut short");
-        out.push_back({id, out_, Bytes(d.begin() + i, d.begin() + i + len)});
+        out.push_back({id, out_, Bytes(d.begin() + i, d.begin() + i + len), std::move(hs)});
         i += len + 2;
     }
     return out;

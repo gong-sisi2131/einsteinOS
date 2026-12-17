@@ -1,0 +1,54 @@
+#!/bin/bash
+# Fiddler saving a sealed .saz segment at 5 Hz without clearing (tools/fiddler_5hz.py plays what
+# fiddler/fdds_5hz.js does), the sender pushing each through a tunnel that drops twice, the bridge
+# writing only what is new to DDS; the analyzer late and slow; recorder and analyzer each kill -9'd
+# once.  Checked against the original .saz: every session byte for byte, every message once.
+#
+#   tests/seg5hz.sh [ORIGINAL.saz]      no argument: a synthetic capture (tools/make_test_saz.py)
+#   FULL=1 tests/seg5hz.sh              every session in every segment ("save all" at 5 Hz)
+#   SENDER=ps1 tests/seg5hz.sh          PC1's fiddler/send_segments.ps1 instead of the Python sender
+set -u
+cd "$(dirname "$0")/.."
+SPEED=${SPEED:-2}; WORK=${WORK:-60}; B=${B:-build}; PORT=${PORT:-8855}; TPORT=$((PORT + 1))
+W=/tmp/seg5hz-fdds; rm -rf $W; mkdir -p $W/store $W/captures
+SAZ=${1:-$W/test.saz}; [ -f "$SAZ" ] || python3 tools/make_test_saz.py "$SAZ" --seconds ${SECONDS_:-40}
+CAP=fiddler-$(date +%Y%m%d-%H%M%S); ts() { date +%T.%3N; }
+WANT=$(cd tools && python3 -c "
+from saz import read_saz; from wsproto import Assembler, decode_frame
+n=0
+for s in read_saz('$SAZ'):
+    a=Assembler()
+    for m in s.ws: n += a.feed(m.outbound, decode_frame(m.raw)) is not None
+print(n)")
+$B/fiddler_bridge --port $PORT 2>$W/bridge.log & BR=$!
+$B/fiddler_recorder $W/store --seg-sessions 200 2>$W/recorder1.log & RC=$!
+python3 tools/tunnel.py $TPORT $PORT & TU=$!
+sleep 1.5
+echo "$(ts) fiddler starts sealing a segment every 200 ms (speed ${SPEED}x)"
+python3 tools/fiddler_5hz.py "$SAZ" $W/captures/$CAP --speed $SPEED ${FULL:+--full} >$W/fiddler.log 2>&1 & FD=$!
+if [ "${SENDER:-py}" = ps1 ]; then   # PC1's own sender, under PowerShell
+  ${PWSH:-pwsh} -NoLogo -NoProfile -File fiddler/send_segments.ps1 -Root $W/captures -BridgeHost 127.0.0.1 -Port $TPORT -UntilIdle 3 -Hold 2 >$W/send.log 2>&1 & SD=$!
+else
+  python3 tools/send_segments.py $W/captures --port $TPORT --until-idle 3 --hold 2 >$W/send.log 2>&1 & SD=$!
+fi
+sleep 2; echo "$(ts) analyzer starts late, ${WORK} ms per message"
+$B/fiddler_analyzer $W/an.jsonl --work-ms $WORK 2>$W/analyzer1.log & AN=$!
+sleep 2; echo "$(ts) tunnel dropped (kill -9)"; kill -9 $TU; sleep 2
+python3 tools/tunnel.py $TPORT $PORT & TU=$!; echo "$(ts) tunnel up again"
+sleep 2; echo "$(ts) kill -9 recorder ($(ls $W/store/$CAP/sessions 2>/dev/null | grep -c _m.xml) sessions stored)"; kill -9 $RC
+sleep 1; $B/fiddler_recorder $W/store --seg-sessions 200 2>$W/recorder2.log & RC=$!; echo "$(ts) recorder starts again"
+sleep 2; echo "$(ts) kill -9 analyzer ($(wc -l < $W/an.jsonl) messages done)"; kill -9 $AN
+sleep 1; $B/fiddler_analyzer $W/an.jsonl --work-ms $WORK 2>$W/analyzer2.log & AN=$!; echo "$(ts) analyzer starts again"
+sleep 2; echo "$(ts) tunnel dropped again"; kill -9 $TU; sleep 3
+python3 tools/tunnel.py $TPORT $PORT & TU=$!; echo "$(ts) tunnel up again"
+wait $FD; echo "$(ts) $(tail -1 $W/fiddler.log); $(ls $W/captures/$CAP/*.saz 2>/dev/null | wc -l) still waiting to be sent"
+wait $SD; echo "$(ts) $(tail -1 $W/send.log)"
+echo "$(ts) the analyzer has $(wc -l < $W/an.jsonl) of $WANT messages at that moment"
+for i in $(seq 1 1500); do [ "$(wc -l < $W/an.jsonl)" -ge "$WANT" ] && break; sleep 0.2; done
+echo "$(ts) analyzer caught up: $(wc -l < $W/an.jsonl) lines"
+kill $AN $RC; wait $AN $RC 2>/dev/null; kill $BR $TU; wait $BR 2>/dev/null
+$B/fiddler_recorder $W/store --export "$CAP" $W/export.saz
+echo "--- segments: $(ls $W/captures/$CAP/sent | wc -l) sent, $(du -sh $W/captures/$CAP/sent | cut -f1) on PC1's disk"
+echo "--- logs"; tail -n 1 $W/bridge.log; grep -E "resuming|passed over;|took" $W/bridge.log | head -6
+for f in recorder1 recorder2 analyzer1 analyzer2; do tail -n 1 $W/$f.log; done
+echo "--- check"; cd tools && python3 check_e2e.py "$SAZ" $W/store "$CAP" $W/an.jsonl $W/export.saz

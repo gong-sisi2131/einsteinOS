@@ -1,5 +1,13 @@
 // fiddler_bridge: Fiddler -> DDS.  Listens on 127.0.0.1:PORT for Fiddler's records (wire.hpp)
 // and writes each to fiddler/session or fiddler/ws, acking each sender's seq as it is written.
+//
+// A 'Z' record is a whole sealed .saz segment (Fiddler saving at 5 Hz without clearing).  Segments
+// overlap, so the bridge keeps, per capture, which sessions and which WebSocket message ids it
+// has written, and writes only what is new:
+//   a session        once, when its _m.xml says it is finished (ClientDoneResponse set); until
+//                    then it is still in flight and a later segment brings it again
+//   a WebSocket      every message whose ID it has not written yet, in ID order
+// The segment is acked only after all of it is written.
 // A sender that connects again (a tunnel broke) is told where to resume; a record sent twice is
 // passed over by seq.  It stays up when Fiddler disconnects or restarts: its writers hold the
 // history that readers starting late are sent.
@@ -20,7 +28,11 @@
 #include <string>
 #include <thread>
 
+#include <regex>
+#include <set>
+
 #include "fiddler_dds/endpoint.hpp"
+#include "fiddler_dds/unzip.hpp"
 #include "fiddler_dds/wire.hpp"
 
 using namespace fiddler_dds;
@@ -33,17 +45,107 @@ struct Stats {
     std::mutex mu;
     std::map<std::string, uint64_t> last_seq;   // sender -> highest seq written
     long sessions = 0, ws = 0, bad = 0, write_failed = 0, resent = 0;
+    long segments = 0, in_flight = 0;           // in_flight: in the last segment, not finished yet
     double bytes = 0, write_total = 0, write_max = 0;
     void print(const char* when) {
         std::lock_guard<std::mutex> l(mu);
         long n = sessions + ws;
         std::fprintf(stderr,
-                     "bridge: %s: %ld sessions, %ld ws messages, %ld sent again and passed over, %ld bad records, "
+                     "bridge: %s: %ld sessions, %ld ws messages (%ld saz segments, %ld sessions still in flight), "
+                     "%ld sent again and passed over, %ld bad records, "
                      "%ld writes failed, %.1f MB in; write() avg %.2f ms, max %.1f ms\n",
-                     when, sessions, ws, resent, bad, write_failed, bytes / 1e6, n ? write_total / n * 1000 : 0.0,
-                     write_max * 1000);
+                     when, sessions, ws, segments, in_flight, resent, bad, write_failed, bytes / 1e6,
+                     n ? write_total / n * 1000 : 0.0, write_max * 1000);
     }
 };
+
+// what of each capture is already on DDS (the segments overlap)
+struct Written {
+    std::set<int32_t> sessions;
+    std::map<int32_t, std::set<int32_t>> ws;   // sid -> message ids
+};
+static std::mutex g_ingest_mu;
+static std::map<std::string, Written> g_written;
+
+static bool finished(const std::string& meta) {
+    static const std::regex done("ClientDoneResponse=\"([^\"]*)\"");
+    std::smatch m;
+    return std::regex_search(meta, m, done) && m[1].str().rfind("0001-01-01", 0) != 0;
+}
+static Bytes bytes_of(const std::string& s) { return Bytes(s.begin(), s.end()); }
+
+// one segment -> samples; false when a write failed (the segment is not acked and comes again)
+static bool ingest(const SazSegment& z, Stats& st, fiddler_dds::dds::DataWriter* w_session, fiddler_dds::dds::DataWriter* w_ws) {
+    auto files = unzip(z.saz);                       // throws on a segment that is not whole
+    static const std::regex entry("^raw/0*(\\d+)_([csmw])\\.(txt|xml)$");
+    struct Parts { const std::string *c = nullptr, *s = nullptr, *m = nullptr, *w = nullptr; };
+    std::map<int32_t, Parts> by_sid;
+    for (auto& [name, data] : files) {
+        std::smatch m;
+        if (!std::regex_match(name, m, entry)) continue;
+        Parts& p = by_sid[std::stoi(m[1].str())];
+        char k = m[2].str()[0];
+        (k == 'c' ? p.c : k == 's' ? p.s : k == 'm' ? p.m : p.w) = &data;
+    }
+    std::lock_guard<std::mutex> lk(g_ingest_mu);
+    Written& done = g_written[z.capture];
+    long n_s = 0, n_w = 0, flight = 0;
+    double wt = 0, wmax = 0;
+    bool ok = true;
+    auto timed = [&](auto&& f) {
+        auto t = clk::now();
+        bool r = f();
+        double dt = std::chrono::duration<double>(clk::now() - t).count();
+        wt += dt;
+        if (dt > wmax) wmax = dt;
+        return r;
+    };
+    for (auto& [sid, p] : by_sid) {
+        if (!done.sessions.count(sid)) {
+            if (p.c && p.s && p.m && finished(*p.m)) {
+                HttpSession s;
+                s.capture = z.capture;
+                s.sid = sid;
+                s.request = bytes_of(*p.c);
+                s.response = bytes_of(*p.s);
+                s.meta = bytes_of(*p.m);
+                s.websocket = p.w != nullptr || p.s->rfind("HTTP/1.1 101", 0) == 0;
+                if (!timed([&] { return w_session->write(&s); })) { ok = false; break; }
+                done.sessions.insert(sid);
+                ++n_s;
+            } else {
+                ++flight;
+            }
+        }
+        if (p.w) {
+            auto& ids = done.ws[sid];
+            for (auto& e : parse_ws_file(*p.w)) {           // in the file's order: ID order
+                if (ids.count(e.id)) continue;
+                WsMessage m;
+                m.capture = z.capture;
+                m.sid = sid;
+                m.id = e.id;
+                m.outbound = e.outbound;
+                for (auto& [k, v] : e.headers) { m.header_names.push_back(k); m.header_values.push_back(v); }
+                m.raw = e.raw;
+                if (!timed([&] { return w_ws->write(&m); })) { ok = false; break; }
+                ids.insert(e.id);
+                ++n_w;
+            }
+            if (!ok) break;
+        }
+    }
+    std::lock_guard<std::mutex> l(st.mu);
+    st.sessions += n_s;
+    st.ws += n_w;
+    st.segments += 1;
+    st.in_flight = flight;
+    st.write_total += wt;
+    if (wmax > st.write_max) st.write_max = wmax;
+    if (wmax > 0.1) std::fprintf(stderr, "bridge: a write() took %.0f ms\n", wmax * 1000);
+    st.write_failed += !ok;
+    return ok;
+}
 
 static bool send_u64(int fd, uint64_t v) {
     uint8_t b[8];
@@ -141,6 +243,30 @@ int main(int argc, char** argv) {
                         if (!send_u64(fd, a)) break;
                         continue;
                     }
+                }
+                if (auto* z = std::get_if<SazSegment>(&r)) {
+                    bool ok;
+                    try {
+                        ok = ingest(*z, st, w_session, w_ws);
+                    } catch (const std::exception& e) {   // not a whole zip, or a damaged _w.txt
+                        std::lock_guard<std::mutex> l(st.mu);
+                        ++st.bad;
+                        std::fprintf(stderr, "bridge: segment %s seq %llu: %s; passed over\n", z->name.c_str(),
+                                     (unsigned long long)seq, e.what());
+                        ok = true;     // a later segment carries the same sessions again
+                    }
+                    {
+                        std::lock_guard<std::mutex> l(st.mu);
+                        st.bytes += 4 + n;
+                        if (ok) st.last_seq[sender] = seq;
+                    }
+                    if (!ok) {
+                        std::fprintf(stderr, "bridge: write() failed in segment seq %llu, dropping the connection: the sender resends it\n",
+                                     (unsigned long long)seq);
+                        break;
+                    }
+                    if (!send_u64(fd, seq)) break;
+                    continue;
                 }
                 auto t = clk::now();
                 bool ok = std::holds_alternative<HttpSession>(r) ? w_session->write(&std::get<HttpSession>(r))

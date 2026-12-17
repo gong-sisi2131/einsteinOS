@@ -14,7 +14,19 @@ ports); readers relink against moonds once it provides it.
     build/fiddler_analyzer OUT.jsonl &      # one decoded message per line; one per OUT (OUT.jsonl.lock)
     build/fiddler_recorder STORE --export CAPTURE OUT.saz
 
+Fiddler side, saving at 5 Hz without clearing (what runs on PC1):
+
+    fiddler/fdds_5hz.js          FiddlerScript: every 200 ms seals Captures\fdds\<capture>\segNNNNNN.saz
+                                 (sessions new or changed since the last one, each moving WebSocket whole)
+    fiddler/send_segments.ps1    sends each sealed segment as a 'Z' record, acked, resumed after a drop,
+                                 then moves it to sent\
+    fiddler_bridge               unzips each segment; writes a session once it is finished, and only
+                                 the WebSocket message IDs it has not written yet
+
 Tests (tools/replay_saz.py plays Fiddler from a .saz):
+  tests/seg5hz.sh  5 Hz segments (tools/fiddler_5hz.py) through a tunnel that drops twice; analyzer
+                   late and slow; recorder and analyzer killed -9.  SENDER=ps1: PC1's PowerShell
+                   sender.  FULL=1: every session in every segment.  No argument: a synthetic capture
   tests/stall.sh   late reader gets history; a reader killed -9 does not hold the writer
   tests/e2e.sh     slow, late analyzer; recorder and analyzer each killed -9 mid-capture
   tests/tunnel.sh  the link to the bridge dropped twice mid-capture
