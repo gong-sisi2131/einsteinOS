@@ -23,6 +23,14 @@
     static var fddsSaved: System.Collections.Hashtable = new System.Collections.Hashtable();  // id -> what it was when saved
     static var fddsTimer: System.Timers.Timer = null;
     static var fddsErrors: int = 0;
+    // only what is sealed: the game's WebSocket (dif2009.jiaxiangxm.com in 1215_majiang.saz: 11.6 kB of
+    // frames for the whole hand, of the 6.8 MB the capture holds — the rest is the hall's pages and assets)
+    static var fddsKeep: System.Text.RegularExpressions.Regex =
+        new System.Text.RegularExpressions.Regex("^dif\\d*\\.jiaxiangxm\\.com$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    static function FddsKept(s: Session): Boolean {
+        return s.responseCode == 101 && !s.HTTPMethodIs("CONNECT") && fddsKeep.IsMatch(s.hostname);
+    }
 
     // to Fiddler's Log tab and to <capture>\fdds.log (readable without the GUI)
     static function FddsLog(t: String) {
@@ -62,6 +70,7 @@
             var pick = new System.Collections.ArrayList();
             var marks = new System.Collections.ArrayList();
             for (var i: int = 0; i < all.Length; i++) {
+                if (!FddsKept(all[i])) continue;
                 var m: String = FddsMark(all[i]);
                 if (fddsSaved[all[i].id] != m) { pick.Add(all[i]); marks.Add(m); }
             }
