@@ -186,6 +186,9 @@ func (s *fddsShadowState) decide(seq int, kind, drawn, offer string, tick uint64
 // FddsAnswer takes a decision conversation's answer (`einsteinos fdds answer <seq> <choice>`); an
 // answer after the deadline is refused.
 func FddsAnswer(seq int, choice string) error {
+	if seq >= fddsSazSeqBase { // a decision started on a pushed commit (fdds_saz.go)
+		return fddsSazAnswer(seq, choice)
+	}
 	s := &fddsSh
 	s.mu.Lock()
 	defer s.mu.Unlock()
