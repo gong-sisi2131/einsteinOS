@@ -9,7 +9,9 @@ clearing anything:
   - a tick with nothing new writes no segment (--every-tick: write one anyway)
   - --full: every session in the list each tick, as a plain "save all" would
 
-Each segment is written to a .tmp name and renamed, so a reader never sees half a file.
+Each segment is written to a .tmp name and renamed, so a reader never sees half a file.  As Fiddler
+does, the files of each archive are numbered from 1 (raw/001_c.txt ...): a session is known by the
+SID in its _m.xml, not by its file number, which differs from one segment to the next.
 
     python3 fiddler_5hz.py ORIGINAL.saz DIR [--speed 1] [--full] [--every-tick]
 """
@@ -76,13 +78,15 @@ def main() -> None:
             path = os.path.join(a.dir, f"seg{seg:06d}.saz")
             with zipfile.ZipFile(path + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="utf-8" ?><Types/>')
-                for s, done, msgs in picked:
+                width = max(3, len(str(len(picked))))
+                for k, (s, done, msgs) in enumerate(picked, 1):   # Fiddler numbers each archive from 1
                     began = when(s.timer("ServerBeginResponse")) - t0 <= t
-                    z.writestr(f"raw/{s.number}_c.txt", s.request)
-                    z.writestr(f"raw/{s.number}_s.txt", s.response if done or began else b"")
-                    z.writestr(f"raw/{s.number}_m.xml", s.meta if done else in_flight_meta(s.meta))
+                    num = str(k).zfill(width)
+                    z.writestr(f"raw/{num}_c.txt", s.request)
+                    z.writestr(f"raw/{num}_s.txt", s.response if done or began else b"")
+                    z.writestr(f"raw/{num}_m.xml", s.meta if done else in_flight_meta(s.meta))
                     if s.has_ws and msgs:
-                        z.writestr(f"raw/{s.number}_w.txt", ws_file_bytes(msgs))
+                        z.writestr(f"raw/{num}_w.txt", ws_file_bytes(msgs))
             os.replace(path + ".tmp", path)
         tick += 1
         if t > end + 0.5:

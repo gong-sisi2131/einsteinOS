@@ -79,13 +79,23 @@ static bool ingest(const SazSegment& z, Stats& st, fiddler_dds::dds::DataWriter*
     auto files = unzip(z.saz);                       // throws on a segment that is not whole
     static const std::regex entry("^raw/0*(\\d+)_([csmw])\\.(txt|xml)$");
     struct Parts { const std::string *c = nullptr, *s = nullptr, *m = nullptr, *w = nullptr; };
-    std::map<int32_t, Parts> by_sid;
+    // the file numbers are the archive's own (Fiddler numbers each archive from 1); a session is
+    // known by the SID in its _m.xml, the same in every segment
+    std::map<int32_t, Parts> by_file;
     for (auto& [name, data] : files) {
         std::smatch m;
         if (!std::regex_match(name, m, entry)) continue;
-        Parts& p = by_sid[std::stoi(m[1].str())];
+        Parts& p = by_file[std::stoi(m[1].str())];
         char k = m[2].str()[0];
         (k == 'c' ? p.c : k == 's' ? p.s : k == 'm' ? p.m : p.w) = &data;
+    }
+    static const std::regex sid_re("<Session SID=\"(\\d+)\"");
+    std::map<int32_t, Parts> by_sid;
+    for (auto& [num, p] : by_file) {
+        std::smatch m;
+        if (!p.m || !std::regex_search(*p.m, m, sid_re))
+            throw std::runtime_error("raw/" + std::to_string(num) + "_m.xml: no Session SID");
+        by_sid[std::stoi(m[1].str())] = p;
     }
     std::lock_guard<std::mutex> lk(g_ingest_mu);
     Written& done = g_written[z.capture];

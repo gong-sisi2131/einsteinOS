@@ -23,6 +23,11 @@ Fiddler side, saving at 5 Hz without clearing (what runs on PC1):
     fiddler_bridge               unzips each segment; writes a session once it is finished, and only
                                  the WebSocket message IDs it has not written yet
 
+The game itself (南宁麻将 on the jiaxiangxm WebSocket): docs/nnmj_protocol.md; tools/nnmj.py decodes
+a capture into one event per message (deal, draw, discard, claim, meld, settlement) and --check replays
+the hand against the settlement; tests/golden/1215_majiang.events.jsonl is what it gives for the
+reference capture (the capture itself holds login tokens and stays out of the repo).
+
 Tests (tools/replay_saz.py plays Fiddler from a .saz):
   tests/seg5hz.sh  5 Hz segments (tools/fiddler_5hz.py) through a tunnel that drops twice; analyzer
                    late and slow; recorder and analyzer killed -9.  SENDER=ps1: PC1's PowerShell
