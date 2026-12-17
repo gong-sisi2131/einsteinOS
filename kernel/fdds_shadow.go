@@ -203,13 +203,14 @@ func FddsAnswer(seq int, choice string) error {
 
 // FddsShadowState is what a decision conversation asks for with `einsteinos fdds state`.
 func FddsShadowState() string {
+	saz := fddsSazStateLine() // before fddsSh.mu: it takes it
 	s := &fddsSh
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fdds.mu.Lock()
 	tick := fdds.tick
 	fdds.mu.Unlock()
-	return fmt.Sprintf("tick=%d hand=%s seen=%s", tick, s.handText(), strings.Join(s.seen, " "))
+	return fmt.Sprintf("tick=%d hand=%s seen=%s", tick, s.handText(), strings.Join(s.seen, " ")) + saz
 }
 
 // fddsShadowBody: the decisions of a settled hand beside what the player did

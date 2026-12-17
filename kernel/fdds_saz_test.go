@@ -155,3 +155,22 @@ func TestFddsAnswerBySha(t *testing.T) {
 		t.Fatalf("a seq not open: %s", out)
 	}
 }
+
+// `einsteinos fdds state` gives the live conversation, at any time, the newest commit this machine
+// has read and how long ago — the {fields} of its prompt as they are now.
+func TestFddsStateCarriesTheNewestCommit(t *testing.T) {
+	oldNow, oldRepo := fddsSazNow, FddsSazRepo
+	defer func() {
+		fddsSazNow, FddsSazRepo = oldNow, oldRepo
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	now := time.Unix(3000, 0)
+	fddsSazNow = func() time.Time { return now }
+	FddsSazRepo = "git@github.com:o/n.git"
+	fddsSaz = fddsSazState{head: "bbbbbbb2222", prev: "aaaaaaa1111", live: true, forks: 1,
+		seenAt: map[string]time.Time{"bbbbbbb2222": now.Add(-1500 * time.Millisecond)}, order: []string{"bbbbbbb2222"}, answers: map[string]*fddsSazAnswer{}}
+	out := HandleEinsteinCommand("c-live", "einsteinos fdds state")
+	if !strings.Contains(out, "saz_sha=bbbbbbb2222 saz_prev=aaaaaaa1111 saz_read=1.5s_ago") {
+		t.Fatalf("state: %s", out)
+	}
+}

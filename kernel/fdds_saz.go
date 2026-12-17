@@ -310,3 +310,21 @@ func FddsSazStat() string {
 	return fmt.Sprintf("fdds_saz: %s %s head %s; %d reads, %d failed (last %q); live conversation forked %d times, running: %v; %d answers in time, %d late",
 		FddsSazRepo, FddsSazBranch, short7(s.head), s.reads, s.fails, s.lastErr, s.forks, s.live, s.inTime, s.late)
 }
+
+// fddsSazStateLine: what `einsteinos fdds state` says of the capture's commits, as the prompt's
+// {fields} were put in at the fork, now — the newest commit read, the one before, how long ago it
+// was read, the deadline and whether the last answer came in time; empty when off.
+func fddsSazStateLine() string {
+	if FddsSazRepo == "" {
+		return ""
+	}
+	s := &fddsSaz
+	s.mu.Lock()
+	head, prev, age := s.head, s.prev, time.Duration(0)
+	if t, ok := s.seenAt[head]; ok {
+		age = fddsSazNow().Sub(t)
+	}
+	s.mu.Unlock()
+	return fmt.Sprintf(" saz_sha=%s saz_prev=%s saz_read=%.1fs_ago deadline=%s last_in_time=%s",
+		head, prev, age.Seconds(), FddsShadowDeadline, fddsSazLastIn())
+}
