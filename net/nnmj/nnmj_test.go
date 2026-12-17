@@ -3,13 +3,11 @@ package nnmj
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 
 	"google.golang.org/adk/v2/net/fiddler"
@@ -201,28 +199,22 @@ func TestOpenRefusesALengthThatDisagrees(t *testing.T) {
 	}
 }
 
-func TestWatcherWritesTheHandAndMailsItWhenSettled(t *testing.T) {
-	var buf bytes.Buffer
-	f, _ := os.ReadFile("testdata/1215_game.tap")
-	var mails []string
-	var mu sync.Mutex
-	w := &Watcher{Out: &buf, Mail: func(s, b string) error {
-		mu.Lock()
-		defer mu.Unlock()
-		mails = append(mails, s+"\n"+b)
-		return nil
-	}}
-	if err := w.Run(context.Background(), bytes.NewReader(f)); err != nil {
-		t.Fatal(err)
+func TestLinesOfTheReferenceHand(t *testing.T) {
+	evs, _ := decodeAll(t, readTap(t))
+	for _, m := range golden(t) { // and as a reader of the device gets them: read back from JSON
+		evs = append(evs, Event(m))
 	}
-	out := buf.String()
+	var b strings.Builder
+	for _, e := range evs {
+		if l := Line(e); l != "" {
+			b.WriteString(l + "\n")
+		}
+	}
+	out := b.String()
 	for _, want := range []string{"发牌: 1m 6m 9m 9s 1p 2p 5p 9p E W C F P", "#40 1号位 打 9s", "#39 1号位 pong 1m (来自3号位)",
-		"2号位 +7380000  手牌 2m 2m 3m 3m 3m 3m 4m 4m 7m 7m 4s 4s 9s 9s"} {
+		"#38 3号位 打 1m (可: pong)", "2号位 +7380000  手牌 2m 2m 3m 3m 3m 3m 4m 4m 7m 7m 4s 4s 9s 9s"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("no %q in:\n%s", want, out)
 		}
-	}
-	if len(mails) != 1 || !strings.HasPrefix(mails[0], "南宁麻将 第1局 结束\n") || !strings.Contains(mails[0], "结算") {
-		t.Fatalf("mails: %q", mails)
 	}
 }

@@ -392,6 +392,9 @@ func main() {
 			osRunPrompt(mainLLM, mainRunner, mainSessID, task)
 			fmt.Println()
 
+		case input == "/fdds":
+			fmt.Println("  " + kernel.FddsStat())
+
 		case strings.HasPrefix(input, "/pr_status"):
 			args := strings.TrimSpace(strings.TrimPrefix(input, "/pr_status"))
 			if args == "" {
