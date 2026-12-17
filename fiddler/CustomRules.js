@@ -283,6 +283,14 @@ class Handlers
     static var fddsTimer: System.Timers.Timer = null;
     static var fddsErrors: int = 0;
 
+    // to Fiddler's Log tab and to <capture>\fdds.log (readable without the GUI)
+    static function FddsLog(t: String) {
+        FiddlerApplication.Log.LogString(t);
+        try {
+            System.IO.File.AppendAllText(System.IO.Path.Combine(fddsDir, "fdds.log"), DateTime.Now.ToString("HH:mm:ss.fff ") + t + "\r\n");
+        } catch (e) { }
+    }
+
     static function FddsStart() {
         var cap: String = "fiddler-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
         fddsDir = System.IO.Path.Combine(CONFIG.GetPath("Captures"), "fdds\\" + cap);
@@ -291,7 +299,7 @@ class Handlers
         fddsTimer.AutoReset = false;                 // the next tick is armed when this one is done
         fddsTimer.add_Elapsed(FddsTick);
         fddsTimer.Start();
-        FiddlerApplication.Log.LogString("fdds: sealing " + fddsDir + "\\segNNNNNN.saz at 5 Hz");
+        FddsLog("fdds: sealing " + fddsDir + "\\segNNNNNN.saz at 5 Hz");
     }
 
     static function FddsMark(s: Session): String {
@@ -324,11 +332,11 @@ class Handlers
                     System.IO.File.Move(name + ".tmp", name);
                     fddsSeg++;
                     for (var k: int = 0; k < arr.Length; k++) fddsSaved[arr[k].id] = marks[k];
-                    if (fddsSeg % 300 == 0) FiddlerApplication.Log.LogString("fdds: " + fddsSeg + " segments sealed");
+                    if (fddsSeg % 300 == 0) FddsLog("fdds: " + fddsSeg + " segments sealed");
                 }
             }
         } catch (ex) {
-            if (fddsErrors++ < 20) FiddlerApplication.Log.LogString("fdds: tick failed: " + ex);   // nothing marked: the next tick takes it again
+            if (fddsErrors++ < 20) FddsLog("fdds: tick failed: " + ex);   // nothing marked: the next tick takes it again
         } finally {
             fddsTimer.Start();
         }
