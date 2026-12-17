@@ -27,6 +27,7 @@ import (
 	"io"
 	"log"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -38,6 +39,10 @@ import (
 
 // FddsHz is the device's frame rate: Fiddler's sealing rate.
 const FddsHz = 5
+
+// FddsMailTicks: while a hand is played, what is new is given to FddsDigest every this many ticks
+// (25: 5 s); 0 only when it is settled.
+var FddsMailTicks uint64 = 25
 
 // FddsFrame is what a reader of the device gets each tick that had something new.
 type FddsFrame struct {
@@ -54,6 +59,7 @@ type fddsDevice struct {
 	readers  map[int64]bool
 	hand     []string     // the lines of the hand being played
 	handEvs  []nnmj.Event // and its events, for the replay check
+	mailed   int          // lines of the hand already given to FddsDigest
 	tick     uint64
 	frames   uint64
 	events   uint64
@@ -151,11 +157,11 @@ func fddsTick() {
 	for id := range fdds.readers {
 		readers = append(readers, id)
 	}
-	var settled []string
+	var settled, progress []string
 	var settledEvs []nnmj.Event
 	for _, e := range evs {
 		if e["ev"] == "deal" && len(fdds.handEvs) > 0 {
-			fdds.hand, fdds.handEvs = nil, nil // a hand cut off before its settlement
+			fdds.hand, fdds.handEvs, fdds.mailed = nil, nil, 0 // a hand cut off before its settlement
 		}
 		if l := nnmj.Line(e); l != "" {
 			fdds.hand = append(fdds.hand, l)
@@ -164,8 +170,12 @@ func fddsTick() {
 		if e["ev"] == "settle" {
 			fdds.hands++
 			settled, settledEvs = fdds.hand, fdds.handEvs
-			fdds.hand, fdds.handEvs = nil, nil
+			fdds.hand, fdds.handEvs, fdds.mailed = nil, nil, 0
 		}
+	}
+	if settled == nil && FddsMailTicks > 0 && fdds.tick%FddsMailTicks == 0 && fdds.mailed < len(fdds.hand) {
+		progress = append([]string(nil), fdds.hand[fdds.mailed:]...)
+		fdds.mailed = len(fdds.hand)
 	}
 	n := fdds.hands
 	if len(evs) > 0 {
@@ -181,16 +191,43 @@ func fddsTick() {
 			AgentPipeWriteJSON(id, 0, 0, "fdds_frame", f)
 		}
 	}
+	if progress != nil && FddsDigest != nil {
+		subject := fmt.Sprintf("南宁麻将 第%d局 进行中 tick %d", n+1, tick)
+		body := strings.Join(progress, "\n") + "\n"
+		fddsMail(func() (string, string) { return subject, body })
+	}
 	if settled != nil && FddsDigest != nil {
 		subject := fmt.Sprintf("南宁麻将 第%d局", n)
-		go func() { // the review's 10 s and the mail are off the clock's path
-			body := fddsDigestBody(settled, nnmj.Check(settledEvs))
-			if err := FddsDigest(subject, body); err != nil {
-				log.Printf("[fdds] digest %q: %v", subject, err)
-			}
-		}()
+		fddsMail(func() (string, string) { return subject, fddsDigestBody(settled, nnmj.Check(settledEvs)) })
 	}
 	AddTimer(include.HZ/FddsHz, fddsTick)
+}
+
+// the digests go out one after another, in the order the clock cut them, off the clock's path
+var (
+	fddsMailQ    chan func() (string, string)
+	fddsMailOnce sync.Once
+)
+
+func fddsMail(m func() (string, string)) {
+	fddsMailOnce.Do(func() {
+		fddsMailQ = make(chan func() (string, string), 1024)
+		go func() {
+			for m := range fddsMailQ {
+				subject, body := m()
+				if d := FddsDigest; d != nil {
+					if err := d(subject, body); err != nil {
+						log.Printf("[fdds] digest %q: %v", subject, err)
+					}
+				}
+			}
+		}()
+	})
+	select {
+	case fddsMailQ <- m:
+	default:
+		log.Printf("[fdds] %d digests waiting: this one dropped", len(fddsMailQ))
+	}
 }
 
 // FddsAttach runs fiddler_tap as the device's line, again whenever it exits, until ctx ends.

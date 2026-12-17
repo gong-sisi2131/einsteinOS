@@ -187,3 +187,46 @@ func TestFddsReviewIsCutAtItsDeadline(t *testing.T) {
 		t.Fatalf("killed %v after %s, body:\n%s", *killed, took, body)
 	}
 }
+
+// the tap's bytes cut after its k-th record
+func tapCut(data []byte, k int) ([]byte, []byte) {
+	i := 0
+	for n := 0; n < k && i+4 <= len(data); n++ {
+		i += 4 + int(uint32(data[i])|uint32(data[i+1])<<8|uint32(data[i+2])<<16|uint32(data[i+3])<<24)
+	}
+	return data[:i], data[i:]
+}
+
+func TestFddsMailsAHandBeingPlayedEveryFiveSeconds(t *testing.T) {
+	if include.Current == nil {
+		include.Current = &include.TaskStruct{Counter: 1 << 30}
+	}
+	fddsResetForTest()
+	data, err := os.ReadFile("../net/nnmj/testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var subjects []string
+	FddsDigest = func(s, b string) error { mu.Lock(); subjects = append(subjects, s); mu.Unlock(); return nil }
+	defer func() { FddsDigest = nil }()
+	first, rest := tapCut(data, 120) // the deal and the first turns, not the settlement
+	if err := FddsAttachReader(bytes.NewReader(first)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < int(FddsMailTicks)*include.HZ/FddsHz; i++ { // 5 s of the kernel clock
+		DoTimer(1)
+	}
+	if err := FddsAttachReader(bytes.NewReader(rest)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < include.HZ/FddsHz; i++ {
+		DoTimer(1)
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(subjects) != 2 || !strings.HasPrefix(subjects[0], "南宁麻将 第1局 进行中 tick 25") || subjects[1] != "南宁麻将 第1局" {
+		t.Fatalf("digests: %q", subjects)
+	}
+}
