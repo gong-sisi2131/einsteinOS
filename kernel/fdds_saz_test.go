@@ -8,75 +8,102 @@ import (
 	"time"
 )
 
-// A commit PC1 pushes starts a decision whose prompt names it and the commit the last decision
-// covered; the commits pushed while it is open are the next one's range; an answer reaches the
-// kernel within the deadline, one after it is refused; nothing is fetched here but the commit's name.
-func TestFddsSazDecidesOnEachPushedCommitFetchedInTheSandbox(t *testing.T) {
-	oldF, oldW, oldK, oldD, oldDigest := fddsForkFn, fddsWaitFn, fddsKillFn, FddsShadowDeadline, FddsDigest
+// One conversation for the commits, not one a commit: the first new commit forks it with the
+// commit and the one before in its prompt, the commits after it fork nothing while it runs, and
+// one after it ended forks another no sooner than FddsSazRestart.  An answer names its commit and
+// is timed from that commit's read; past the deadline, or for a commit not read, it is refused.
+func TestFddsSazOneLiveConversationAnswersByCommit(t *testing.T) {
+	oldF, oldW, oldD, oldR, oldNow, oldDigest := fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, FddsSazRestart, fddsSazNow, FddsDigest
 	oldRepo, oldURL := FddsSazRepo, FddsSazURL
 	defer func() {
-		fddsForkFn, fddsWaitFn, fddsKillFn, FddsShadowDeadline, FddsDigest = oldF, oldW, oldK, oldD, oldDigest
+		fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, FddsSazRestart, fddsSazNow, FddsDigest = oldF, oldW, oldD, oldR, oldNow, oldDigest
 		FddsSazRepo, FddsSazURL = oldRepo, oldURL
-		fddsSaz = fddsSazState{decisions: map[int]*fddsDecision{}}
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	}()
-	fddsSaz = fddsSazState{decisions: map[int]*fddsDecision{}}
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	FddsSazRepo, FddsSazURL = "git@github.com:gong-sisi2131/dds_einsteinOS.git", "https://github.com/gong-sisi2131/dds_einsteinOS.git"
-	FddsShadowDeadline = 300 * time.Millisecond
+	FddsShadowDeadline, FddsSazRestart = 10*time.Second, 30*time.Second
+	now := time.Unix(1000, 0)
+	fddsSazNow = func() time.Time { return now }
 	var mu sync.Mutex
 	var prompts []string
-	stops := map[int64]chan struct{}{}
-	fddsForkFn = func(prompt string) (int64, error) {
+	end := map[int64]chan struct{}{}
+	fddsSazForkFn = func(p string) (int64, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		prompts = append(prompts, prompt)
+		prompts = append(prompts, p)
 		pid := int64(len(prompts))
-		stops[pid] = make(chan struct{})
+		end[pid] = make(chan struct{})
 		return pid, nil
 	}
-	fddsWaitFn = func(pid int64) { mu.Lock(); c := stops[pid]; mu.Unlock(); <-c }
-	fddsKillFn = func(pid int64) { mu.Lock(); close(stops[pid]); mu.Unlock() }
-
-	fddsSazSaw("aaaaaaa1") // what was there before: no decision
-	fddsSazSaw("bbbbbbb2")
-	fddsSazSaw("ccccccc3") // pushed while the first is open
-	forks := func(n int) { // the fork is the decision's own goroutine's
-		for i := 0; i < 100; i++ {
-			mu.Lock()
-			k := len(prompts)
-			mu.Unlock()
-			if k >= n {
-				return
-			}
+	fddsWaitFn = func(pid int64) { mu.Lock(); c := end[pid]; mu.Unlock(); <-c }
+	forks := func() int { mu.Lock(); defer mu.Unlock(); return len(prompts) }
+	waitFor := func(f func() bool) {
+		for i := 0; i < 200 && !f(); i++ {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	forks(1)
-	mu.Lock()
-	if len(prompts) != 1 || !strings.Contains(prompts[0], "sha=bbbbbbb2 prev=aaaaaaa1") ||
+
+	fddsSazSaw("aaaaaaa1111") // what was there before
+	fddsSazSaw("bbbbbbb2222")
+	waitFor(func() bool { return forks() == 1 })
+	now = now.Add(2 * time.Second)
+	fddsSazSaw("ccccccc3333")
+	fddsSazSaw("ddddddd4444")
+	time.Sleep(20 * time.Millisecond)
+	if forks() != 1 || !strings.Contains(prompts[0], "sha=bbbbbbb2222 prev=aaaaaaa1111") ||
 		!strings.Contains(prompts[0], "repo=https://github.com/gong-sisi2131/dds_einsteinOS.git") {
-		t.Fatalf("first decision: %q", prompts)
+		t.Fatalf("forks: %q", prompts)
 	}
-	mu.Unlock()
-	if err := FddsAnswer(fddsSazSeqBase+1, "5m"); err != nil {
-		t.Fatalf("answer in time refused: %v", err)
+	now = now.Add(3 * time.Second) // ccccccc read 3 s ago, bbbbbbb 5 s ago
+	if err := fddsSazAnswerSha("ccccccc", "5m"); err != nil {
+		t.Fatalf("an answer in time refused: %v", err)
 	}
-	time.Sleep(350 * time.Millisecond) // past the first deadline: killed, the next started
-	forks(2)
-	if err := FddsAnswer(fddsSazSeqBase+1, "6m"); err == nil {
-		t.Fatalf("an answer past its decision was taken")
+	if err := fddsSazAnswerSha("eeeeeee", "5m"); err == nil {
+		t.Fatalf("an answer for a commit not read was taken")
 	}
-	mu.Lock()
-	if len(prompts) != 2 || !strings.Contains(prompts[1], "sha=ccccccc3 prev=bbbbbbb2") || !strings.Contains(prompts[1], "last_in_time=yes") {
-		t.Fatalf("second decision: %q", prompts)
+	now = now.Add(8 * time.Second) // bbbbbbb 13 s ago
+	if err := fddsSazAnswerSha("bbbbbbb", "pong"); err == nil {
+		t.Fatalf("an answer past its deadline was taken")
 	}
-	mu.Unlock()
-	time.Sleep(350 * time.Millisecond) // the second over before the fakes go
 	var mailed string
 	FddsDigest = func(s, b string) error { mailed = s + "\n" + b; return nil }
 	fddsSazFlush()
-	if !strings.Contains(mailed, "#1 aaaaaaa..bbbbbbb: 决策 5m") {
+	if !strings.Contains(mailed, "ccccccc: 决策 5m (3.0s)") || strings.Contains(mailed, "bbbbbbb") {
 		t.Fatalf("digest: %q", mailed)
 	}
+	now = now.Add(40 * time.Second) // the conversation still runs, 53 s after its fork
+	fddsSazSaw("hhhhhhh5555")
+	time.Sleep(20 * time.Millisecond)
+	if forks() != 1 {
+		t.Fatalf("forked a second conversation while the first runs")
+	}
+	ended := func(pid int64) {
+		mu.Lock()
+		close(end[pid])
+		mu.Unlock()
+		waitFor(func() bool { fddsSaz.mu.Lock(); defer fddsSaz.mu.Unlock(); return !fddsSaz.live })
+	}
+	ended(1)
+	fddsSazSaw("ggggggg7777") // 53 s after the last fork: forks at once
+	waitFor(func() bool { return forks() == 2 })
+	if forks() != 2 || !strings.Contains(prompts[1], "sha=ggggggg7777 prev=hhhhhhh5555") {
+		t.Fatalf("second fork: %q", prompts)
+	}
+	ended(2)
+	now = now.Add(5 * time.Second) // 5 s after the last fork: not yet
+	fddsSazSaw("iiiiiii8888")
+	time.Sleep(20 * time.Millisecond)
+	if forks() != 2 {
+		t.Fatalf("forked again 5 s after the last fork")
+	}
+	now = now.Add(30 * time.Second)
+	fddsSazSaw("jjjjjjj9999")
+	waitFor(func() bool { return forks() == 3 })
+	if forks() != 3 {
+		t.Fatalf("no fork %s after the last", 35*time.Second)
+	}
+	ended(3)
 }
 
 // The capture's repository is read over SSH alone: an HTTPS address is not read at all.

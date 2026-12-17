@@ -3,14 +3,16 @@ package kernel
 // fdds_saz: the capture is the conversation's to fetch, not this machine's.  PC1 pushes what
 // Fiddler sealed to a repository of its own (fiddler_dds send_segments.ps1 -GitRepo); this machine
 // reads only the name of that repository's newest commit — `git ls-remote` over SSH, never HTTPS,
-// whose handshakes hang on this machine's lines, and never a file of it — and on each new commit
-// forks a decision conversation (spawn_judge_fdds, whose commands are its sandbox's:
-// RoleRunsInSandbox) with the commit and the one the last decision covered put in
-// FddsSazTemplate's {fields}.  The conversation fetches the segments between the two in its
-// sandbox, decides, and answers with `einsteinos fdds answer <seq> <choice>` within
-// FddsShadowDeadline.  One decision is open at a time: the commits pushed while it is open are the
-// next one's range.  The decisions, as they end, are given to FddsDigest every FddsMailTicks ticks
-// (5 s), not one mail each.
+// whose handshakes hang on its lines, and never a file of it — and is the pid that times the
+// decisions: no conversation is started a commit.  One conversation (RoleFddsLive, whose commands
+// are its sandbox's) is forked when the first new commit comes, with the repository, the commit and
+// the one before put in FddsSazTemplate's {fields}; it fetches the segments in its sandbox, finds
+// this player's decision points itself and answers each with `einsteinos fdds answer <sha> <choice>`
+// — many in one round, a round being one request — and asks `einsteinos fdds state` for the newest
+// commit this machine has read.  An answer is timed from when this machine read its commit and
+// refused past FddsShadowDeadline.  When the conversation ends, the next new commit forks another,
+// no sooner than FddsSazRestart after the last.  The answers are given to FddsDigest every
+// FddsMailTicks ticks (5 s).
 
 import (
 	"context"
@@ -18,14 +20,13 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 // FddsSazRepo is the capture's repository as SSH reaches it (git@github.com:<owner>/<name>.git);
-// empty: no decision is started from it.
+// empty: off.
 var FddsSazRepo string
 
 // FddsSazBranch is the branch PC1 pushes to.
@@ -34,8 +35,7 @@ var FddsSazBranch = "main"
 // FddsSazKey is the deploy key ls-remote uses; empty: ssh's own.
 var FddsSazKey string
 
-// FddsSazURL is the repository as the conversation fetches it in its sandbox, over the sandbox's
-// network; empty: FddsSazRepo.
+// FddsSazURL is the repository as the conversation fetches it in its sandbox; empty: FddsSazRepo.
 var FddsSazURL string
 
 // FddsSazEvery is the time between two reads of the newest commit.
@@ -44,34 +44,61 @@ var FddsSazEvery = time.Second
 // FddsSazTimeout bounds one read.
 var FddsSazTimeout = 10 * time.Second
 
-// FddsSazTemplate is the decision conversation's prompt; each {field} is put in by .format.
-var FddsSazTemplate = "saz seq={seq} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
+// FddsSazRestart is the least time between two forks of the live conversation.
+var FddsSazRestart = 30 * time.Second
+
+// FddsSazTemplate is the live conversation's prompt; each {field} is put in by .format.
+var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
-	"answer: einsteinos fdds answer {seq} <a tile|pong|pass>   state: einsteinos fdds state\n"
+	"answer: einsteinos fdds answer <sha> <a tile|pong|pass>   state: einsteinos fdds state\n"
 
-// fddsSazSeqBase keeps a saz decision's seq apart from the game's seqs (fdds_shadow.go).
-const fddsSazSeqBase = 1000000
+// fddsSazKeep bounds the commits remembered for timing answers.
+const fddsSazKeep = 4096
 
-type fddsSazState struct {
-	mu        sync.Mutex
-	head      string // the newest commit read
-	done      string // the commit the last decision covered up to
-	open      bool
-	n         int
-	reads     uint64
-	fails     uint64
-	lastErr   string
-	decisions map[int]*fddsDecision
-	ended     []string // lines of the decisions over since the last digest
+type fddsSazAnswer struct {
+	sha, choice string
+	at          time.Duration // from the commit's read
 }
 
-var fddsSaz = fddsSazState{decisions: map[int]*fddsDecision{}}
+type fddsSazState struct {
+	mu       sync.Mutex
+	head     string               // the newest commit read
+	prev     string               // the one before it
+	seenAt   map[string]time.Time // when each commit was first read
+	order    []string
+	live     bool      // the live conversation runs
+	forkedAt time.Time // its last fork
+	forks    int
+	reads    uint64
+	fails    uint64
+	lastErr  string
+	inTime   int
+	late     int
+	answers  map[string]*fddsSazAnswer // since the last digest, by commit
+}
+
+var fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 
 var fddsSazLsRemoteFn = fddsSazLsRemote
+var fddsSazNow = time.Now
 
 // fddsSazSSH is the address taken as SSH's: git@host:path or ssh://.
 func fddsSazSSH(repo string) bool {
 	return strings.HasPrefix(repo, "ssh://") || (strings.Contains(repo, "@") && strings.Contains(repo, ":") && !strings.Contains(repo, "://"))
+}
+
+// FddsSazCommitArg: an argument of `einsteinos fdds answer` that names a commit — 7 hex characters
+// or more — not a game's seq (two or three digits in a hand).
+func FddsSazCommitArg(a string) bool {
+	if len(a) < 7 || len(a) > 40 {
+		return false
+	}
+	for _, c := range a {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // fddsSazLsRemote reads the branch's newest commit over SSH.
@@ -98,15 +125,15 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 	return f[0], nil
 }
 
-// FddsSazWatch reads the newest commit every FddsSazEvery and starts a decision on each new one;
-// it returns when ctx is done.  An address SSH does not take is not read.
+// FddsSazWatch reads the newest commit every FddsSazEvery until ctx is done.  An address SSH does
+// not take is not read.
 func FddsSazWatch(ctx context.Context) {
 	if !fddsSazSSH(FddsSazRepo) {
 		log.Printf("[fdds_saz] %q is not an SSH address: the capture's repository is read over SSH alone, not read", FddsSazRepo)
 		return
 	}
-	log.Printf("[fdds_saz] the newest commit of %s (%s) read over SSH every %s; each new one a decision of %s, fetched in its sandbox",
-		FddsSazRepo, FddsSazBranch, FddsSazEvery, FddsShadowDeadline)
+	log.Printf("[fdds_saz] the newest commit of %s (%s) read over SSH every %s; one conversation (%s) on them, its answers due %s after their commit is read",
+		FddsSazRepo, FddsSazBranch, FddsSazEvery, RoleFddsLive, FddsShadowDeadline)
 	go fddsSazMail(ctx)
 	for {
 		h, err := fddsSazLsRemoteFn(ctx)
@@ -134,89 +161,103 @@ func FddsSazWatch(ctx context.Context) {
 	}
 }
 
-// fddsSazSaw takes a newest commit read: the first is where the decisions start from; a new one
-// starts a decision when none is open.
+// fddsSazSaw takes a newest commit read: the first is what was there before; a new one is timed
+// from now, and forks the live conversation when it does not run.
 func fddsSazSaw(h string) {
 	s := &fddsSaz
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.head == "" {
-		s.head, s.done = h, h
+		s.head = h
 		return
 	}
-	s.head = h
-	s.startLocked()
-}
-
-// startLocked (under s.mu) forks the next decision over done..head, if there is one to make.
-func (s *fddsSazState) startLocked() {
-	if s.open || s.head == s.done {
+	if h == s.head {
 		return
 	}
-	s.n++
-	seq, prev, sha := fddsSazSeqBase+s.n, s.done, s.head
-	s.done, s.open = sha, true
-	d := &fddsDecision{Seq: seq, Kind: "saz", Started: time.Now(), closed: make(chan struct{})}
-	s.decisions[seq] = d
-	url := FddsSazURL
-	if url == "" {
-		url = FddsSazRepo
+	s.prev, s.head = s.head, h
+	if _, ok := s.seenAt[h]; !ok {
+		s.seenAt[h] = fddsSazNow()
+		s.order = append(s.order, h)
+		if len(s.order) > fddsSazKeep {
+			delete(s.seenAt, s.order[0])
+			s.order = s.order[1:]
+		}
 	}
-	prompt := fddsFormat(FddsSazTemplate, map[string]string{
-		"seq": strconv.Itoa(seq), "deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
-		"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": sha, "saz_prev": prev,
-	})
-	go s.run(d, prev, sha, prompt)
+	if !s.live && (s.forks == 0 || fddsSazNow().Sub(s.forkedAt) >= FddsSazRestart) {
+		s.live, s.forkedAt = true, fddsSazNow()
+		s.forks++
+		url := FddsSazURL
+		if url == "" {
+			url = FddsSazRepo
+		}
+		prompt := fddsFormat(FddsSazTemplate, map[string]string{
+			"deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
+			"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": s.head, "saz_prev": s.prev,
+		})
+		go s.run(prompt, s.forks)
+	}
 }
 
-// fddsSazLastIn: whether the previous decision answered in time, as the shadow decisions say it.
+// fddsSazLastIn: whether the last answer came in time, as the shadow decisions say it.
 func fddsSazLastIn() string {
 	fddsSh.mu.Lock()
 	defer fddsSh.mu.Unlock()
 	return fddsSh.lastIn
 }
 
-// run holds a decision's conversation to its deadline, then starts the next one.
-func (s *fddsSazState) run(d *fddsDecision, prev, sha, prompt string) {
-	if pid, err := fddsForkFn(prompt); err != nil {
-		log.Printf("[fdds_saz] decision %d: fork: %v", d.Seq-fddsSazSeqBase, err)
+// fddsSazForkFn starts the live conversation.
+var fddsSazForkFn = func(prompt string) (int64, error) { return ForkWithRole(prompt, ".", RoleFddsLive) }
+
+// run holds the live conversation until it ends.
+func (s *fddsSazState) run(prompt string, n int) {
+	pid, err := fddsSazForkFn(prompt)
+	if err != nil {
+		log.Printf("[fdds_saz] live conversation %d: fork: %v", n, err)
 	} else {
-		s.mu.Lock()
-		d.pid = pid
-		s.mu.Unlock()
-		done := make(chan struct{})
-		go func() { fddsWaitFn(pid); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(FddsShadowDeadline - time.Since(d.Started)):
-			fddsKillFn(pid)
-		}
+		log.Printf("[fdds_saz] live conversation %d is pid %d", n, pid)
+		fddsWaitFn(pid)
+		log.Printf("[fdds_saz] live conversation %d (pid %d) ended; the next new commit forks another, no sooner than %s after this one's fork", n, pid, FddsSazRestart)
 	}
 	s.mu.Lock()
-	d.InTime = d.Answer != "" && d.AnswerAt <= FddsShadowDeadline
-	fddsSh.mu.Lock() // said to the next decision, which starts below
-	if d.InTime {
-		fddsSh.lastIn = "yes"
-	} else {
-		fddsSh.lastIn = "no"
-	}
-	fddsSh.mu.Unlock()
-	in := "超时"
-	if d.InTime {
-		in = fmt.Sprintf("%.1fs", d.AnswerAt.Seconds())
-	}
-	ans := d.Answer
-	if ans == "" {
-		ans = "-"
-	}
-	line := fmt.Sprintf("#%d %s..%s: 决策 %s (%s)", d.Seq-fddsSazSeqBase, short7(prev), short7(sha), ans, in)
-	s.ended = append(s.ended, line)
-	delete(s.decisions, d.Seq)
-	s.open = false
-	s.startLocked()
+	s.live = false
 	s.mu.Unlock()
-	log.Printf("[fdds_saz] %s", line)
-	close(d.closed)
+}
+
+// fddsSazAnswerSha takes an answer for a commit (its sha or a prefix of 7 or more); one past its
+// deadline from the commit's read, or for a commit this machine has not read, is refused.
+func fddsSazAnswerSha(sha, choice string) error {
+	s := &fddsSaz
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	full := ""
+	for i := len(s.order) - 1; i >= 0; i-- {
+		if strings.HasPrefix(s.order[i], sha) {
+			full = s.order[i]
+			break
+		}
+	}
+	if full == "" {
+		return fmt.Errorf("commit %s: not one this machine has read", sha)
+	}
+	at := fddsSazNow().Sub(s.seenAt[full])
+	if at > FddsShadowDeadline {
+		s.late++
+		fddsSazSetLastIn("no")
+		return fmt.Errorf("commit %s: past its deadline (%s from its read, %.1fs)", short7(full), FddsShadowDeadline, at.Seconds())
+	}
+	if s.answers[full] == nil {
+		s.inTime++
+	}
+	s.answers[full] = &fddsSazAnswer{sha: full, choice: choice, at: at}
+	fddsSazSetLastIn("yes")
+	log.Printf("[fdds_saz] %s: 决策 %s (%.1fs)", short7(full), choice, at.Seconds())
+	return nil
+}
+
+func fddsSazSetLastIn(v string) {
+	fddsSh.mu.Lock()
+	fddsSh.lastIn = v
+	fddsSh.mu.Unlock()
 }
 
 func short7(sha string) string {
@@ -226,24 +267,7 @@ func short7(sha string) string {
 	return sha
 }
 
-// fddsSazAnswer takes a saz decision's answer; one after its deadline is refused.
-func fddsSazAnswer(seq int, choice string) error {
-	s := &fddsSaz
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d := s.decisions[seq]
-	if d == nil {
-		return fmt.Errorf("no decision %d open", seq)
-	}
-	at := time.Since(d.Started)
-	if at > FddsShadowDeadline {
-		return fmt.Errorf("decision %d: past its deadline (%s)", seq, FddsShadowDeadline)
-	}
-	d.Answer, d.AnswerAt = choice, at
-	return nil
-}
-
-// fddsSazMail gives the decisions over to FddsDigest every FddsMailTicks ticks.
+// fddsSazMail gives the answers since the last digest to FddsDigest every FddsMailTicks ticks.
 func fddsSazMail(ctx context.Context) {
 	every := time.Duration(FddsMailTicks) * time.Second / FddsHz
 	for {
@@ -259,8 +283,13 @@ func fddsSazMail(ctx context.Context) {
 func fddsSazFlush() {
 	s := &fddsSaz
 	s.mu.Lock()
-	lines := s.ended
-	s.ended = nil
+	var lines []string
+	for _, sha := range s.order {
+		if a := s.answers[sha]; a != nil {
+			lines = append(lines, fmt.Sprintf("%s: 决策 %s (%.1fs)", short7(a.sha), a.choice, a.at.Seconds()))
+		}
+	}
+	s.answers = map[string]*fddsSazAnswer{}
 	s.mu.Unlock()
 	if len(lines) == 0 || FddsDigest == nil {
 		return
@@ -270,7 +299,7 @@ func fddsSazFlush() {
 	}
 }
 
-// FddsSazStat is the saz decisions' state, one line; empty when off.
+// FddsSazStat is the saz line's state, one line; empty when off.
 func FddsSazStat() string {
 	if FddsSazRepo == "" {
 		return ""
@@ -278,6 +307,6 @@ func FddsSazStat() string {
 	s := &fddsSaz
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fmt.Sprintf("fdds_saz: %s %s head %s; %d reads, %d failed (last %q); %d decisions, open: %v",
-		FddsSazRepo, FddsSazBranch, short7(s.head), s.reads, s.fails, s.lastErr, s.n, s.open)
+	return fmt.Sprintf("fdds_saz: %s %s head %s; %d reads, %d failed (last %q); live conversation forked %d times, running: %v; %d answers in time, %d late",
+		FddsSazRepo, FddsSazBranch, short7(s.head), s.reads, s.fails, s.lastErr, s.forks, s.live, s.inTime, s.late)
 }
