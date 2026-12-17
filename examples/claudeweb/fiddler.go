@@ -41,12 +41,15 @@ func startFiddlerWatch() {
 		log.Printf("[fdds] %v", err)
 		return
 	}
+	// EINSTEINOS_FDDS_REVIEW=1: a judge conversation reviews each settled hand, cut at 10 s from its
+	// fork (kernel/fdds_conv.go), before the hand is mailed
+	kernel.FddsReview = os.Getenv("EINSTEINOS_FDDS_REVIEW") == "1"
 	m, mailOn := mail.FromEnv()
 	if mailOn {
 		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }
 	}
-	log.Printf("[fdds] Fiddler's capture through %s at %d Hz, each event to %s; each settled hand mailed: %v",
-		tap, kernel.FddsHz, path, mailOn)
+	log.Printf("[fdds] Fiddler's capture through %s at %d Hz, each event to %s; each settled hand mailed: %v, reviewed within %s: %v",
+		tap, kernel.FddsHz, path, mailOn, kernel.FddsConvDeadline, kernel.FddsReview)
 	id := kernel.FddsOpen()
 	go func() {
 		for {

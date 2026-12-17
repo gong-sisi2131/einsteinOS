@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"google.golang.org/adk/v2/include"
+	"google.golang.org/adk/v2/net/fiddler"
 	"google.golang.org/adk/v2/net/nnmj"
 )
 
@@ -104,5 +105,85 @@ func fddsResetForTest() {
 	fdds.mu.Unlock()
 	for id := range readers {
 		AgentPipeClose(id)
+	}
+}
+
+// the review: a conversation forked when a hand is settled, held to its deadline from the fork
+func withFakeConv(t *testing.T, answerAfter time.Duration, answer string) (killed *bool) {
+	t.Helper()
+	k := false
+	killed = &k
+	oldF, oldW, oldK, oldR, oldD := fddsForkFn, fddsWaitFn, fddsKillFn, fddsResFn, FddsConvDeadline
+	t.Cleanup(func() {
+		fddsForkFn, fddsWaitFn, fddsKillFn, fddsResFn, FddsConvDeadline = oldF, oldW, oldK, oldR, oldD
+	})
+	var mu sync.Mutex
+	result := ""
+	stop := make(chan struct{})
+	fddsForkFn = func(prompt string) (int64, error) {
+		if !strings.Contains(prompt, "#40 1号位 打 9s") || !strings.Contains(prompt, "settlement: PASS") {
+			t.Errorf("the review was not given the hand: %s", prompt)
+		}
+		return 77, nil
+	}
+	fddsWaitFn = func(pid int64) { // the conversation: answers after answerAfter, unless killed
+		select {
+		case <-time.After(answerAfter):
+			mu.Lock()
+			result = answer
+			mu.Unlock()
+		case <-stop:
+		}
+	}
+	fddsKillFn = func(pid int64) { k = true; close(stop) }
+	fddsResFn = func(pid int64) string { mu.Lock(); defer mu.Unlock(); return result }
+	return killed
+}
+
+func referenceHand(t *testing.T) ([]string, []nnmj.Event) {
+	data, err := os.ReadFile("../net/nnmj/testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb := nnmj.NewTable()
+	rd := fiddler.NewReader(bytes.NewReader(data))
+	var evs []nnmj.Event
+	for {
+		r, err := rd.Next()
+		if err != nil {
+			break
+		}
+		evs = append(evs, tb.Feed(r)...)
+	}
+	var lines []string
+	for _, e := range evs {
+		if l := nnmj.Line(e); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines, evs
+}
+
+func TestFddsReviewInTimeGoesIntoTheDigest(t *testing.T) {
+	lines, evs := referenceHand(t)
+	killed := withFakeConv(t, 50*time.Millisecond, "放炮 9s：2号位七对听 9s。")
+	FddsReview, FddsConvDeadline = true, time.Second
+	defer func() { FddsReview = false }()
+	body := fddsDigestBody(lines, nnmj.Check(evs))
+	if *killed || !strings.Contains(body, "重放校验: PASS") || !strings.Contains(body, "复盘 (") || !strings.Contains(body, "放炮 9s") {
+		t.Fatalf("killed %v, body:\n%s", *killed, body)
+	}
+}
+
+func TestFddsReviewIsCutAtItsDeadline(t *testing.T) {
+	lines, evs := referenceHand(t)
+	killed := withFakeConv(t, time.Hour, "never")
+	FddsReview, FddsConvDeadline = true, 300*time.Millisecond
+	defer func() { FddsReview = false }()
+	start := time.Now()
+	body := fddsDigestBody(lines, nnmj.Check(evs))
+	took := time.Since(start)
+	if !*killed || took > 600*time.Millisecond || !strings.Contains(body, "到点截断，没有回答") {
+		t.Fatalf("killed %v after %s, body:\n%s", *killed, took, body)
 	}
 }

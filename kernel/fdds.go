@@ -15,8 +15,10 @@ package kernel
 // fiddler_tap runs in a process group of its own, tracked (proc_registry.go): the signal handler
 // that kills the kernel's isolated children kills it too.  It is started again when it exits.
 //
-// When a hand is settled, its lines are given to FddsDigest (claudeweb: a mail, net/mail) — once a
-// hand, not at 5 Hz: a mailbox is not a line that takes five messages a second.
+// When a hand is settled, its lines and the replay check (nnmj.Check) are given to FddsDigest
+// (claudeweb: a mail, net/mail) — once a hand, not at 5 Hz: a mailbox is not a line that takes five
+// messages a second; with FddsReview a conversation reviews the hand first, within 10 s
+// (fdds_conv.go).
 
 import (
 	"context"
@@ -25,7 +27,6 @@ import (
 	"io"
 	"log"
 	"os/exec"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -51,7 +52,8 @@ type fddsDevice struct {
 	table    *nnmj.Table
 	queue    []nnmj.Event // since the last tick
 	readers  map[int64]bool
-	hand     []string // the lines of the hand being played
+	hand     []string     // the lines of the hand being played
+	handEvs  []nnmj.Event // and its events, for the replay check
 	tick     uint64
 	frames   uint64
 	events   uint64
@@ -150,17 +152,19 @@ func fddsTick() {
 		readers = append(readers, id)
 	}
 	var settled []string
+	var settledEvs []nnmj.Event
 	for _, e := range evs {
+		if e["ev"] == "deal" && len(fdds.handEvs) > 0 {
+			fdds.hand, fdds.handEvs = nil, nil // a hand cut off before its settlement
+		}
 		if l := nnmj.Line(e); l != "" {
-			if e["ev"] == "deal" && len(fdds.hand) > 0 {
-				fdds.hand = nil // a hand cut off before its settlement
-			}
 			fdds.hand = append(fdds.hand, l)
 		}
+		fdds.handEvs = append(fdds.handEvs, e)
 		if e["ev"] == "settle" {
 			fdds.hands++
-			settled = fdds.hand
-			fdds.hand = nil
+			settled, settledEvs = fdds.hand, fdds.handEvs
+			fdds.hand, fdds.handEvs = nil, nil
 		}
 	}
 	n := fdds.hands
@@ -179,8 +183,8 @@ func fddsTick() {
 	}
 	if settled != nil && FddsDigest != nil {
 		subject := fmt.Sprintf("南宁麻将 第%d局", n)
-		body := strings.Join(settled, "\n") + "\n"
-		go func() {
+		go func() { // the review's 10 s and the mail are off the clock's path
+			body := fddsDigestBody(settled, nnmj.Check(settledEvs))
 			if err := FddsDigest(subject, body); err != nil {
 				log.Printf("[fdds] digest %q: %v", subject, err)
 			}
