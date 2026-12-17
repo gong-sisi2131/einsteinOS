@@ -441,6 +441,22 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 		}
 		return jsonOut(res)
 
+	case "fdds": // a shadow decision's conversation (fdds_shadow.go)
+		if len(args) >= 3 && args[2] == "state" {
+			return jsonOut(map[string]string{"state": FddsShadowState()})
+		}
+		if len(args) >= 5 && args[2] == "answer" {
+			seq, err := strconv.Atoi(args[3])
+			if err != nil {
+				return errOut("usage: einsteinos fdds answer <seq> <choice>")
+			}
+			if err := FddsAnswer(seq, args[4]); err != nil {
+				return errOut(err.Error())
+			}
+			return jsonOut(map[string]string{"seq": args[3], "answer": args[4]})
+		}
+		return errOut("usage: einsteinos fdds state | einsteinos fdds answer <seq> <choice>")
+
 	case "conv":
 		if len(args) < 3 {
 			return errOut("usage: einsteinos conv <addr> [result|files|file <name>]")
