@@ -394,6 +394,9 @@ func main() {
 
 		case input == "/fdds":
 			fmt.Println("  " + kernel.FddsStat())
+			if l := kernel.FddsSazStat(); l != "" {
+				fmt.Println("  " + l)
+			}
 
 		case strings.HasPrefix(input, "/pr_status"):
 			args := strings.TrimSpace(strings.TrimPrefix(input, "/pr_status"))

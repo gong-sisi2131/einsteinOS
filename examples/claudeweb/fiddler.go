@@ -19,6 +19,7 @@ import (
 // EINSTEINOS_FIDDLER_LOG (default ~/.einsteinos/nnmj.log); with EINSTEINOS_SMTP_USER and
 // EINSTEINOS_SMTP_PASS each settled hand is mailed (net/mail).  /fdds says the device's state.
 func startFiddlerWatch() {
+	startSazWatch()
 	tap := os.Getenv("EINSTEINOS_FIDDLER_TAP")
 	if tap == "" {
 		return
@@ -70,4 +71,25 @@ func startFiddlerWatch() {
 		}
 	}()
 	go kernel.FddsAttach(context.Background(), tap)
+}
+
+// startSazWatch: with EINSTEINOS_FDDS_SAZ_REPO naming the repository PC1 pushes the capture to, as
+// SSH reaches it (git@github.com:<owner>/<name>.git), each commit pushed starts a decision
+// conversation that fetches the segments in its sandbox (kernel/fdds_saz.go) — this machine reads
+// the commit's name alone.  EINSTEINOS_FDDS_SAZ_KEY: the deploy key; EINSTEINOS_FDDS_SAZ_URL: the
+// repository as the conversation fetches it.  The decisions are mailed with EINSTEINOS_SMTP_*.
+func startSazWatch() {
+	kernel.FddsSazRepo = os.Getenv("EINSTEINOS_FDDS_SAZ_REPO")
+	if kernel.FddsSazRepo == "" {
+		return
+	}
+	kernel.FddsSazKey = os.Getenv("EINSTEINOS_FDDS_SAZ_KEY")
+	kernel.FddsSazURL = os.Getenv("EINSTEINOS_FDDS_SAZ_URL")
+	if b := os.Getenv("EINSTEINOS_FDDS_SAZ_BRANCH"); b != "" {
+		kernel.FddsSazBranch = b
+	}
+	if m, ok := mail.FromEnv(); ok {
+		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }
+	}
+	go kernel.FddsSazWatch(context.Background())
 }
