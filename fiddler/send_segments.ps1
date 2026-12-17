@@ -11,7 +11,9 @@ param(
     [int]$Port = 8855,
     [int]$Window = 20,
     [double]$Hold = 30,        # seconds an idle connection stays open
-    [double]$UntilIdle = 0     # > 0: exit after this many seconds with nothing to send (tests)
+    [double]$UntilIdle = 0,    # > 0: exit after this many seconds with nothing to send (tests)
+    [double]$MinRate = 20000   # bytes/s the tunnel is taken to carry at worst: the wait for an ack is
+                               # 30 s + what is in flight at this rate (an 8.5 MB segment: 7 minutes)
 )
 $ErrorActionPreference = "Stop"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -71,19 +73,28 @@ function Send-Capture([string]$cap) {
                 continue
             }
             $stats.LastBusy = [DateTime]::UtcNow
+            $inFlight = 0
             foreach ($s in $todo) {
                 $data = [System.IO.File]::ReadAllBytes($s.Path)
+                $inFlight += $data.Length
+                if ($data.Length -ge 1MB) { Write-Host ("send_segments: {0} is {1:N1} MB" -f $s.Name, ($data.Length / 1MB)) }
                 $ms = New-Object System.IO.MemoryStream; $bw = New-Object System.IO.BinaryWriter($ms)
                 $bw.Write([uint64]$s.Seq); Write-Str $bw $capBytes; Write-Str $bw $utf8.GetBytes($s.Name); Write-Str $bw $data; $bw.Flush()
                 Send-Record $w 'Z' $ms.ToArray()
                 $stats.Bytes += $data.Length
             }
             $last = $todo[-1].Seq
+            $tcp.ReceiveTimeout = [int](30000 + 1000 * $inFlight / $MinRate)
+            $t0 = [DateTime]::UtcNow
             while ($acked -lt $last) {
                 $acked = Read-U64 $ns
                 foreach ($s in $todo) {
                     if ($s.Seq -le $acked -and (Test-Path -LiteralPath $s.Path)) { Move-Sent $s $sentDir; $stats.Segments++ }
                 }
+            }
+            $took = ([DateTime]::UtcNow - $t0).TotalSeconds
+            if ($inFlight -ge 1MB -or $took -ge 5) {
+                Write-Host ("send_segments: up to seq {0}: {1:N1} MB acked in {2:N1} s" -f $last, ($inFlight / 1MB), $took)
             }
         }
     } finally {

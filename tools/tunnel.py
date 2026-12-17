@@ -1,20 +1,27 @@
 """A TCP forwarder standing in for the ssh tunnel (ssh -L LISTEN:127.0.0.1:TARGET) in a test:
 kill -9 it to drop the tunnel the way a dead ssh does, start it again to reconnect.
 
-    python3 tunnel.py LISTEN_PORT TARGET_PORT
+    python3 tunnel.py LISTEN_PORT TARGET_PORT [BYTES_PER_SECOND]
+
+BYTES_PER_SECOND: the tunnel carries no more than that each way, as a slow ssh path does.
 """
 import socket
 import sys
 import threading
+import time
+
+RATE = float(sys.argv[3]) if len(sys.argv) > 3 else 0
 
 
 def pump(a, b):
     try:
         while True:
-            d = a.recv(65536)
+            d = a.recv(65536 if not RATE else max(1024, int(RATE / 20)))
             if not d:
                 break
             b.sendall(d)
+            if RATE:
+                time.sleep(len(d) / RATE)
     except OSError:
         pass
     for s in (a, b):
