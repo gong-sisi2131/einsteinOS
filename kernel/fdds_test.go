@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -228,5 +229,68 @@ func TestFddsMailsAHandBeingPlayedEveryFiveSeconds(t *testing.T) {
 	defer mu.Unlock()
 	if len(subjects) != 2 || !strings.HasPrefix(subjects[0], "南宁麻将 第1局 进行中 tick 25") || subjects[1] != "南宁麻将 第1局" {
 		t.Fatalf("digests: %q", subjects)
+	}
+}
+
+func TestFddsShadowDecidesWithinItsDeadlineAndSaysNothingUntilTheHandIsOver(t *testing.T) {
+	_, evs := referenceHand(t)
+	oldF, oldW, oldK, oldD := fddsForkFn, fddsWaitFn, fddsKillFn, FddsShadowDeadline
+	defer func() {
+		fddsForkFn, fddsWaitFn, fddsKillFn, FddsShadowDeadline, FddsShadow = oldF, oldW, oldK, oldD, false
+	}()
+	FddsShadow, FddsShadowDeadline = true, 300*time.Millisecond
+	var mu sync.Mutex
+	prompts := map[int]string{}
+	stops := map[int64]chan struct{}{}
+	fddsForkFn = func(prompt string) (int64, error) {
+		var seq int
+		fmt.Sscanf(prompt[strings.Index(prompt, "seq=")+4:], "%d", &seq)
+		mu.Lock()
+		prompts[seq] = prompt
+		stop := make(chan struct{})
+		stops[int64(seq)] = stop
+		mu.Unlock()
+		go func() { // a conversation answering at once, then better, but #3 never
+			if seq == 3 {
+				return
+			}
+			FddsAnswer(seq, "E") // anything first
+			time.Sleep(20 * time.Millisecond)
+			switch {
+			case strings.HasPrefix(prompt, "claim"):
+				FddsAnswer(seq, "pong")
+			case seq == 39:
+				FddsAnswer(seq, "9s")
+			}
+		}()
+		return int64(seq), nil
+	}
+	fddsWaitFn = func(pid int64) { mu.Lock(); c := stops[pid]; mu.Unlock(); <-c }
+	fddsKillFn = func(pid int64) { mu.Lock(); close(stops[pid]); mu.Unlock() }
+
+	var before, after []nnmj.Event
+	for i, e := range evs {
+		if e["ev"] == "settle" {
+			before, after = evs[:i], evs[i:]
+			break
+		}
+	}
+	if got := fddsShadowTake(before, 1); got != nil {
+		t.Fatalf("decisions given out before the hand was settled: %v", got)
+	}
+	time.Sleep(400 * time.Millisecond)
+	ds := fddsShadowTake(after, 2)
+	body := fddsShadowBody(ds)
+	for _, want := range []string{"#3 discard: 决策 - (超时) 玩家 5p", "#38 claim: 决策 pong", "玩家 pong =", "#39 discard: 决策 9s", "玩家 9s ="} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("no %q in:\n%s", want, body)
+		}
+	}
+	p := prompts[38]
+	if !strings.HasPrefix(p, "claim seq=38 ") || !strings.Contains(p, "offer=1m") || !strings.Contains(p, "pong|pass") {
+		t.Fatalf("prompt of #38: %s", p)
+	}
+	if !strings.Contains(prompts[11], "last_in_time=") || strings.Contains(prompts[11], "{") {
+		t.Fatalf("prompt of #11 not formatted: %s", prompts[11])
 	}
 }
