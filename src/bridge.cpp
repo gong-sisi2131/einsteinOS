@@ -5,7 +5,8 @@
 // overlap, so the bridge keeps, per capture, which sessions and which WebSocket message ids it
 // has written, and writes only what is new:
 //   a session        once, when its _m.xml says it is finished (ClientDoneResponse set); until
-//                    then it is still in flight and a later segment brings it again
+//                    then it is still in flight and a later segment brings it again.  A WebSocket's
+//                    session also once at its handshake (101): Fiddler finishes it at the close
 //   a WebSocket      every message whose ID it has not written yet, in ID order
 // The segment is acked only after all of it is written.
 // A sender that connects again (a tunnel broke) is told where to resume; a record sent twice is
@@ -61,7 +62,8 @@ struct Stats {
 
 // what of each capture is already on DDS (the segments overlap)
 struct Written {
-    std::set<int32_t> sessions;
+    std::set<int32_t> sessions;     // written finished
+    std::set<int32_t> handshakes;   // a WebSocket written at its handshake, not finished yet
     std::map<int32_t, std::set<int32_t>> ws;   // sid -> message ids
 };
 static std::mutex g_ingest_mu;
@@ -112,20 +114,24 @@ static bool ingest(const SazSegment& z, Stats& st, fiddler_dds::dds::DataWriter*
     };
     for (auto& [sid, p] : by_sid) {
         if (!done.sessions.count(sid)) {
-            if (p.c && p.s && p.m && finished(*p.m)) {
+            // Fiddler finishes a WebSocket's session when the socket closes, minutes after its
+            // handshake: the session is written at the handshake (101 in its response) and written
+            // again, the same instance, once finished -- a reader knows the socket while it is open
+            bool ws101 = p.c && p.s && p.m && p.s->rfind("HTTP/1.1 101", 0) == 0;
+            bool fin = p.c && p.s && p.m && finished(*p.m);
+            if (fin || (ws101 && !done.handshakes.count(sid))) {
                 HttpSession s;
                 s.capture = z.capture;
                 s.sid = sid;
                 s.request = bytes_of(*p.c);
                 s.response = bytes_of(*p.s);
                 s.meta = bytes_of(*p.m);
-                s.websocket = p.w != nullptr || p.s->rfind("HTTP/1.1 101", 0) == 0;
+                s.websocket = p.w != nullptr || ws101;
                 if (!timed([&] { return w_session->write(&s); })) { ok = false; break; }
-                done.sessions.insert(sid);
+                (fin ? done.sessions : done.handshakes).insert(sid);
                 ++n_s;
-            } else {
-                ++flight;
             }
+            if (!fin) ++flight;
         }
         if (p.w) {
             auto& ids = done.ws[sid];
