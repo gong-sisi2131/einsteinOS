@@ -44,6 +44,9 @@ func startFiddlerWatch() {
 	// EINSTEINOS_FDDS_REVIEW=1: a judge conversation reviews each settled hand, cut at 10 s from its
 	// fork (kernel/fdds_conv.go), before the hand is mailed
 	kernel.FddsReview = os.Getenv("EINSTEINOS_FDDS_REVIEW") == "1"
+	// EINSTEINOS_FDDS_SHADOW=1: a conversation decides at each of this player's decision points
+	// within 10 s, held back until the hand is settled (kernel/fdds_shadow.go)
+	kernel.FddsShadow = os.Getenv("EINSTEINOS_FDDS_SHADOW") == "1"
 	m, mailOn := mail.FromEnv()
 	if mailOn {
 		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }

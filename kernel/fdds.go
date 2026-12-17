@@ -185,6 +185,7 @@ func fddsTick() {
 	tick := fdds.tick
 	fdds.mu.Unlock()
 
+	shadow := fddsShadowTake(evs, tick) // decisions start on this tick's frame (fdds_shadow.go)
 	if len(evs) > 0 {
 		f := FddsFrame{Tick: tick, Jiffies: int64(include.Jiffies), Events: evs}
 		for _, id := range readers {
@@ -198,7 +199,9 @@ func fddsTick() {
 	}
 	if settled != nil && FddsDigest != nil {
 		subject := fmt.Sprintf("南宁麻将 第%d局", n)
-		fddsMail(func() (string, string) { return subject, fddsDigestBody(settled, nnmj.Check(settledEvs)) })
+		fddsMail(func() (string, string) {
+			return subject, fddsDigestBody(settled, nnmj.Check(settledEvs)) + fddsShadowBody(shadow)
+		})
 	}
 	AddTimer(include.HZ/FddsHz, fddsTick)
 }
