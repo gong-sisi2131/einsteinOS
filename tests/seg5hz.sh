@@ -32,6 +32,10 @@ else
   python3 tools/send_segments.py $W/captures --port $TPORT --until-idle 3 --hold 2 >$W/send.log 2>&1 & SD=$!
 fi
 sleep 2; echo "$(ts) analyzer starts late, ${WORK} ms per message"
+if [ -n "${WATCH:-}" ]; then   # einsteinOS's reader (cmd/fiddlerwatch) through fiddler_tap, also late
+  echo "$(ts) einsteinOS fiddlerwatch starts late, through $B/fiddler_tap"
+  $WATCH -tap $B/fiddler_tap -events >$W/watch.jsonl 2>$W/watch.log & WA=$!
+fi
 $B/fiddler_analyzer $W/an.jsonl --work-ms $WORK 2>$W/analyzer1.log & AN=$!
 sleep 2; echo "$(ts) tunnel dropped (kill -9)"; kill -9 $TU; sleep 2
 python3 tools/tunnel.py $TPORT $PORT & TU=$!; echo "$(ts) tunnel up again"
@@ -46,9 +50,24 @@ wait $SD; echo "$(ts) $(tail -1 $W/send.log)"
 echo "$(ts) the analyzer has $(wc -l < $W/an.jsonl) of $WANT messages at that moment"
 for i in $(seq 1 1500); do [ "$(wc -l < $W/an.jsonl)" -ge "$WANT" ] && break; sleep 0.2; done
 echo "$(ts) analyzer caught up: $(wc -l < $W/an.jsonl) lines"
+sleep 1; [ -n "${WATCH:-}" ] && { kill $WA; wait $WA 2>/dev/null; }
 kill $AN $RC; wait $AN $RC 2>/dev/null; kill $BR $TU; wait $BR 2>/dev/null
 $B/fiddler_recorder $W/store --export "$CAP" $W/export.saz
 echo "--- segments: $(ls $W/captures/$CAP/sent | wc -l) sent, $(du -sh $W/captures/$CAP/sent | cut -f1) on PC1's disk"
 echo "--- logs"; tail -n 1 $W/bridge.log; grep -E "resuming|passed over;|took" $W/bridge.log | head -6
 for f in recorder1 recorder2 analyzer1 analyzer2; do tail -n 1 $W/$f.log; done
-echo "--- check"; cd tools && python3 check_e2e.py "$SAZ" $W/store "$CAP" $W/an.jsonl $W/export.saz
+echo "--- check"; cd tools && python3 check_e2e.py "$SAZ" $W/store "$CAP" $W/an.jsonl $W/export.saz; RC_=$?
+if [ -n "${WATCH:-}" ]; then
+  python3 - "$SAZ" $W/watch.jsonl <<'PY' || RC_=1
+import json, sys
+from nnmj import events_of_saz, check
+want = [{k: v for k, v in e.items()} for e in events_of_saz(sys.argv[1])]
+got = [json.loads(l) for l in open(sys.argv[2])]
+norm = lambda es: sorted(json.dumps(e, sort_keys=True, ensure_ascii=False) for e in es)
+same = norm(got) == norm(json.loads(json.dumps(want)))
+print(f"einsteinOS fiddlerwatch: {len(got)} events through DDS, {len(want)} decoded from the capture; "
+      f"same: {same}; replay check: {check(got) or 'PASS'}")
+sys.exit(0 if same and not check(got) else 1)
+PY
+fi
+exit $RC_

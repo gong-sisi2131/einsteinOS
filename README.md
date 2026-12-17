@@ -13,6 +13,8 @@ ports); readers relink against moonds once it provides it.
     build/fiddler_recorder STORE &          # STORE/<capture>/sessions, STORE/<capture>/saz/*.saz; one per STORE (STORE.lock)
     build/fiddler_analyzer OUT.jsonl &      # one decoded message per line; one per OUT (OUT.jsonl.lock)
     build/fiddler_recorder STORE --export CAPTURE OUT.saz
+    build/fiddler_tap [--bodies] > records        # one more reader: the topics as records on stdout,
+                                                  # for einsteinOS (branch einsteinos-fiddler, net/nnmj)
 
 Fiddler side, saving at 5 Hz without clearing (what runs on PC1):
 
