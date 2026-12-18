@@ -1,4 +1,4 @@
-package main
+package fddsanswers
 
 import (
 	"os"
@@ -60,6 +60,18 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 	}
 	if c := w.segCanvas(seg); c != "1920x1000+80" {
 		t.Fatalf("the segment's canvas: %q", c)
+	}
+	// the window measured now (PC1) comes first, the segment's next
+	if c := w.canvasFor(seg); c != "1920x1000+80" {
+		t.Fatalf("no live canvas: %q", c)
+	}
+	w.Live = func() string { return "1600x900+85" }
+	if c := w.canvasFor(seg); c != "1600x900+85" {
+		t.Fatalf("the live canvas: %q", c)
+	}
+	w.Live = func() string { return "" }
+	if c := w.canvasFor(seg); c != "1920x1000+80" {
+		t.Fatalf("no window measured: %q", c)
 	}
 }
 
