@@ -56,8 +56,8 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 // pending and an answer made at once; put in the prompt by .format, so a conversation fetches and
 // runs it and does not write a reader: 12/18 02:53-02:58 e6a5cacc and 1b6e800b spent 26 and 11 tool
 // calls, 3 and 2 minutes, before one answer each, past its deadline
-var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/2897861fa1dafee6ce5ac339935d07943db282a8/fddsgame"
-var FddsSazDecoderSHA256 = "b5a9d80acab2819c193b0bf12ba5c1afca135f729e76aca3c5ebbb7bb21498e3"
+var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/64c0802b0bebae3302416b6fc040c8733d14c1fa/fddsgame"
+var FddsSazDecoderSHA256 = "bfe813be40c157e5d8b0816b7542c2b509e0a931437152a3672ce7994a045b58"
 
 // fddsSazKeep bounds the commits remembered for timing answers.
 const fddsSazKeep = 4096
