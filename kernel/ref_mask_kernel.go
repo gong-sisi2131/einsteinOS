@@ -10,11 +10,19 @@ package kernel
 // .einsteinOS/verify/<unit>/build.sh and test.sh, and a prompt's branch names counted as 152
 // occurrences "left after masking". They are kept out of the mask; for any other reference they
 // hold none of its names and nothing changes.
+//
+// 12/17 11:58–15:06 the kernel's done marker went the same way: EINSTEINOS_DONE holds the
+// reference's name in capitals, and dev_unit_2 of u7798a30cbc (7dd9ed70) was told to end with
+// "REF_DONE". It wrote that at the end of 19 of its 20 rounds; HasDoneMarker reads
+// EINSTEINOS_DONE, so no done line of it was ever verified (no dev_preverify, no "done marker
+// seen" in the log), and it ran to its round limit taking the silence for a plan with no conv
+// field, then for theory it had to fetch — the four theory files behind three lean_copied.
+// The marker is one of the kernel's names.
 
 import "strings"
 
 // kernelNames: the kernel's own names that hold the word "einsteinOS", longest first
-var kernelNames = []string{".einsteinOS", "einsteinOS/"}
+var kernelNames = []string{DoneMarker, ".einsteinOS", "einsteinOS/"}
 
 // kernelNameHold: a private-use rune per kernel name, standing for it while the mask runs
 func kernelNameHold(i int) string { return string(rune(0xE000 + i)) }

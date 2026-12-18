@@ -73,3 +73,21 @@ func TestTheSweepRenamesNoneOfTheKernelsOwnPaths(t *testing.T) {
 		t.Error("nothing masked")
 	}
 }
+
+// 12/17 11:58–15:06 dev_unit_2 of u7798a30cbc (7dd9ed70) was told to end with "REF_DONE": the
+// mask had taken the kernel's done marker for the reference's name. It wrote REF_DONE at the end
+// of 19 of its 20 rounds, HasDoneMarker never matched, no done line was verified, and the
+// conversation ran to its round limit guessing why the kernel never took it.
+func TestTheDoneMarkerIsNotMaskedAsTheReferencesName(t *testing.T) {
+	m := newRefMask(refMaskIdent, "gong-sisi2131/einsteinOS")
+	out := m.Replace(DoneInstruction())
+	if !strings.Contains(out, DoneMarker) {
+		t.Fatalf("the done marker the conversation is told was masked: %s", out)
+	}
+	if !HasDoneMarker("build and test pass\n" + DoneMarker) {
+		t.Fatal("the line a conversation is told to write is the one HasDoneMarker reads")
+	}
+	if MaskReferenceText(DoneMarker) != DoneMarker {
+		t.Error("what this machine prints keeps the done marker too")
+	}
+}
