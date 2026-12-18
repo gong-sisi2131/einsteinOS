@@ -463,3 +463,26 @@ func TestWatchAnswersTheDecisionsAsTheyCome(t *testing.T) {
 		t.Fatalf("answered %d in the watch: %s\n%s", n, sum, out.String())
 	}
 }
+
+// A decision still pending in the next commits (another player's frames between) is answered greedily
+// once, not once a commit (12/18 07:41:46-07:42:04 four "6s" for one discard).
+func TestOneGreedyAnswerADecisionAcrossCommits(t *testing.T) {
+	url, work, rest := pendingRepo(t, "")
+	l1, _, err := Once(url, "", "", true, time.Hour)
+	if err != nil || !strings.Contains(l1, "answered=pushed") {
+		t.Fatalf("first: %v %s", err, l1)
+	}
+	git := func(a ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+	}
+	// a commit that changes nothing of the decision: the same segments, a new commit
+	git("commit", "-q", "--allow-empty", "-m", "seg")
+	git("push", "-q", "origin", "HEAD:main")
+	l2, _, err := Once(url, "", "", true, time.Hour)
+	if err != nil || field(l2, "sha") == field(l1, "sha") || !strings.Contains(l2, "answered=already") {
+		t.Fatalf("the same decision, a new commit: %v %s", err, l2)
+	}
+	_ = rest
+}

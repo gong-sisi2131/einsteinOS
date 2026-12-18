@@ -29,7 +29,15 @@ func Answer(dir, line string) string {
 	if sha == "" || sha == "-" || greedy == "" || greedy == "-" || field(line, "settled") == "true" {
 		return "-"
 	}
-	return answerPush(dir, sha+" "+greedy) + " " + greedy
+	return answerPush(dir, sha+" "+greedy+"\n\n"+decisionKey(line)) + " " + greedy
+}
+
+// decisionKey: the decision a commit's state is pending — capture, seq and kind — written in the
+// answer's message body, so that a decision still pending in the next commits (other players'
+// frames come between) is answered greedily once: 12/18 07:41:46-07:42:04 four commits with the
+// same discard pending were each answered "6s", 07:42:26-07:43:05 four "8s"
+func decisionKey(line string) string {
+	return "decision " + field(line, "capture") + " " + field(line, "seq") + " " + field(line, "pending")
 }
 
 // answerPush commits msg on the answers branch as it is at the origin and pushes it; a push refused
@@ -59,10 +67,15 @@ func answerOnce(dir, msg string) string {
 		parent, _ = git("rev-parse", "refs/remotes/origin/"+answerBranch)
 		tree, _ = git("rev-parse", parent+"^{tree}")
 	}
-	if parent != "" { // one answer a commit: the conversation runs fddsgame again and again
+	if parent != "" { // one answer a commit, one greedy answer a decision
 		sha := strings.Fields(msg)[0]
 		if log, _ := git("log", "--format=%s", "-500", parent); answered(log, sha) {
 			return "already"
+		}
+		if _, key, ok := strings.Cut(msg, "\n\n"); ok {
+			if bodies, _ := git("log", "--format=%b", "-500", parent); strings.Contains("\n"+bodies+"\n", "\n"+key+"\n") {
+				return "already"
+			}
 		}
 	}
 	if tree == "" { // a branch not there yet: the empty tree
