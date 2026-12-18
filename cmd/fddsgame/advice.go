@@ -71,7 +71,7 @@ func handOf(line string) []string {
 	return strings.Fields(line[i+len("hand=[") : i+j])
 }
 
-// bySuit: 万 一二六｜筒 三三｜条 八九｜字 北风 白板
+// bySuit: 万 一二六｜条 八九｜筒 三三｜字 北风 白板 — the client's order (万 < 条 < 筒 < 字)
 func bySuit(h []string) string {
 	groups := map[string][]string{}
 	for _, t := range h {
