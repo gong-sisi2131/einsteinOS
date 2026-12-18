@@ -227,7 +227,7 @@ function Push-Capture([string]$cap) {
             # the branch moved on there (another pusher): put ours after it and push again, once; the
             # segment files have their own names, so the rebase meets no conflict. 12/18 03:2x PC1:
             # '! [rejected] HEAD -> main (fetch first)' on every try after, the sender stuck for good
-            if ($_.Exception.Message -notmatch 'fetch first|non-fast-forward') { throw }
+            if ($_.Exception.Message -notmatch 'fetch first|non-fast-forward|cannot lock ref') { throw }
             try { Invoke-Git @('pull', '-q', '--rebase', 'origin', $GitBranch) }
             catch { & git -C $GitRepo rebase --abort 2>&1 | Out-Null; throw }
             Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
