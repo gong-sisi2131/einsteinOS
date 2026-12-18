@@ -245,6 +245,14 @@ function Push-Capture([string]$cap) {
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 if ($GitRepo) {
+    # one sender a repository: a second one pushes the same capture's segments and each rejects the
+    # other's pushes; the lock is held, not shared, for this process's life
+    try {
+        $lock = [System.IO.File]::Open((Join-Path (Join-Path $GitRepo '.git') 'fdds_sender.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch {
+        Write-Host "send_segments: another send_segments runs on $GitRepo (.git\fdds_sender.lock is held): stop it first"
+        exit 1
+    }
     Write-Host "send_segments: $Root -> $GitRepo (git push to its origin, branch $GitBranch)"
     $idleSince = [DateTime]::UtcNow
     while ($true) {
