@@ -57,12 +57,12 @@ def testWidescreen : TM Unit := do
 -- the client's order: by card value, the drawn card kept last; classify for laizi and ding que
 def testSort : TM Unit := do
   let deal := ["P", "1m", "E", "9s", "6m", "C", "5p", "9m", "1p", "W", "2p", "F", "9p"].filterMap cardValue
-  let o := sortDataByChair deal.toArray 0
-  check "Sort deal" ((o.toList.map nameOf) == ["1m", "6m", "9m", "9s", "1p", "2p", "5p", "9p", "E", "W", "C", "F", "P"]) (toString (o.toList.map nameOf))
-  let o := sortDataByChair #[0x21, 0x05, 0x31, 0x03] 1
-  check "Sort keeps last" (o == #[0x05, 0x21, 0x31, 0x03]) (toString o)
-  check "Sort laizi first" (sortDataByChair #[0x05, 0x21, 0x03] 0 [0x21] == #[0x21, 0x03, 0x05]) ""
-  check "Sort dingque last" (sortDataByChair #[0x13, 0x05, 0x21, 0x02] 0 [] (some 0) == #[0x13, 0x21, 0x02, 0x05]) ""
+  let o := sortDataByChair deal 0
+  check "Sort deal" ((o.map nameOf) == ["1m", "6m", "9m", "9s", "1p", "2p", "5p", "9p", "E", "W", "C", "F", "P"]) (toString (o.map nameOf))
+  let o := sortDataByChair [0x21, 0x05, 0x31, 0x03] 1
+  check "Sort keeps last" (o == [0x05, 0x21, 0x31, 0x03]) (toString o)
+  check "Sort laizi first" (sortDataByChair [0x05, 0x21, 0x03] 0 [0x21] == [0x21, 0x03, 0x05]) ""
+  check "Sort dingque last" (sortDataByChair [0x13, 0x05, 0x21, 0x02] 0 [] (some 0) == [0x13, 0x21, 0x02, 0x05]) ""
 
 -- the place of a card: the drawn one last, its slot the layout's
 def testPosition : TM Unit := do
