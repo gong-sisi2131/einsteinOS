@@ -257,6 +257,23 @@ function Push-Capture([string]$cap) {
 }
 
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
+# the console's QuickEdit off: a click or a selection in this window stops the process at its next
+# write until the selection is cleared — 12/18 15:43:07-15:45:19 PC1's Fiddler sealed seg000130-228
+# one by one while the sender, with no failure written, pushed none of them, and pushed 99 at once at
+# 15:45:22; linux1, seeing no commit for 33 s, took the hand for over and ended its conversation
+if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+    try {
+        Add-Type -Namespace Fdds -Name Con -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, uint m);
+'@
+        $hIn = [Fdds.Con]::GetStdHandle(-10); $mode = 0
+        if ([Fdds.Con]::GetConsoleMode($hIn, [ref]$mode)) {
+            [void][Fdds.Con]::SetConsoleMode($hIn, ($mode -band (-bnot 0x40)) -bor 0x80)   # ~QUICK_EDIT, EXTENDED_FLAGS
+        }
+    } catch { }
+}
 if ($GitRepo) {
     # one sender a repository: a second one pushes the same capture's segments and each rejects the
     # other's pushes; the lock is held, not shared, for this process's life
