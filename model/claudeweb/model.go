@@ -899,6 +899,7 @@ rounds:
 			}
 			select {
 			case <-ctx.Done():
+				m.stopKilled(st.convID, childRole)
 				body.Close()
 				doExit(exitSignal, "[interrupted]")
 				return
@@ -1929,3 +1930,16 @@ func describeModelUpdate(data []byte, requested string) string {
 const concurrencyRetryMax = 3
 
 var concurrencyBackoff = 2 * time.Minute
+
+// stopKilled: a conversation whose commands run only in its sandbox, killed here (SIGKILL: its
+// context done), is stopped there too — 12/17 17:49 the fdds judges cut at their deadline here ran on
+// there (61c2a5c6 cut :17, ended :23), and 12/18 03:3x-03:43 1d7b8f4e ran 44 tool calls and 8
+// minutes of thinking after its hand was over
+func (m *Model) stopKilled(convID, role string) {
+	if convID == "" || !kernel.RoleRunsInSandbox(role) {
+		return
+	}
+	if err := m.client.StopResponse(convID); err != nil {
+		log.Printf("claudeweb: %s killed here, stop_response: %v", truncate(convID, 8), err)
+	}
+}
