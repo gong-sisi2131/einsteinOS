@@ -52,6 +52,10 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
 	"answer: einsteinos fdds answer <sha> <a tile|pong|pass>   state: einsteinos fdds state\n"
 
+// FddsSazIdle: how long the live conversation's next message waits for a new commit before the
+// conversation is ended (the hand is over, or PC1 stopped pushing)
+var FddsSazIdle = 5 * time.Minute
+
 // fddsSazKeep bounds the commits remembered for timing answers.
 const fddsSazKeep = 4096
 
@@ -75,6 +79,7 @@ type fddsSazState struct {
 	inTime   int
 	late     int
 	refused  int                       // for commits not read
+	given    string                    // the newest commit the live conversation has been given
 	answers  map[string]*fddsSazAnswer // since the last digest, by commit
 }
 
@@ -185,7 +190,7 @@ func fddsSazSaw(h string) {
 		}
 	}
 	if !s.live && (s.forks == 0 || fddsSazNow().Sub(s.forkedAt) >= FddsSazRestart) {
-		s.live, s.forkedAt = true, fddsSazNow()
+		s.live, s.forkedAt, s.given = true, fddsSazNow(), h
 		s.forks++
 		url := FddsSazURL
 		if url == "" {
@@ -337,4 +342,30 @@ func FddsSazStatForTest() [3]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return [3]int{s.inTime, s.late, s.refused}
+}
+
+// FddsLiveNext is the live conversation's next message after a round: it waits until this machine
+// has read a commit newer than the one the conversation was last given and is that commit's state
+// line (the .format fields as they are now) — never an empty Continue: 12/18 01:11 a55753b4 was sent
+// "这一轮没有工具调用" three times and answered "收到，待命中" three times, three requests for nothing.
+// "" when no new commit comes within FddsSazIdle.
+func FddsLiveNext() string {
+	until := time.Now().Add(FddsSazIdle)
+	for {
+		s := &fddsSaz
+		s.mu.Lock()
+		h := s.head
+		fresh := h != "" && h != s.given
+		if fresh {
+			s.given = h
+		}
+		s.mu.Unlock()
+		if fresh {
+			return strings.TrimSpace(fddsSazStateLine())
+		}
+		if time.Now().After(until) {
+			return ""
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

@@ -1563,7 +1563,19 @@ rounds:
 		}
 
 		var localDiff strings.Builder
-		localDiff.WriteString(writebackText(childRole, toolResults, st.commits))
+		if childRole == kernel.RoleFddsLive && len(toolResults) == 0 {
+			// the live fdds conversation's next message is the next commit's facts, sent when it
+			// comes — not an empty Continue (kernel.FddsLiveNext)
+			next := kernel.FddsLiveNext()
+			if next == "" {
+				doExit(exitNormal, fmt.Sprintf("[no new commit of the capture in %s]", kernel.FddsSazIdle))
+				return
+			}
+			log.Printf("claudeweb: %s: the next commit's facts: %s", truncate(convID, 8), truncate(next, 120))
+			localDiff.WriteString(roundMessage(childRole, writebackNoneWhat, next, st.commits))
+		} else {
+			localDiff.WriteString(writebackText(childRole, toolResults, st.commits))
+		}
 		if preRan && !preOK {
 			localDiff.WriteString(kernel.BaguKeepCommits(preReport, st.commits))
 		}

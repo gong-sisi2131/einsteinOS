@@ -174,3 +174,33 @@ func TestFddsStateCarriesTheNewestCommit(t *testing.T) {
 		t.Fatalf("state: %s", out)
 	}
 }
+
+// After a round the live conversation is sent nothing until a new commit is read; then the
+// commit's facts; nothing at all when none comes within FddsSazIdle.
+func TestFddsLiveNextWaitsForANewCommit(t *testing.T) {
+	oldIdle, oldRepo, oldNow := FddsSazIdle, FddsSazRepo, fddsSazNow
+	defer func() {
+		FddsSazIdle, FddsSazRepo, fddsSazNow = oldIdle, oldRepo, oldNow
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	FddsSazRepo, FddsSazIdle = "git@github.com:o/n.git", 2*time.Second
+	fddsSaz = fddsSazState{head: "aaaaaaa1111", given: "aaaaaaa1111", live: true, forks: 1, forkedAt: time.Now(),
+		seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	got := make(chan string, 1)
+	start := time.Now()
+	go func() { got <- FddsLiveNext() }()
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case m := <-got:
+		t.Fatalf("sent %q with no new commit", m)
+	default:
+	}
+	fddsSazSaw("bbbbbbb2222")
+	m := <-got
+	if !strings.Contains(m, "saz_sha=bbbbbbb2222 saz_prev=aaaaaaa1111") || time.Since(start) > time.Second {
+		t.Fatalf("next: %q after %s", m, time.Since(start))
+	}
+	if m := FddsLiveNext(); m != "" {
+		t.Fatalf("no new commit in %s, yet %q", FddsSazIdle, m)
+	}
+}
