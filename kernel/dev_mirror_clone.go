@@ -133,8 +133,17 @@ func MirrorCloneShellFunc() string {
 	for m, t := range mirrorTips {
 		fmt.Fprintf(&dirs, "%s|%s/*) echo %s;; ", shQuote(m), shQuote(m), shQuote(t.cloneDir))
 	}
+	// __eos_mirror_root <dir>: the registered mirror dir is in — the work tree a git command
+	// changing files (git rm, git mv) runs on here, a mirror holding no .git for git to find.
+	// 12/17 15:1x–17:0x dev_fix_1 and dev_fix_2 of u7798a30cbc removed four theory files with
+	// git rm in /home/claude/moonds-u7798a30cbc: no repository here, the files stayed.
+	var roots strings.Builder
+	for m := range mirrorTips {
+		fmt.Fprintf(&roots, "%s|%s/*) echo %s;; ", shQuote(m), shQuote(m), shQuote(m))
+	}
 	return "__eos_mirror_clone() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + arms.String() + "*) ;; esac; }\n" +
-		"__eos_git_dir() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + dirs.String() + "*) ;; esac; }\n"
+		"__eos_git_dir() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + dirs.String() + "*) ;; esac; }\n" +
+		"__eos_mirror_root() { local d; d=\"$(realpath -m -- \"$1\" 2>/dev/null)\"; case \"$d\" in " + roots.String() + "*) ;; esac; }\n"
 }
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
