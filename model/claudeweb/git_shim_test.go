@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"google.golang.org/adk/v2/kernel"
 )
 
 // 11/03 21:37:38: build.sh and test.sh written in a command that also ran git never reached
@@ -106,5 +108,52 @@ func TestAGitCommandThatChangesTheTreeRunsHere(t *testing.T) {
 	run(gitShim + "git rm -r -q include/ref/ngram && git commit -qm drop && git push origin main")
 	if _, err := os.Stat(filepath.Join(dir, "include/ref/ngram/ple_reader.hpp")); err == nil {
 		t.Fatal("git rm run here left the file")
+	}
+}
+
+// 12/17 15:1x–17:0x dev_fix_1 (069f1d4b) and dev_fix_2 (e35a2688) of u7798a30cbc removed the
+// four theory files of a lean_copied with git rm in /home/claude/moonds-u7798a30cbc, a mirror
+// holding no .git: git found no repository here, the shim said 0, the mirror kept the files, and
+// the next two verifications judged the same 170 declarations. In a mirror git rm removes here
+// what it removed in the sandbox; --cached keeps the file, and a path it cannot remove is this
+// machine's failure.
+func TestGitRmInAMirrorRemovesTheFilesHere(t *testing.T) {
+	mirror, clone := t.TempDir(), t.TempDir()
+	kernel.RegisterMirrorTip(mirror, clone, "abc")
+	defer kernel.UnregisterMirrorTip(mirror)
+	theory := ".einsteinOS/theory/7ce10f9b63d6/6e7f1b5b49/01-7683d918-9c0"
+	for _, f := range []string{theory + "/JsonPointerNavigation.lean", theory + "/JsonValueEquality.lean", "src/jsonschema/util.cc", "keep.txt"} {
+		os.MkdirAll(filepath.Join(mirror, filepath.Dir(f)), 0o755)
+		os.WriteFile(filepath.Join(mirror, f), []byte(f+"\n"), 0o644)
+	}
+	run := func(dir, cmd string) (string, error) {
+		c := exec.Command("bash", "-c", kernel.MirrorCloneShellFunc()+gitShimClone+gitShim+cmd)
+		c.Dir = dir
+		out, err := c.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(mirror, "git rm -r -q "+theory+" && git commit -qm 'drop the copies'"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(mirror, theory)); !os.IsNotExist(err) {
+		t.Fatalf("the theory copies stayed in the mirror (%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(mirror, "src/jsonschema/util.cc")); err != nil {
+		t.Fatal("git rm removed what it was not given")
+	}
+	if out, err := run(filepath.Join(mirror, "src"), "git rm --cached -q jsonschema/util.cc"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(mirror, "src/jsonschema/util.cc")); err != nil {
+		t.Fatal("git rm --cached keeps the file")
+	}
+	if out, err := run(t.TempDir(), "git -C "+mirror+" rm -q keep.txt"); err != nil {
+		t.Fatalf("git -C <mirror> rm: %v: %s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(mirror, "keep.txt")); !os.IsNotExist(err) {
+		t.Fatal("git -C <mirror> rm left the file")
+	}
+	if _, err := run(mirror, "git rm -q no/such/file"); err == nil {
+		t.Error("a path git rm cannot remove here is this machine's failure, not a 0")
 	}
 }
