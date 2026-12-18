@@ -316,6 +316,9 @@ func (r *devRun) gpuUsable() string {
 // dev_from_theorems drives the plan to "every unit passed".
 func dev_from_theorems(pid int64, step *Step) (string, error) {
 	repo := step.Owner + "/" + step.Repo
+	if err := devAfterBlockedTheory(pid, step.Owner, step.Repo); err != nil {
+		return "", err
+	}
 
 	theory := theorem_get(repo, "")
 	if theory == "" {

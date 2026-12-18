@@ -1,6 +1,9 @@
 package kernel
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // 11/03: commit 0 of 2438 completed ("2437 remaining") and nothing came next.
 func TestTheCursorMovesOnlyAfterACompletePipeline(t *testing.T) {
@@ -57,5 +60,37 @@ func TestTheNextCommitsDevBranchStartsFromTheLastCompletedOne(t *testing.T) {
 	// other dev repos are not affected
 	if devNewBranchBase("o/other") != "main" {
 		t.Fatal("base leaked across dev repos")
+	}
+}
+
+// 12/18 12:38–16:43 einsteinOS 304a4290b38e's theory was blocked four times (0/46 files
+// covered, every chunk junk while the only account answered with pages); each time the dev step
+// after it ran on the commit bound before — 7ce10f9b63d6, completed at 04:27 — planned 0 units,
+// "completed" it again, made the empty dev-40f97beaf9 the next base and queued commit 7 anew,
+// until the run's 20 steps were spent. A blocked commit is not developed, not completed and
+// moves no base: its ref_bind is queued again, and the dev step after it.
+func TestADevStepAfterABlockedTheoryCompletesNothing(t *testing.T) {
+	const pid = 77002
+	recordRefBound(pid, "gong-sisi2131/einsteinOS", boundRef{Idx: 6, SHA: "7ce10f9b63d6", Total: 1959})
+	recordRefBound(pid, "gong-sisi2131/einsteinOS", boundRef{Idx: 7, SHA: "304a4290b38e", Total: 1959,
+		Blocked: "theory coverage gate BLOCKED gong-sisi2131/einsteinOS@304a4290b38e: 0/46 files covered (0% < 50% required)"})
+	devBasesMu.Lock()
+	bases := len(devBases)
+	devBasesMu.Unlock()
+	before, _ := PRStepCount(pid)
+	_, err := dev_from_theorems(pid, &Step{Kind: STEP_DEV_FROM_THEOREMS, Owner: "gong-sisi2131", Repo: "einsteinOS"})
+	if err == nil || !strings.Contains(err.Error(), "304a4290b38e") || !strings.Contains(err.Error(), "0/46") {
+		t.Fatalf("the dev step after a blocked theory: %v", err)
+	}
+	prStepsMu.Lock()
+	steps := append([]*Step{}, prSteps[pid][before:]...)
+	prStepsMu.Unlock()
+	if len(steps) != 2 || steps[0].Kind != STEP_REF_BIND || steps[0].Command != "start=7" || steps[1].Kind != STEP_DEV_FROM_THEOREMS {
+		t.Fatalf("queued %+v", steps)
+	}
+	devBasesMu.Lock()
+	defer devBasesMu.Unlock()
+	if len(devBases) != bases {
+		t.Fatalf("a base moved: %v", devBases)
 	}
 }

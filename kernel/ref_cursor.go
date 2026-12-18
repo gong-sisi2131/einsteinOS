@@ -20,6 +20,32 @@ type boundRef struct {
 	Idx   int    // index of the bound commit in the reference's history
 	SHA   string // its sha
 	Total int    // commits in the history
+	// Blocked: why ref_bind did not theorize the commit (theory_coverage.go, refUnreadable) —
+	// the dev step after it develops nothing and completes nothing (devAfterBlockedTheory)
+	Blocked string
+}
+
+// %[1]s the reference, %[2]d the commit's index, %[3]s its sha, %[4]s why its theory was blocked
+const devBlockedTheoryFmt = "dev_from_theorems: %[1]s commit %[2]d (%[3]s) was not theorized — %[4]s; nothing is developed or completed for it, and its ref_bind is queued again"
+
+// devAfterBlockedTheory: the dev step after a ref_bind that bound a commit and blocked its
+// theory. 12/18 12:38–16:43 einsteinOS 304a4290b38e's theory was blocked four times (0/46
+// files covered, every chunk junk while the only account answered with pages); each time the
+// dev step after it ran on the commit bound before — 7ce10f9b63d6, completed at 04:27 —
+// planned 0 units, "completed" it again ("pipeline complete for commit 6"), made the empty
+// dev-40f97beaf9 the next base and queued commit 7 anew, until the run's 20 steps were spent.
+// The commit's ref_bind and a dev step are queued again, as advanceAfterPipeline queues the
+// next commit's; no base moves and no cursor is saved.
+func devAfterBlockedTheory(pid int64, owner, repo string) error {
+	b, ok := refBoundOf(pid, owner+"/"+repo)
+	if !ok || b.Blocked == "" {
+		return nil
+	}
+	err := fmt.Errorf(devBlockedTheoryFmt, owner+"/"+repo, b.Idx, short_sha(b.SHA), b.Blocked)
+	log.Print(err)
+	pr_push_step(pid, &Step{Kind: STEP_REF_BIND, Owner: owner, Repo: repo, Command: fmt.Sprintf("start=%d", b.Idx)})
+	pr_push_step(pid, &Step{Kind: STEP_DEV_FROM_THEOREMS, Owner: owner, Repo: repo})
+	return err
 }
 
 var (

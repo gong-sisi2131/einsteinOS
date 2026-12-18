@@ -362,6 +362,8 @@ func ref_bind_at(pid int64, owner, repo string, startIdx int) (string, error) {
 	if missing := refUnreadable(owner, repo, theoryCommit.SHA, theoryFiles, refUnreadableRounds); len(missing) > 0 {
 		err := fmt.Errorf(refUnreadableFmt, owner, repo, short_sha(theoryCommit.SHA), len(missing), shortList(missing, 10))
 		log.Printf("ref_bind: %v", err)
+		// the dev step after it develops nothing for it (devAfterBlockedTheory)
+		recordRefBound(pid, owner+"/"+repo, boundRef{Idx: theoryIdx, SHA: theoryCommit.SHA, Total: len(commits), Blocked: err.Error()})
 		return "", err
 	}
 	ref_theorize(pid, owner, repo, theoryCommit.SHA, "", len(theoryFiles), theoryCommit.Message)
@@ -370,6 +372,8 @@ func ref_bind_at(pid int64, owner, repo string, startIdx int) (string, error) {
 	// "theorized". Blocking here is deliberate — see theory_coverage.go.
 	if gerr := theoryCoverageGate(owner+"/"+repo, theoryCommit.SHA); gerr != nil {
 		log.Printf("ref_bind: %v", gerr)
+		// the dev step after it develops nothing for it (devAfterBlockedTheory)
+		recordRefBound(pid, owner+"/"+repo, boundRef{Idx: theoryIdx, SHA: theoryCommit.SHA, Total: len(commits), Blocked: gerr.Error()})
 		return "", gerr
 	}
 
