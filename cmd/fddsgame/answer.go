@@ -104,5 +104,31 @@ func Choose(dir, line, choice string) string {
 	if sha == "" || sha == "-" || pending == "" || pending == "none" || field(line, "settled") == "true" {
 		return "- nothing pending"
 	}
+	if !fits(line, pending, choice) {
+		return "- not a choice of " + pending
+	}
 	return answerPush(dir, sha+" "+choice) + " " + choice
+}
+
+// fits: a discard is of a tile in the hand (or the one drawn), a claim is pong or pass — a choice for
+// another decision than the pending one is not an answer to it
+func fits(line, pending, choice string) bool {
+	switch pending {
+	case "claim":
+		return choice == "pong" || choice == "pass"
+	case "discard":
+		if choice == field(line, "drawn") {
+			return true
+		}
+		if i := strings.Index(line, "hand=["); i >= 0 {
+			if j := strings.Index(line[i:], "]"); j > 0 {
+				for _, t := range strings.Fields(line[i+len("hand=[") : i+j]) {
+					if t == choice {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

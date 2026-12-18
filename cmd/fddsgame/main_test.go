@@ -339,11 +339,18 @@ func TestTheConversationsChoiceIsPushedByFddsgameOnlyWhenPending(t *testing.T) {
 	if got := Choose(dir, noneLine, "9m"); got != "- nothing pending" {
 		t.Fatalf("nothing pending: %q", got)
 	}
-	if got := Choose(dir, pendingLine, "5m"); got != "pushed 5m" {
+	if got := Choose(dir, pendingLine, "pong"); got != "- not a choice of discard" {
+		t.Fatalf("a claim's choice for a discard: %q", got)
+	}
+	if got := Choose(dir, pendingLine, "ZZ"); got != "- not a choice of discard" {
+		t.Fatalf("a tile not in the hand: %q", got)
+	}
+	inHand := field(pendingLine, "greedy") // the greedy answer is a tile of the hand
+	if got := Choose(dir, pendingLine, inHand); got != "pushed "+inHand {
 		t.Fatalf("pending: %q", got)
 	}
 	log := git(origin, "log", "--format=%s", "answers")
-	if log != field(pendingLine, "sha")+" 5m\nanswers" {
+	if log != field(pendingLine, "sha")+" "+inHand+"\nanswers" {
 		t.Fatalf("answers branch: %q", log)
 	}
 }
