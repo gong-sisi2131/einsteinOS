@@ -1140,6 +1140,9 @@ rounds:
 			}
 		}
 
+		// the live fdds conversation's answers written in its text are the kernel's (fdds_text.go);
+		// a round that gave one is not an idle round
+		answeredInText := fddsAnswersIn(convID, childRole, textBuf.String()) > 0
 		if len(collectedTools) == 0 {
 			text := textBuf.String()
 			if text == "" {
@@ -1421,6 +1424,7 @@ rounds:
 				// the turn is finished and persisted.
 				event.Text = textBuf.String()
 				event.Settled = false
+				event.HasTools = answeredInText
 				if kernel.HasDoneMarker(event.Text) {
 					event.Settled = settledNow(convID)
 					log.Printf("claudeweb: done marker seen in round %d, settled=%v", st.rounds, event.Settled)
