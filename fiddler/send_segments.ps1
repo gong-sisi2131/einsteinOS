@@ -24,7 +24,10 @@ param(
                                # 30 s + what is in flight at this rate (an 8.5 MB segment: 7 minutes)
     [string]$GitRepo = "",
     [string]$GitBranch = "main",
-    [switch]$KeepQuickEdit     # leave the console's QuickEdit on (a selection then pauses the sender)
+    [switch]$KeepQuickEdit,    # leave the console's QuickEdit on (a selection then pauses the sender)
+    [string]$GameWindow = '微乐*麻将*',  # the game's window title (WeChatAppEx's mini program window)
+    [double]$GameTitlebar = 85,          # the mini program's own top bar inside the window, pixels
+    [string]$Canvas = ''                 # the canvas as given (tests); empty: measured from the window
 )
 # every line the sender writes goes to <Root>\send_segments.log too, to be read or copied there while
 # the console's QuickEdit is off (12/18: with it off the window takes no selection)
@@ -32,6 +35,39 @@ function Say([string]$m) {
     Write-Host $m
     try { [System.IO.File]::AppendAllText((Join-Path $Root 'send_segments.log'), ("{0:HH:mm:ss} {1}" -f (Get-Date), $m) + [Environment]::NewLine) } catch { }
 }
+# Get-Canvas: the game window's canvas, "<width>x<height>+<titlebar>" in screen pixels — its client
+# area less the mini program's top bar — for the mailer's mjpos to place the advised card in the window
+# as it is now, not as a screenshot once had it (FDDS_CANVAS=1726x971+85); empty with no window
+$script:canvasAt = [DateTime]::MinValue; $script:canvasNow = ''
+function Get-Canvas {
+    if ($Canvas) { return $Canvas }
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return '' }
+    if (([DateTime]::UtcNow - $script:canvasAt).TotalSeconds -lt 2) { return $script:canvasNow }
+    $script:canvasAt = [DateTime]::UtcNow
+    try {
+        if (-not ('Fdds.Win' -as [type])) {
+            Add-Type -Namespace Fdds -Name Win -MemberDefinition @'
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct RECT { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")] public static extern bool GetClientRect(System.IntPtr h, out RECT r);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+'@
+            [void][Fdds.Win]::SetProcessDPIAware()   # screen pixels, as the screenshots are
+        }
+        $p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like $GameWindow } | Select-Object -First 1
+        $script:canvasNow = ''
+        if ($p -and -not [Fdds.Win]::IsIconic($p.MainWindowHandle)) {
+            $r = New-Object Fdds.Win+RECT
+            if ([Fdds.Win]::GetClientRect($p.MainWindowHandle, [ref]$r)) {
+                $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top - $GameTitlebar
+                if ($w -gt 0 -and $h -gt 0) { $script:canvasNow = "{0}x{1}+{2}" -f $w, $h, $GameTitlebar }
+            }
+        }
+    } catch { $script:canvasNow = '' }
+    return $script:canvasNow
+}
+
 $ErrorActionPreference = "Stop"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
@@ -261,7 +297,9 @@ function Push-Capture([string]$cap) {
         $t0 = [DateTime]::UtcNow
         Invoke-Git @('add', '--', "$cap/$name")
         $tAdd = $sw.Elapsed.TotalSeconds
-        Invoke-Git @('commit', '-q', '--allow-empty', '-m', "$cap $name")   # empty: the same file again after a failed push
+        # the game window's canvas with the segment (Get-Canvas): the mailer places the advised card in it
+        $cv = Get-Canvas; $msg = "$cap $name"; if ($cv) { $msg += " canvas=$cv" }
+        Invoke-Git @('commit', '-q', '--allow-empty', '-m', $msg)   # empty: the same file again after a failed push
         $tCommit = $sw.Elapsed.TotalSeconds
         # refs/heads/hand moves with a commit whose segment carries the hand (Test-Hand): linux1 starts
         # and keeps its conversation on it, not on every push — 12/18 08:10-08:36 the lobby's socket,
