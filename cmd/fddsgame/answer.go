@@ -23,7 +23,7 @@ func field(line, name string) string {
 // the origin — so a decision is answered in the same tool call that reads it: 12/18 05:53:31-55
 // c0b49e2b read greedy=9m at its second call and pushed it at its third, after 6-8 s of thinking
 // and a second clone of the repository.  It says what it did: "<choice> pushed", or "-" when
-// nothing is pending.
+// nothing is pending, "already" when the branch holds an answer for that commit.
 func Answer(dir, line string) string {
 	sha, greedy := field(line, "sha"), field(line, "greedy")
 	if sha == "" || sha == "-" || greedy == "" || greedy == "-" || field(line, "settled") == "true" {
@@ -46,6 +46,12 @@ func answerPush(dir, msg string) string {
 		parent, _ = git("rev-parse", "refs/remotes/origin/"+answerBranch)
 		tree, _ = git("rev-parse", parent+"^{tree}")
 	}
+	if parent != "" { // one answer a commit: the conversation runs fddsgame again and again
+		sha := strings.Fields(msg)[0]
+		if log, _ := git("log", "--format=%s", "-500", parent); answered(log, sha) {
+			return "already"
+		}
+	}
 	if tree == "" { // a branch not there yet: the empty tree
 		tree, _ = git("hash-object", "-t", "tree", "-w", "--stdin")
 	}
@@ -61,4 +67,14 @@ func answerPush(dir, msg string) string {
 		return "error:push"
 	}
 	return "pushed"
+}
+
+// answered: whether the answers branch's log holds an answer for sha
+func answered(log, sha string) bool {
+	for _, l := range strings.Split(log, "\n") {
+		if f := strings.Fields(l); len(f) > 1 && (strings.HasPrefix(f[0], sha) || strings.HasPrefix(sha, f[0]) && len(f[0]) >= 7) {
+			return true
+		}
+	}
+	return false
 }

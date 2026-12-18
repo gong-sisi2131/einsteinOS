@@ -264,6 +264,9 @@ func TestAPendingDecisionIsAnsweredInTheSameRun(t *testing.T) {
 	if !strings.HasPrefix(log, want+"\n") || !strings.HasSuffix(log, "answers") {
 		t.Fatalf("answers branch: %q, want %q on the branch as it was", log, want)
 	}
+	if again := Answer(dir, line); again != "already "+field(line, "greedy") || git(origin, "rev-list", "--count", "answers") != "2" {
+		t.Fatalf("answered again: %q, %s commits", again, git(origin, "rev-list", "--count", "answers"))
+	}
 	if Answer(dir, strings.Replace(line, "greedy="+field(line, "greedy"), "greedy=-", 1)) != "-" {
 		t.Fatalf("answered with nothing pending")
 	}
