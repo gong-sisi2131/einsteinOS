@@ -178,12 +178,12 @@ func TestFddsStateCarriesTheNewestCommit(t *testing.T) {
 // After a round the live conversation is sent nothing until a new commit is read; then the
 // commit's facts; nothing at all when none comes within FddsSazIdle.
 func TestFddsLiveNextWaitsForANewCommit(t *testing.T) {
-	oldIdle, oldRepo, oldNow, oldGap := FddsSazIdle, FddsSazRepo, fddsSazNow, FddsLiveGap
+	oldIdle, oldRepo, oldNow := FddsSazIdle, FddsSazRepo, fddsSazNow
 	defer func() {
-		FddsSazIdle, FddsSazRepo, fddsSazNow, FddsLiveGap = oldIdle, oldRepo, oldNow, oldGap
+		FddsSazIdle, FddsSazRepo, fddsSazNow = oldIdle, oldRepo, oldNow
 		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	}()
-	FddsSazRepo, FddsSazIdle, FddsLiveGap = "git@github.com:o/n.git", 2*time.Second, 0
+	FddsSazRepo, FddsSazIdle = "git@github.com:o/n.git", 2*time.Second
 	fddsSaz = fddsSazState{head: "aaaaaaa1111", given: "aaaaaaa1111", live: true, forks: 1, forkedAt: time.Now(),
 		seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	got := make(chan string, 1)
@@ -202,23 +202,5 @@ func TestFddsLiveNextWaitsForANewCommit(t *testing.T) {
 	}
 	if m := FddsLiveNext(); m != "" {
 		t.Fatalf("no new commit in %s, yet %q", FddsSazIdle, m)
-	}
-}
-
-// Two messages to the live conversation are FddsLiveGap apart however fast commits come: each is a
-// request, and the proxy answers 10 in 10 minutes.
-func TestFddsLiveNextKeepsTheGap(t *testing.T) {
-	oldIdle, oldRepo, oldGap := FddsSazIdle, FddsSazRepo, FddsLiveGap
-	defer func() {
-		FddsSazIdle, FddsSazRepo, FddsLiveGap = oldIdle, oldRepo, oldGap
-		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
-	}()
-	FddsSazRepo, FddsSazIdle, FddsLiveGap = "git@github.com:o/n.git", 5*time.Second, 700*time.Millisecond
-	fddsSaz = fddsSazState{head: "aaaaaaa1111", given: "aaaaaaa1111", live: true, forks: 1, sentAt: time.Now(),
-		seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
-	fddsSazSaw("bbbbbbb2222") // at once after the fork's message
-	start := time.Now()
-	if m := FddsLiveNext(); m == "" || time.Since(start) < 600*time.Millisecond {
-		t.Fatalf("sent %q %s after the last message", m, time.Since(start))
 	}
 }
