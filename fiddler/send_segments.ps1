@@ -318,38 +318,6 @@ if ($GitRepo) {
         exit 1
     }
     Say "send_segments: $Root -> $GitRepo (git push to its origin, branch $GitBranch)"
-    # the answers shown here as they are pushed, a second or two after: 12/18 08:48-08:51 each answer
-    # was on the answers branch 3-7 s after its segment, before the player's move (10-12 s after
-    # the draw), and in the mailbox 20-30 s after — the Action's run and the mail between
-    $answerJob = Start-Job -ArgumentList $GitRepo -ScriptBlock {
-        param($repo)
-        $url = (& git -C $repo remote get-url origin).Trim()
-        $bare = Join-Path (Join-Path $repo '.git') 'fdds_answers.git'
-        if (-not (Test-Path $bare)) { & git init -q --bare $bare 2>&1 | Out-Null }
-        $last = ''
-        while ($true) {
-            & git --git-dir=$bare fetch -q $url '+refs/heads/answers:refs/heads/answers' 2>&1 | Out-Null
-            $h = (& git --git-dir=$bare rev-parse -q --verify refs/heads/answers 2>$null)
-            if ($h -and $h -ne $last) {
-                if ($last) {
-                    foreach ($c in (& git --git-dir=$bare log --reverse --format='%s%x1f%b%x1e' "$last..$h") -join "`n" -split [char]0x1e) {
-                        $subj, $body = ($c.Trim() -split [char]0x1f, 2)
-                        if (-not $subj) { continue }
-                        $w = $subj -split ' '; $d = ($body + '').Trim() -split ' '
-                        if ($d.Count -ge 4 -and $d[0] -eq 'decision') { "决策 seq {0} {1}: {2}" -f $d[2], $d[3], $w[-1] }
-                    }
-                }
-                $last = $h
-            }
-            Start-Sleep -Milliseconds 500
-        }
-    }
-    function Show-Answers {
-        foreach ($a in (Receive-Job $answerJob -ErrorAction SilentlyContinue)) {
-            Say "send_segments: $a"
-            try { [console]::Beep(880, 200) } catch { }
-        }
-    }
     $idleSince = [DateTime]::UtcNow
     while ($true) {
         $busy = $false
@@ -364,12 +332,10 @@ if ($GitRepo) {
                 Start-Sleep -Seconds 1
             }
         }
-        Show-Answers
         if ($busy) { $idleSince = [DateTime]::UtcNow }
         elseif ($UntilIdle -gt 0 -and ([DateTime]::UtcNow - $idleSince).TotalSeconds -gt $UntilIdle) { break }
         Start-Sleep -Milliseconds 20
     }
-    Show-Answers; Stop-Job $answerJob; Remove-Job $answerJob -Force
     Say ("send_segments: {0} segments pushed, {1:N1} MB, {2} failed pushes, {3} put after another pusher's" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects, $stats.Rebased)
     exit 0
 }
