@@ -23,8 +23,15 @@ param(
     [double]$MinRate = 20000,  # bytes/s the tunnel is taken to carry at worst: the wait for an ack is
                                # 30 s + what is in flight at this rate (an 8.5 MB segment: 7 minutes)
     [string]$GitRepo = "",
-    [string]$GitBranch = "main"
+    [string]$GitBranch = "main",
+    [switch]$KeepQuickEdit     # leave the console's QuickEdit on (a selection then pauses the sender)
 )
+# every line the sender writes goes to <Root>\send_segments.log too, to be read or copied there while
+# the console's QuickEdit is off (12/18: with it off the window takes no selection)
+function Say([string]$m) {
+    Write-Host $m
+    try { [System.IO.File]::AppendAllText((Join-Path $Root 'send_segments.log'), ("{0:HH:mm:ss} {1}" -f (Get-Date), $m) + [Environment]::NewLine) } catch { }
+}
 $ErrorActionPreference = "Stop"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
@@ -188,7 +195,7 @@ function Send-Capture([string]$cap) {
             foreach ($s in $todo) { Move-Sent $s $sentDir; $stats.Segments++ }
             $took = ([DateTime]::UtcNow - $t0).TotalSeconds
             if ($data.Length -ge 1MB -or $took -ge 5) {
-                Write-Host ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, acked in {3:N1} s" -f $todo.Count, $last, ($data.Length / 1KB), $took)
+                Say ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, acked in {3:N1} s" -f $todo.Count, $last, ($data.Length / 1KB), $took)
             }
         }
     } finally {
@@ -251,7 +258,7 @@ function Push-Capture([string]$cap) {
         $took = ([DateTime]::UtcNow - $t0).TotalSeconds
         $tPush = $sw.Elapsed.TotalSeconds
         if ($took -ge 2) {
-            Write-Host ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s (merge {4:N2} s, add {5:N2} s, commit {6:N2} s, push {7:N2} s)" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took, $tMerge, ($tAdd - $tMerge), ($tCommit - $tAdd), ($tPush - $tCommit))
+            Say ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s (merge {4:N2} s, add {5:N2} s, commit {6:N2} s, push {7:N2} s)" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took, $tMerge, ($tAdd - $tMerge), ($tCommit - $tAdd), ($tPush - $tCommit))
         }
     }
 }
@@ -261,7 +268,7 @@ New-Item -ItemType Directory -Force -Path $Root | Out-Null
 # write until the selection is cleared — 12/18 15:43:07-15:45:19 PC1's Fiddler sealed seg000130-228
 # one by one while the sender, with no failure written, pushed none of them, and pushed 99 at once at
 # 15:45:22; linux1, seeing no commit for 33 s, took the hand for over and ended its conversation
-if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+if (-not $KeepQuickEdit -and [Environment]::OSVersion.Platform -eq 'Win32NT') {
     try {
         Add-Type -Namespace Fdds -Name Con -MemberDefinition @'
 [DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int h);
@@ -280,10 +287,10 @@ if ($GitRepo) {
     try {
         $lock = [System.IO.File]::Open((Join-Path (Join-Path $GitRepo '.git') 'fdds_sender.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     } catch {
-        Write-Host "send_segments: another send_segments runs on $GitRepo (.git\fdds_sender.lock is held): stop it first"
+        Say "send_segments: another send_segments runs on $GitRepo (.git\fdds_sender.lock is held): stop it first"
         exit 1
     }
-    Write-Host "send_segments: $Root -> $GitRepo (git push to its origin, branch $GitBranch)"
+    Say "send_segments: $Root -> $GitRepo (git push to its origin, branch $GitBranch)"
     $idleSince = [DateTime]::UtcNow
     while ($true) {
         $busy = $false
@@ -294,7 +301,7 @@ if ($GitRepo) {
                 Push-Capture $d.Name
             } catch {   # a push that failed: the commit stays, the next push carries it
                 $stats.Reconnects++
-                Write-Host "send_segments: $($d.Name): $($_.Exception.Message); again"
+                Say "send_segments: $($d.Name): $($_.Exception.Message); again"
                 Start-Sleep -Seconds 1
             }
         }
@@ -302,10 +309,10 @@ if ($GitRepo) {
         elseif ($UntilIdle -gt 0 -and ([DateTime]::UtcNow - $idleSince).TotalSeconds -gt $UntilIdle) { break }
         Start-Sleep -Milliseconds 20
     }
-    Write-Host ("send_segments: {0} segments pushed, {1:N1} MB, {2} failed pushes, {3} put after another pusher's" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects, $stats.Rebased)
+    Say ("send_segments: {0} segments pushed, {1:N1} MB, {2} failed pushes, {3} put after another pusher's" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects, $stats.Rebased)
     exit 0
 }
-Write-Host "send_segments: $Root -> ${BridgeHost}:$Port"
+Say "send_segments: $Root -> ${BridgeHost}:$Port"
 $idleSince = [DateTime]::UtcNow
 while ($true) {
     $busy = $false
@@ -317,7 +324,7 @@ while ($true) {
             Send-Capture $d.Name
         } catch {
             $stats.Reconnects++
-            Write-Host "send_segments: $($d.Name): $($_.Exception.Message); connecting again"
+            Say "send_segments: $($d.Name): $($_.Exception.Message); connecting again"
             Start-Sleep -Seconds 1
         }
     }
@@ -325,4 +332,4 @@ while ($true) {
     elseif ($UntilIdle -gt 0 -and ([DateTime]::UtcNow - $idleSince).TotalSeconds -gt $UntilIdle) { break }
     Start-Sleep -Milliseconds 50
 }
-Write-Host ("send_segments: {0} segments acked, {1:N1} MB, {2} reconnects" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects)
+Say ("send_segments: {0} segments acked, {1:N1} MB, {2} reconnects" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects)
