@@ -18,6 +18,9 @@ type Hand struct {
 	Drawn   string         // the tile drawn, for a discard after a draw
 	Offer   string         // the tile offered, for a claim
 	Settled bool
+	Deals   int    // the hands dealt so far in the capture: a decision is (Deals, Seq), seq starting at 1 each hand
+	mine    string // the tile this player said it discards (my_discard), until its discard is seen
+	claimed bool   // this player answered an offer (my_claim), until a meld is seen
 }
 
 func NewHand() *Hand { return &Hand{MySeat: -1, Tiles: map[string]int{}} }
@@ -26,9 +29,17 @@ func NewHand() *Hand { return &Hand{MySeat: -1, Tiles: map[string]int{}} }
 func (h *Hand) Follow(e Event) {
 	switch e["ev"] {
 	case "deal":
+		deals := h.Deals + 1
 		*h = *NewHand()
-		for _, t := range strs(e["hand"]) {
+		h.Deals = deals
+		dealt := strs(e["hand"])
+		for _, t := range dealt {
 			h.Tiles[t]++
+		}
+		// the dealer is dealt 14 and plays first with no draw: a discard is pending, the 14th card
+		// (dealt last, unsorted) the one drawn — 12/18 00:12:31 the hand 1m 7m 3s 3s 3s 7s 7s 7s 8s 8s 5p 8p 8p 4p
+		if len(dealt) == 14 {
+			h.Pending, h.Seq, h.Drawn, h.Offer = "discard", 0, dealt[13], ""
 		}
 	case "draw":
 		t, _ := e["tile"].(string)
@@ -41,6 +52,15 @@ func (h *Hand) Follow(e Event) {
 		h.Pending, h.Seq, h.Drawn, h.Offer = "discard", num(e["seq"]), t, ""
 	case "discard":
 		t, _ := e["tile"].(string)
+		// this player's seat from its own discard, when no draw has told it yet (the dealer's first):
+		// the discard of the tile it said it discards — 12/18 00:12:46 the dealer's 8p went unseen as
+		// its own and the hand kept a 15th card to the end
+		if h.MySeat < 0 && h.mine != "" && t == h.mine {
+			h.MySeat = num(e["seat"])
+		}
+		if num(e["seat"]) == h.MySeat {
+			h.mine = ""
+		}
 		h.Seen = append(h.Seen, fmt.Sprintf("%d:%s", num(e["seat"]), t))
 		if num(e["seat"]) == h.MySeat {
 			h.Tiles[t]--
@@ -54,6 +74,10 @@ func (h *Hand) Follow(e Event) {
 		}
 	case "meld":
 		h.Pending = ""
+		if h.MySeat < 0 && h.claimed {
+			h.MySeat = num(e["seat"])
+		}
+		h.claimed = false
 		if num(e["seat"]) == h.MySeat {
 			t, _ := e["tile"].(string)
 			h.Tiles[t] -= 2
@@ -62,8 +86,13 @@ func (h *Hand) Follow(e Event) {
 			}
 			h.Pending, h.Seq, h.Drawn, h.Offer = "discard", num(e["seq"]), "", ""
 		}
-	case "my_discard", "my_claim":
+	case "my_discard":
 		h.Pending = ""
+		h.mine, _ = e["tile"].(string)
+	case "my_claim":
+		h.Pending = ""
+		k, _ := e["kind"].(string)
+		h.claimed = k == "pong"
 	case "settle":
 		h.Pending, h.Settled = "", true
 	}
