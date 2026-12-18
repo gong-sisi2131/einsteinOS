@@ -18,11 +18,16 @@ package kernel
 // seen" in the log), and it ran to its round limit taking the silence for a plan with no conv
 // field, then for theory it had to fetch — the four theory files behind three lean_copied.
 // The marker is one of the kernel's names.
+//
+// So are the commands a conversation runs to start and read conversations: the same prompt
+// showed "ref spawn work" and "ref conv <addr> files", and the conversation's "ref conv
+// 7683d918-9c0 files" was no command the kernel answers (HandleEinsteinCommand reads
+// einsteinCmd).
 
 import "strings"
 
 // kernelNames: the kernel's own names that hold the word "einsteinOS", longest first
-var kernelNames = []string{DoneMarker, ".einsteinOS", "einsteinOS/"}
+var kernelNames = []string{DoneMarker, einsteinCmd + " spawn", einsteinCmd + " conv", ".einsteinOS", "einsteinOS/"}
 
 // kernelNameHold: a private-use rune per kernel name, standing for it while the mask runs
 func kernelNameHold(i int) string { return string(rune(0xE000 + i)) }

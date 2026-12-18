@@ -91,3 +91,20 @@ func TestTheDoneMarkerIsNotMaskedAsTheReferencesName(t *testing.T) {
 		t.Error("what this machine prints keeps the done marker too")
 	}
 }
+
+// 12/17 14:3x dev_unit_2 of u7798a30cbc (7dd9ed70) ran "ref conv 7683d918-9c0 files", the command
+// its masked prompt named: no such command here, and nothing the kernel answers.
+func TestTheConversationCommandsAreNotMaskedAsTheReferencesName(t *testing.T) {
+	out := newRefMask(refMaskIdent, "gong-sisi2131/einsteinOS").Replace(einsteinHelp)
+	for _, l := range strings.Split(einsteinHelp, "\n") {
+		if f := strings.Fields(l); len(f) > 1 && f[0] == einsteinCmd && !strings.Contains(out, f[0]+" "+f[1]) {
+			t.Errorf("%q masked: %s", f[0]+" "+f[1], out)
+		}
+	}
+	if !strings.Contains(out, einsteinCmd+" conv <addr> files") {
+		t.Fatalf("the command a conversation is told is not the one the kernel answers: %s", out)
+	}
+	if strings.Contains(out, "ref conv") || strings.Contains(out, "ref spawn") {
+		t.Errorf("a command the kernel does not answer is shown: %s", out)
+	}
+}

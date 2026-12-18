@@ -304,7 +304,7 @@ func EinsteinCommandFrom(toolName, inputJSON string) (string, bool) {
 		cmd = in.Code
 	}
 	cmd = strings.TrimSpace(cmd)
-	if strings.HasPrefix(cmd, "einsteinos ") || cmd == "einsteinos" {
+	if strings.HasPrefix(cmd, einsteinCmd+" ") || cmd == einsteinCmd {
 		return cmd, true
 	}
 	return "", false
@@ -378,6 +378,10 @@ func jsonOut(v any) string {
 	return string(b)
 }
 
+// einsteinCmd: the command a conversation runs to start and read conversations (einsteinHelp
+// shows it; HandleEinsteinCommand answers it)
+const einsteinCmd = "einsteinos"
+
 func errOut(msg string) string { return jsonOut(map[string]string{"error": msg}) }
 
 const einsteinHelp = `einsteinos spawn work <<'EOF'      start a conversation that does work; the heredoc is its prompt. returns {"addr":...} at once.
@@ -393,7 +397,7 @@ judge and plan conversations never start conversations. limits: depth, width and
 // parentConv and returns the text the child will read as the command's output.
 func HandleEinsteinCommand(parentConv, cmd string) string {
 	args, body := splitCommand(cmd)
-	if len(args) < 2 || args[0] != "einsteinos" {
+	if len(args) < 2 || args[0] != einsteinCmd {
 		return einsteinHelp
 	}
 	switch args[1] {
