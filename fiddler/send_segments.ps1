@@ -94,8 +94,29 @@ function Split-Ws([byte[]]$d) {
     ,$out
 }
 
+# Test-Hand: a message (as in _w.txt: its header lines, the WebSocket frame) carries a command of the
+# hand — 34 deal, 35 settlement, 36 draw, 37/38 discards, 39/40 pong — and not the lobby's or a
+# heartbeat's: the envelope's command is the payload's bytes 2-3, little-endian
+function Test-Hand([byte[]]$m) {
+    $t = $latin1.GetString($m)
+    $e = $t.IndexOf("`r`n`r`n", [System.StringComparison]::Ordinal)
+    if ($e -lt 0) { return $false }
+    $f = $e + 4
+    if ($m.Length -lt $f + 2) { return $false }
+    if (($m[$f] -band 0x0f) -ne 2) { return $false }         # a binary frame's first
+    $l = $m[$f + 1] -band 0x7f; $o = $f + 2
+    if ($l -eq 126) { $o += 2 } elseif ($l -eq 127) { $o += 8 }
+    $mask = $null
+    if ($m[$f + 1] -band 0x80) { $mask = $m[$o..($o + 3)]; $o += 4 }
+    if ($m.Length -lt $o + 4) { return $false }
+    $p2 = $m[$o + 2]; $p3 = $m[$o + 3]
+    if ($mask) { $p2 = $p2 -bxor $mask[2]; $p3 = $p3 -bxor $mask[3] }
+    $cmd = $p2 + 256 * $p3
+    return ($cmd -ge 34 -and $cmd -le 40)
+}
+
 function Merge-Segments($segs, [hashtable]$sent) {
-    $sess = @{}; $msgs = @{}
+    $sess = @{}; $msgs = @{}; $hand = $false
     foreach ($seg in $segs) {
         $z = [System.IO.Compression.ZipFile]::OpenRead($seg.Path)
         try {
@@ -115,7 +136,9 @@ function Merge-Segments($segs, [hashtable]$sent) {
                 if ($parts.ContainsKey('w')) {
                     if (-not $msgs.ContainsKey($sid)) { $msgs[$sid] = @{} }
                     $after = 0; if ($sent.ContainsKey($sid)) { $after = $sent[$sid] }
-                    foreach ($m in (Split-Ws $parts['w'])) { if ($m.Id -gt $after) { $msgs[$sid][$m.Id] = $m.Bytes } }
+                    foreach ($m in (Split-Ws $parts['w'])) {
+                        if ($m.Id -gt $after) { $msgs[$sid][$m.Id] = $m.Bytes; if (-not $hand -and (Test-Hand $m.Bytes)) { $hand = $true } }
+                    }
                 }
             }
         } finally { $z.Dispose() }
@@ -144,7 +167,7 @@ function Merge-Segments($segs, [hashtable]$sent) {
         }
     }
     $zip.Dispose()
-    @{ Bytes = $out.ToArray(); Upto = $upto }
+    @{ Bytes = $out.ToArray(); Upto = $upto; Hand = $hand }
 }
 
 function Move-Sent($seg, [string]$sentDir) {
@@ -240,8 +263,12 @@ function Push-Capture([string]$cap) {
         $tAdd = $sw.Elapsed.TotalSeconds
         Invoke-Git @('commit', '-q', '--allow-empty', '-m', "$cap $name")   # empty: the same file again after a failed push
         $tCommit = $sw.Elapsed.TotalSeconds
+        # refs/heads/hand moves with a commit whose segment carries the hand (Test-Hand): linux1 starts
+        # and keeps its conversation on it, not on every push — 12/18 08:10-08:36 the lobby's socket,
+        # its heartbeats sealed and pushed, forked conversations with no hand at the table
+        $refs = @("HEAD:$GitBranch"); if ($merged.Hand) { $refs += "HEAD:refs/heads/hand" }
         try {
-            Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
+            Invoke-Git (@('push', '-q', 'origin') + $refs)
         } catch {
             # the branch moved on there (another pusher): put ours after it and push again, once; the
             # segment files have their own names, so the rebase meets no conflict. 12/18 03:2x PC1:
@@ -249,7 +276,7 @@ function Push-Capture([string]$cap) {
             if ($_.Exception.Message -notmatch 'fetch first|non-fast-forward|cannot lock ref') { throw }
             try { Invoke-Git @('pull', '-q', '--rebase', 'origin', $GitBranch) }
             catch { & git -C $GitRepo rebase --abort 2>&1 | Out-Null; throw }
-            Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
+            Invoke-Git (@('push', '-q', 'origin') + $refs)
             $stats.Rebased++
         }
         $lastSent[$cap] = $merged.Upto
