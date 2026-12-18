@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"context"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -253,5 +254,36 @@ func TestFddsSazWatchMailsNothing(t *testing.T) {
 	FddsSazWatch(ctx)
 	if mailed != 0 {
 		t.Fatalf("the watch mailed %d times", mailed)
+	}
+}
+
+// The newest commit read is the hand ref's when the repository has one — it moves only with the
+// hand, not with the lobby's heartbeats — and main's when it has none.
+func TestFddsSazReadsTheHandRef(t *testing.T) {
+	oldRepo, oldKey := FddsSazRepo, FddsSazKey
+	defer func() { FddsSazRepo, FddsSazKey = oldRepo, oldKey }()
+	tmp := t.TempDir()
+	git := func(dir string, a ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	exec.Command("git", "init", "-q", "--bare", tmp+"/o.git").Run()
+	exec.Command("git", "clone", "-q", tmp+"/o.git", tmp+"/w").Run()
+	git(tmp+"/w", "commit", "-q", "--allow-empty", "-m", "hand")
+	handSha := git(tmp+"/w", "rev-parse", "HEAD")
+	git(tmp+"/w", "push", "-q", "origin", "HEAD:refs/heads/main")
+	git(tmp+"/w", "commit", "-q", "--allow-empty", "-m", "lobby")
+	mainSha := git(tmp+"/w", "rev-parse", "HEAD")
+	git(tmp+"/w", "push", "-q", "origin", "HEAD:refs/heads/main")
+	FddsSazRepo, FddsSazKey = tmp+"/o.git", ""
+	if h, err := fddsSazLsRemote(context.Background()); err != nil || h != mainSha {
+		t.Fatalf("no hand ref: %v %s, want main %s", err, h, mainSha)
+	}
+	git(tmp+"/w", "push", "-q", "origin", handSha+":refs/heads/hand")
+	if h, err := fddsSazLsRemote(context.Background()); err != nil || h != handSha {
+		t.Fatalf("hand ref: %v %s, want %s", err, h, handSha)
 	}
 }

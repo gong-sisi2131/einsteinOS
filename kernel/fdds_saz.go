@@ -32,6 +32,10 @@ var FddsSazRepo string
 // FddsSazBranch is the branch PC1 pushes to.
 var FddsSazBranch = "main"
 
+// FddsSazHandRef: the branch PC1's sender moves only with a commit whose segment carries the hand
+// (fiddler_dds send_segments.ps1, Test-Hand); read in place of FddsSazBranch when the repository has it
+var FddsSazHandRef = "hand"
+
 // FddsSazKey is the deploy key ls-remote uses; empty: ssh's own.
 var FddsSazKey string
 
@@ -130,7 +134,7 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 	if FddsSazKey != "" {
 		ssh += " -i " + FddsSazKey + " -o IdentitiesOnly=yes"
 	}
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", FddsSazRepo, "refs/heads/"+FddsSazBranch)
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", FddsSazRepo, "refs/heads/"+FddsSazBranch, "refs/heads/"+FddsSazHandRef)
 	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+ssh, "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
 	if err != nil {
@@ -139,11 +143,21 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 		}
 		return "", err
 	}
-	f := strings.Fields(string(out))
-	if len(f) == 0 {
-		return "", fmt.Errorf("no branch %s on %s", FddsSazBranch, FddsSazRepo)
+	refs := map[string]string{}
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if f := strings.Fields(l); len(f) == 2 {
+			refs[f[1]] = f[0]
+		}
 	}
-	return f[0], nil
+	// the hand's ref when the sender keeps one: it moves only with a commit carrying the hand, so
+	// the lobby's heartbeats start and keep no conversation (12/18 08:10-08:36)
+	if h := refs["refs/heads/"+FddsSazHandRef]; h != "" {
+		return h, nil
+	}
+	if m := refs["refs/heads/"+FddsSazBranch]; m != "" {
+		return m, nil
+	}
+	return "", fmt.Errorf("no branch %s on %s", FddsSazBranch, FddsSazRepo)
 }
 
 // FddsSazWatch reads the newest commit every FddsSazEvery until ctx is done.  An address SSH does
