@@ -3,7 +3,7 @@
 // (12/18 08:49-08:51: each answer on the branch 3-7 s after its segment, before the player's move,
 // its mail out 20-30 s after the draw, after the move).
 //
-//	fddsmail [-every 1s] [-deadline 10s] REPOSITORY
+//	fddsmail [-every 1s] [-deadline 10s] [-test] REPOSITORY
 //
 // It reads the branch's newest commit (git ls-remote) every -every; when it moved, it fetches the
 // branch's commits alone (no file of them: --filter=blob:none) into a cache, and mails the answers
@@ -33,6 +33,7 @@ var branch = "answers"
 func main() {
 	every := flag.Duration("every", time.Second, "between two reads of the branch's newest commit")
 	deadline := flag.Duration("deadline", 10*time.Second, "an answer within this of its segment commit is in time")
+	test := flag.Bool("test", false, "send one mail, to see the account and the way to the SMTP server, and exit")
 	flag.Parse()
 	repo := flag.Arg(0)
 	if repo == "" {
@@ -42,6 +43,14 @@ func main() {
 	if repo == "" || !ok {
 		fmt.Fprintln(os.Stderr, "usage: fddsmail [-every 1s] [-deadline 10s] REPOSITORY (or FDDS_REPO); EINSTEINOS_SMTP_USER, EINSTEINOS_SMTP_PASS")
 		os.Exit(2)
+	}
+	if *test {
+		if err := mail.Send(cfg, "fddsmail 测试", "fddsmail: the way from this machine to "+cfg.Addr+" works\n"); err != nil {
+			fmt.Fprintln(os.Stderr, "fddsmail: test mail:", err)
+			os.Exit(1)
+		}
+		fmt.Println("fddsmail: test mail sent to", cfg.To)
+		return
 	}
 	w := &Watcher{Repo: repo, Cache: cacheDir(repo), Deadline: *deadline,
 		Send: func(subject, body string) error { return mail.Send(cfg, subject, body) }}
