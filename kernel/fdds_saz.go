@@ -47,17 +47,17 @@ var FddsSazTimeout = 10 * time.Second
 // FddsSazTemplate is the live conversation's prompt; each {field} is put in by .format.
 var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
-	"decoder={decoder_repo} ref={decoder_ref} path={decoder}\n" +
+	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame REPOSITORY\n" +
 	"answer: einsteinos fdds answer <sha> <a tile|pong|pass>   state: einsteinos fdds state\n"
 
-// FddsSazDecoderRepo, FddsSazDecoderRef and FddsSazDecoder: where the capture's decoder is — the
-// reference that turns a saz into the game's events (fiddler_dds tools/nnmj.py, with saz.py and
-// wsproto.py beside it, checked against 1215_majiang.saz's settlement) — put in the prompt by
-// .format, so a conversation runs it and does not write one: 12/18 01:11-01:18 a55753b4's first
-// round took 20 tool calls and 7 minutes ("streaming... 67s since last output") to read the segments
-var FddsSazDecoderRepo = "https://github.com/gong-sisi2131/einsteinOS.git"
-var FddsSazDecoderRef = "fiddler_dds"
-var FddsSazDecoder = "tools/nnmj.py"
+// FddsSazDecoder and FddsSazDecoderSHA256: the capture's reader — cmd/fddsgame, Go as the kernel,
+// built static for linux/amd64 and pinned by its commit on the branch fdds-bin — which reads the
+// repository's incremental segments in their order and says the hand at the newest one, the decision
+// pending and an answer made at once; put in the prompt by .format, so a conversation fetches and
+// runs it and does not write a reader: 12/18 02:53-02:58 e6a5cacc and 1b6e800b spent 26 and 11 tool
+// calls, 3 and 2 minutes, before one answer each, past its deadline
+var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/2897861fa1dafee6ce5ac339935d07943db282a8/fddsgame"
+var FddsSazDecoderSHA256 = "b5a9d80acab2819c193b0bf12ba5c1afca135f729e76aca3c5ebbb7bb21498e3"
 
 // fddsSazKeep bounds the commits remembered for timing answers.
 const fddsSazKeep = 4096
@@ -206,7 +206,7 @@ func fddsSazSaw(h string) {
 		prompt := fddsFormat(FddsSazTemplate, map[string]string{
 			"deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
 			"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": s.head, "saz_prev": s.prev,
-			"decoder_repo": FddsSazDecoderRepo, "decoder_ref": FddsSazDecoderRef, "decoder": FddsSazDecoder,
+			"decoder": FddsSazDecoder, "decoder_sha256": FddsSazDecoderSHA256,
 		})
 		go s.run(prompt, s.forks)
 	}
