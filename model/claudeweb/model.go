@@ -1562,20 +1562,16 @@ rounds:
 			return
 		}
 
-		var localDiff strings.Builder
-		if childRole == kernel.RoleFddsLive && len(toolResults) == 0 {
-			// the live fdds conversation's next message is the next commit's facts, sent when it
-			// comes — not an empty Continue (kernel.FddsLiveNext)
-			next := kernel.FddsLiveNext()
-			if next == "" {
-				doExit(exitNormal, fmt.Sprintf("[no new commit of the capture in %s]", kernel.FddsSazIdle))
-				return
-			}
-			log.Printf("claudeweb: %s: the next commit's facts: %s", truncate(convID, 8), truncate(next, 120))
-			localDiff.WriteString(roundMessage(childRole, writebackNoneWhat, next, st.commits))
-		} else {
-			localDiff.WriteString(writebackText(childRole, toolResults, st.commits))
+		// the live fdds conversation's round over (end_turn): its tools ran in its sandbox and none
+		// here, its written answers are taken (fdds_text.go); it is sent nothing — the writer has
+		// lost its liveliness, and the next new commit forks the next (kernel/fdds_saz.go)
+		if childRole == kernel.RoleFddsLive && len(toolResults) == 0 && stopReason == "end_turn" {
+			log.Printf("claudeweb: %s: round %d of %s over — ending without another message", truncate(convID, 8), st.rounds, childRole)
+			doExit(exitNormal, textBuf.String())
+			return
 		}
+		var localDiff strings.Builder
+		localDiff.WriteString(writebackText(childRole, toolResults, st.commits))
 		if preRan && !preOK {
 			localDiff.WriteString(kernel.BaguKeepCommits(preReport, st.commits))
 		}
