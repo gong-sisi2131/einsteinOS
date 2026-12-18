@@ -1,0 +1,56 @@
+package nnmj
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"testing"
+
+	"google.golang.org/adk/v2/net/fiddler"
+)
+
+// Through 1215's hand, every move the player made (my_discard, my_claim) comes after a decision
+// Hand said was before it, of that kind; and the hand at the settlement is the settlement's.
+func TestHandSaysEachDecisionThePlayerMade(t *testing.T) {
+	data, err := os.ReadFile("testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, h := NewTable(), NewHand()
+	rd := fiddler.NewReader(bytes.NewReader(data))
+	moves, matched := 0, 0
+	var last Event
+	for {
+		rec, err := rd.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range tb.Feed(rec) {
+			switch e["ev"] {
+			case "my_discard":
+				moves++
+				if h.Pending == "discard" {
+					matched++
+				}
+			case "my_claim":
+				moves++
+				if h.Pending == "claim" {
+					matched++
+				}
+			}
+			if e["ev"] == "settle" {
+				last = e
+			}
+			h.Follow(e)
+		}
+	}
+	if moves == 0 || matched != moves {
+		t.Fatalf("%d of the player's %d moves came after the decision Hand said", matched, moves)
+	}
+	if last == nil || !h.Settled || h.MySeat < 0 {
+		t.Fatalf("settled=%v seat=%d", h.Settled, h.MySeat)
+	}
+}
