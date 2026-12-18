@@ -890,6 +890,13 @@ func (c *Client) startIn(convID string) {
 		return
 	}
 	_, org, _, mdl := c.acc.forNew()
+	// every account spent, the conversation waits for the first whose quota comes back, as a
+	// request answered 429 waits (client.go), and starts there
+	if until := c.acc.spentUntilOf(org, mdl); until.After(time.Now()) {
+		log.Printf(newConvWaitFmt, convID[:min(8, len(convID))], until.Format("2006-01-02 15:04:05"))
+		startWaitSleep(time.Until(until))
+		_, org, _, mdl = c.acc.forNew()
+	}
 	c.acc.bind(convID, org)
 	if mdl != "" {
 		c.acc.setModel(convID, mdl)
@@ -902,6 +909,26 @@ func (c *Client) startIn(convID string) {
 	c.startedAt[convID] = pageNow()
 	c.pageMu.Unlock()
 	log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org, mdl)
+}
+
+// %[1]s the conversation, %[2]s when the first account's quota comes back
+const newConvWaitFmt = "claudeweb: conversation %[1]s: every account's quota is spent — it is started when the first comes back, %[2]s"
+
+// startWaitSleep: how a new conversation waits while every account is spent (a test hook).
+// 12/18 09:15:05–10:12 account 234960c9, the run's only one, counted spent for an hour for its
+// pages (071f8894), had conversation after conversation started in it — five theory chunks of
+// einsteinOS 304a4290b38e started six times each, the survey and the plan asked alone — each
+// ended at its first poll, and the commit was planned into 0 modules.
+var startWaitSleep = sleepWithHeartbeat
+
+// spentUntilOf: until when org's quota of model is spent (the zero time — not spent).
+func (a *webAccounts) spentUntilOf(org, model string) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if w := a.byOrg(org); w != nil {
+		return w.spentUntil(model)
+	}
+	return time.Time{}
 }
 
 // accountClockWindow: how long an account's quota window runs once it is asked.

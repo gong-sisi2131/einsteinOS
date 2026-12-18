@@ -1189,6 +1189,9 @@ func TestAnAccountCountedPagedIsMeasuredAnewForTheNextConversation(t *testing.T)
 	oldSet := setProxyQuotaSpent
 	setProxyQuotaSpent = func(time.Time) {}
 	t.Cleanup(func() { setProxyQuotaSpent = oldSet })
+	oldSleep := startWaitSleep // the run's only account counted spent: a new conversation waits
+	startWaitSleep = func(time.Duration) {}
+	t.Cleanup(func() { startWaitSleep = oldSleep })
 	f := filepath.Join(t.TempDir(), "accounts") // the run's only account
 	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\n"), 0o600)
 	c := NewClient(ClientConfig{BaseURL: "http://127.0.0.1:1", OrgID: "orgA", Cookie: "a=1"})
@@ -1214,5 +1217,37 @@ func TestAnAccountCountedPagedIsMeasuredAnewForTheNextConversation(t *testing.T)
 	now = now.Add(5*time.Minute + time.Second)
 	if err := c.accountPaged("3fd39999"); !errors.Is(err, errAccountPaged) {
 		t.Fatalf("5m1s of its own pages: %v", err)
+	}
+}
+
+// 12/18 09:15:05–10:12 account 234960c9, the run's only one, counted spent for an hour for its
+// pages, had conversation after conversation started in it — five theory chunks of einsteinOS
+// 304a4290b38e started 6, 6, 6, 6 and 6 times, the survey and the plan asked alone, each ended at
+// its first poll — and the commit was planned into 0 modules. Every account spent, a new
+// conversation waits for the first whose quota comes back, and starts there.
+func TestANewConversationWaitsWhileEveryAccountIsSpent(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	var slept []time.Duration
+	oldSleep := startWaitSleep
+	startWaitSleep = func(d time.Duration) { slept = append(slept, d) }
+	t.Cleanup(func() { startWaitSleep = oldSleep })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: "http://127.0.0.1:1", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.startIn("before")
+	if len(slept) != 0 {
+		t.Fatalf("an account with quota: waited %v", slept)
+	}
+	back := time.Now().Add(time.Hour)
+	allAccounts.spend("orgA", "", back)
+	c.startIn("3fd39999")
+	if len(slept) != 1 || slept[0] <= 59*time.Minute || slept[0] > time.Hour {
+		t.Fatalf("every account spent for an hour: waited %v", slept)
+	}
+	if _, org, _ := c.account("3fd39999"); org != "orgA" {
+		t.Fatalf("started in %q", org)
 	}
 }
