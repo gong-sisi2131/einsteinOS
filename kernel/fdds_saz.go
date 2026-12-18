@@ -56,6 +56,12 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 // conversation is ended (the hand is over, or PC1 stopped pushing)
 var FddsSazIdle = 5 * time.Minute
 
+// FddsLiveGap: the least time between two messages the kernel sends the live conversation — a
+// message is a request, and the proxy answers 10 in 10 minutes for every conversation of the
+// account (12/18 01:18:49 429 "默认最近10分钟内 提问10次" with 8 of ours); the conversation polls
+// the repository itself between them, in its own tool calls
+var FddsLiveGap = 90 * time.Second
+
 // fddsSazKeep bounds the commits remembered for timing answers.
 const fddsSazKeep = 4096
 
@@ -80,6 +86,7 @@ type fddsSazState struct {
 	late     int
 	refused  int                       // for commits not read
 	given    string                    // the newest commit the live conversation has been given
+	sentAt   time.Time                 // when the kernel last sent it a message (or forked it)
 	answers  map[string]*fddsSazAnswer // since the last digest, by commit
 }
 
@@ -190,7 +197,7 @@ func fddsSazSaw(h string) {
 		}
 	}
 	if !s.live && (s.forks == 0 || fddsSazNow().Sub(s.forkedAt) >= FddsSazRestart) {
-		s.live, s.forkedAt, s.given = true, fddsSazNow(), h
+		s.live, s.forkedAt, s.given, s.sentAt = true, fddsSazNow(), h, time.Now()
 		s.forks++
 		url := FddsSazURL
 		if url == "" {
@@ -355,9 +362,9 @@ func FddsLiveNext() string {
 		s := &fddsSaz
 		s.mu.Lock()
 		h := s.head
-		fresh := h != "" && h != s.given
+		fresh := h != "" && h != s.given && time.Since(s.sentAt) >= FddsLiveGap
 		if fresh {
-			s.given = h
+			s.given, s.sentAt = h, time.Now()
 		}
 		s.mu.Unlock()
 		if fresh {
