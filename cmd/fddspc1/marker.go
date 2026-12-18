@@ -41,16 +41,3 @@ func target(a fddsanswers.Answer, canvas string) (x, y, r float64, ok bool) {
 	}
 	return 0, 0, 0, false
 }
-
-// zhName: a tile by its name at the table — 九万, 三筒, 七条, 北风, 红中 — as fddsgame's advice says it
-func zhName(t string) string {
-	if h, ok := map[string]string{"E": "东风", "S": "南风", "W": "西风", "N": "北风", "C": "红中", "F": "发财", "P": "白板"}[t]; ok {
-		return h
-	}
-	if len(t) == 2 && t[0] >= '1' && t[0] <= '9' {
-		if s, ok := map[byte]string{'m': "万", 'p': "筒", 's': "条"}[t[1]]; ok {
-			return []string{"", "一", "二", "三", "四", "五", "六", "七", "八", "九"}[t[0]-'0'] + s
-		}
-	}
-	return t
-}
