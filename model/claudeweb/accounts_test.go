@@ -1132,3 +1132,45 @@ func TestAnAccountDroppedFromTheFileIsNotListedToStartConversationsOn(t *testing
 		t.Fatalf("accounts to start conversations on: %q", got)
 	}
 }
+
+// 12/18 09:15:05 account 234960c9, the run's only one, was counted spent for an hour for its
+// pages, and the kernel was not told: 10:21–10:42 it started units p34250705b9 and pb580dfdca5
+// four times, each conversation ended at once and each attempt was nothing_written. Every
+// account spent, the kernel is told until when, as a 429 tells it (client.go)
+func TestAPagedAccountThatLeavesNoneWithQuotaTellsTheKernel(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	now := time.Now()
+	oldNow := pageNow
+	pageNow = func() time.Time { return now }
+	t.Cleanup(func() { pageNow = oldNow })
+	var told []time.Time
+	oldSet := setProxyQuotaSpent
+	setProxyQuotaSpent = func(t time.Time) { told = append(told, t) }
+	t.Cleanup(func() { setProxyQuotaSpent = oldSet })
+	f := filepath.Join(t.TempDir(), "accounts")
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\nexport CLAUDE_WEB_COOKIE='b=2'\nexport CLAUDE_WEB_ORG_ID='orgB'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: "http://127.0.0.1:1", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.acc.bind("c1", "orgA")
+	c.notePage("orgA", true)
+	now = now.Add(6 * time.Minute)
+	if err := c.accountPaged("c1"); !errors.Is(err, errAccountPaged) {
+		t.Fatalf("6 minutes of pages: %v", err)
+	}
+	if len(told) != 0 {
+		t.Fatalf("orgB has quota, the kernel was told every account is spent: %v", told)
+	}
+	// orgB's quota of every model spent too: orgA is the last
+	allAccounts.spend("orgB", "", now.Add(30*time.Minute))
+	c.acc.bind("c2", "orgA")
+	c.notePage("orgA", true)
+	now = now.Add(6 * time.Minute)
+	if err := c.accountPaged("c2"); !errors.Is(err, errAccountPaged) {
+		t.Fatalf("6 more minutes of pages: %v", err)
+	}
+	if len(told) != 1 || !told[0].After(time.Now()) {
+		t.Fatalf("every account spent, the kernel is told until when: %v", told)
+	}
+}

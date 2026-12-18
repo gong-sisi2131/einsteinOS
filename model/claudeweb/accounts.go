@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/adk/v2/kernel"
 )
 
 // A conversation lives in the organization of the account that created it: its completions,
@@ -935,6 +937,12 @@ const pagedAccountAfter = 5 * time.Minute
 // pageNow: the clock the page answers are measured on (a test sets it)
 var pageNow = time.Now
 
+// setProxyQuotaSpent tells the kernel every account's quota is spent until then (a test hook).
+// 12/18 09:15:05 account 234960c9, the run's only one, was counted spent for its pages and the
+// kernel was not told: 10:21–10:42 it started units p34250705b9 and pb580dfdca5 four times, each
+// conversation ended at once and each attempt was nothing_written.
+var setProxyQuotaSpent = kernel.SetProxyQuotaSpent
+
 // errAccountPaged: the conversation's account has answered every read of it with a page
 var errAccountPaged = errors.New("its account answers every read of it with a page, not JSON")
 
@@ -972,7 +980,10 @@ func (c *Client) accountPaged(convID string) error {
 	if d < pagedAccountAfter {
 		return nil
 	}
-	c.acc.spend(org, "", pageNow().Add(orgRefusedFor))
+	// every account spent with it, the kernel starts no unit until one is back, as on a 429
+	if all := c.acc.spend(org, "", pageNow().Add(orgRefusedFor)); !all.IsZero() {
+		setProxyQuotaSpent(all)
+	}
 	log.Printf(accountPagedFmt, convID[:min(8, len(convID))], org, d.Round(time.Second))
 	return fmt.Errorf("%w: account %s, %s", errAccountPaged, org, d.Round(time.Second))
 }
