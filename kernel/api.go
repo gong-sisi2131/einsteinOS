@@ -1022,3 +1022,13 @@ func errName(code int) string {
 		return fmt.Sprintf("errno %d", -code)
 	}
 }
+
+// PidCtx is the context of the task pid, cancelled by Kill(pid, SIGKILL); Background when none.
+func PidCtx(pid int64) context.Context {
+	metaMu.Lock()
+	defer metaMu.Unlock()
+	if m, ok := taskMeta[pid]; ok && m.Ctx != nil {
+		return m.Ctx
+	}
+	return context.Background()
+}
