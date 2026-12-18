@@ -53,8 +53,8 @@ func TestFddsSazOneLiveConversationAnswersByCommit(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if forks() != 1 || !strings.Contains(prompts[0], "sha=bbbbbbb2222 prev=aaaaaaa1111") ||
 		!strings.Contains(prompts[0], "repo=https://github.com/gong-sisi2131/dds_einsteinOS.git") ||
-		!strings.Contains(prompts[0], "usage: fddsgame [-choice <a tile|pong|pass>] REPOSITORY\nanswer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch answers)") ||
-		!strings.Contains(prompts[0], "decoder=https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/55c8e22ef14fe09cbc97824dba8ae3988f5a7036/fddsgame sha256=21392f25") {
+		!strings.Contains(prompts[0], "usage: fddsgame [-watch <duration>] [-choice <a tile|pong|pass>] [-deadline 10s] REPOSITORY\nanswer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch answers)") ||
+		!strings.Contains(prompts[0], "decoder=https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/b2dbd610f33f5f47639407305fc6a5223c003aca/fddsgame sha256=73584919") {
 		t.Fatalf("forks: %q", prompts)
 	}
 	now = now.Add(3 * time.Second) // ccccccc read 3 s ago, bbbbbbb 5 s ago

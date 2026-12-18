@@ -47,7 +47,7 @@ var FddsSazTimeout = 10 * time.Second
 // FddsSazTemplate is the live conversation's prompt; each {field} is put in by .format.
 var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
-	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-choice <a tile|pong|pass>] REPOSITORY\n" +
+	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-watch <duration>] [-choice <a tile|pong|pass>] [-deadline {deadline}] REPOSITORY\n" +
 	"answer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch {answer_branch})\n"
 
 // FddsSazDecoder and FddsSazDecoderSHA256: the capture's reader — cmd/fddsgame, Go as the kernel,
@@ -56,8 +56,8 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 // pending and an answer made at once; put in the prompt by .format, so a conversation fetches and
 // runs it and does not write a reader: 12/18 02:53-02:58 e6a5cacc and 1b6e800b spent 26 and 11 tool
 // calls, 3 and 2 minutes, before one answer each, past its deadline
-var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/55c8e22ef14fe09cbc97824dba8ae3988f5a7036/fddsgame"
-var FddsSazDecoderSHA256 = "21392f258cb004673228e2c9db51a88b30f873a1c0c896de112b2fd4e058986b"
+var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/b2dbd610f33f5f47639407305fc6a5223c003aca/fddsgame"
+var FddsSazDecoderSHA256 = "7358491901910249532b58e9f010c9792726dcec1c2df232cd5c2faf4da97c1d"
 
 // FddsSazAnswerBranch: the branch of the capture's repository the live conversation pushes its
 // answers to, one commit an answer ("<sha> <choice>"), mailed from there by the repository's Action
