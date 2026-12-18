@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -14,11 +15,19 @@ import (
 // stream of records, so a reader (nnmj.Table, which passes over a frame it has had) gets the whole
 // hand: a segment alone is a few frames without their context.  It says how many segments it read.
 func ReadSegments(dir, capture string) ([]any, int, error) {
-	names, err := filepath.Glob(filepath.Join(dir, "seg*.saz"))
+	// the segments are <dir>/seg<N>.saz or, as the sender now writes them, <dir>/<group>/seg<N>.saz in
+	// small groups — each push then rewrites a tree of a few entries, not the capture's thousands
+	// (12/18 PC1: a segment pushed into a capture of 6887 files took 4.0 s, an empty commit 2.8 s)
+	flat, err := filepath.Glob(filepath.Join(dir, "seg*.saz"))
 	if err != nil {
 		return nil, 0, err
 	}
-	sort.Strings(names) // seg%06d: the name's order is the push order
+	grouped, err := filepath.Glob(filepath.Join(dir, "*", "seg*.saz"))
+	if err != nil {
+		return nil, 0, err
+	}
+	names := append(flat, grouped...)
+	sort.Slice(names, func(i, j int) bool { return segNum(names[i]) < segNum(names[j]) }) // the push order
 	var out []any
 	for _, n := range names {
 		b, err := os.ReadFile(n)
@@ -32,4 +41,10 @@ func ReadSegments(dir, capture string) ([]any, int, error) {
 		out = append(out, recs...)
 	}
 	return out, len(names), nil
+}
+
+// segNum: the N of seg<N>.saz
+func segNum(path string) int {
+	n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "seg"), ".saz"))
+	return n
 }

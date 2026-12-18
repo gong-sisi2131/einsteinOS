@@ -354,3 +354,15 @@ func TestTheConversationsChoiceIsPushedByFddsgameOnlyWhenPending(t *testing.T) {
 		t.Fatalf("answers branch: %q", log)
 	}
 }
+
+// A capture whose segments are grouped (<capture>/<group>/seg<N>.saz) is found as the newest.
+func TestTheNewestCaptureIsFoundWithItsSegmentsGrouped(t *testing.T) {
+	repo := t.TempDir()
+	os.MkdirAll(filepath.Join(repo, "fiddler-20261218-104941"), 0o755)
+	os.WriteFile(filepath.Join(repo, "fiddler-20261218-104941", "seg000001.saz"), nil, 0o644)
+	os.MkdirAll(filepath.Join(repo, "fiddler-20261218-134803", "s0001"), 0o755)
+	os.WriteFile(filepath.Join(repo, "fiddler-20261218-134803", "s0001", "seg000100.saz"), nil, 0o644)
+	if c := newestCapture(repo); c != "fiddler-20261218-134803" {
+		t.Fatalf("newest: %q", c)
+	}
+}

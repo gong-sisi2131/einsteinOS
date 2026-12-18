@@ -46,3 +46,26 @@ func TestReadSegmentsGivesTheFramesOfAllSegmentsInOrder(t *testing.T) {
 		t.Fatalf("segments %d, frames %v", n, ids)
 	}
 }
+
+// Segments in groups (<dir>/<group>/seg<N>.saz), as the sender writes them, beside flat ones, are read
+// in the order of their numbers.
+func TestReadSegmentsReadsGroupsInTheOrderOfTheirNumbers(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "s0001"), 0o755)
+	segment(t, filepath.Join(dir, "seg000099.saz"), "\r\nResponse-Length: 2\r\nID: 1\r\n\r\naa\r\n")
+	segment(t, filepath.Join(dir, "s0001", "seg000100.saz"), "\r\nResponse-Length: 2\r\nID: 2\r\n\r\nbb\r\n")
+	segment(t, filepath.Join(dir, "s0001", "seg000150.saz"), "\r\nResponse-Length: 2\r\nID: 3\r\n\r\ncc\r\n")
+	recs, n, err := ReadSegments(dir, "cap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int32
+	for _, r := range recs {
+		if f, ok := r.(*Frame); ok {
+			ids = append(ids, f.ID)
+		}
+	}
+	if n != 3 || len(ids) != 3 || ids[0] != 1 || ids[1] != 2 || ids[2] != 3 {
+		t.Fatalf("segments %d, frames %v", n, ids)
+	}
+}

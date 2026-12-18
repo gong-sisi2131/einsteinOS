@@ -78,6 +78,10 @@ func main() {
 // newestCapture: the capture directories are fiddler-<yyyymmdd-hhmmss>, so the last by name
 func newestCapture(repo string) string {
 	ms, _ := filepath.Glob(filepath.Join(repo, "*", "seg*.saz"))
+	grouped, _ := filepath.Glob(filepath.Join(repo, "*", "*", "seg*.saz")) // <capture>/<group>/seg<N>.saz
+	for _, g := range grouped {
+		ms = append(ms, filepath.Dir(g))
+	}
 	var caps []string
 	for _, m := range ms {
 		caps = append(caps, filepath.Base(filepath.Dir(m)))
