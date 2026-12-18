@@ -16,3 +16,6 @@ lean_exe mjpos where
 
 lean_exe mjtest where
   root := `Test
+
+lean_exe mjgolden where
+  root := `Golden
