@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"google.golang.org/adk/v2/net/mjlayout"
 )
 
 // The lines are mjlean's mj_layout's: testdata/lean_cli.txt is what the Lean program printed for 180 argument sets.
@@ -78,7 +80,7 @@ func load(t *testing.T, p string) image.Image {
 
 // The overlay is mjlean's, pixel for pixel: testdata/lean_overlay.png is what the Lean program drew on shot.png.
 func TestTheOverlayIsTheLeanProgramsOverlay(t *testing.T) {
-	got := Overlay(load(t, "testdata/shot.png"), 7, 2, 0, 20, []string{"guo", "peng"}, nil)
+	got := mjlayout.Overlay(load(t, "testdata/shot.png"), 7, 2, 0, 20, []string{"guo", "peng"}, nil)
 	want := load(t, "testdata/lean_overlay.png")
 	b := want.Bounds()
 	if got.Bounds() != b {
