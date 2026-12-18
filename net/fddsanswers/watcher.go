@@ -28,7 +28,9 @@ type Watcher struct {
 	Deadline    time.Duration
 	Canvas      string         // the game window's canvas, W x H + titlebar, e.g. 1726x971+85 (FDDS_CANVAS)
 	Live        func() string  // the window's canvas measured now (PC1); nil or "": the segment's, then Canvas
-	Each        func(a Answer) // each answer as it is read, before the lines are sent (PC1's calibration)
+	Each        func(a Answer) // each answer as it is read, before the lines are sent (PC1's marker)
+	NoTiming    bool           // no time against the segment commit (PC1: the line at once, no fetch for it)
+	fetches     int            // the fetches made, for the tests
 	Send        func(subject, body string) error
 	last        string
 	started     bool
@@ -37,6 +39,9 @@ type Watcher struct {
 // git runs a git command on the cache and is its standard output alone — git's warnings go to its
 // standard error ("filtering not recognized by server") and are not the value read
 func (w *Watcher) git(a ...string) (string, error) {
+	if len(a) > 0 && a[0] == "fetch" {
+		w.fetches++
+	}
 	cmd := exec.Command("git", append([]string{"--git-dir=" + w.Cache}, a...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -78,6 +83,9 @@ func (w *Watcher) Step() error {
 		return err
 	}
 	w.last = head
+	if !w.NoTiming { // the answered segment commits in one fetch, not one fetch an answer
+		w.prefetch(log)
+	}
 	var lines []string
 	first := ""
 	for _, c := range strings.Split(log, "\x1e") {
@@ -117,6 +125,21 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 			break
 		}
 	}
+	// the answer to its hook first, before anything that goes to the network: the marker on PC1 is
+	// due now (12/18 20:46-20:51 it waited on a fetch of the segment commit a answer, 10-20 s each)
+	if w.Each != nil {
+		a := Answer{Sha: sha, Choice: choice, Pending: stateField(body, "pending"), Drawn: stateField(body, "drawn"), Hand: stateHand(body)}
+		if ds := strings.Fields(firstWith(body, "decision ")); len(ds) >= 4 {
+			a.Seq, a.Kind = ds[2], ds[3]
+		}
+		w.Each(a)
+	}
+	if w.NoTiming {
+		if pos := w.place(body, choice, w.canvasFor(sha)); pos != "" {
+			advice += "；" + pos
+		}
+		return advice, true
+	}
 	took := "?s ?"
 	segAt, err := w.commitTime(sha)
 	if err != nil {
@@ -131,13 +154,6 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 			}
 			took = fmt.Sprintf("%ds %s", int(d.Round(time.Second).Seconds()), verdict)
 		}
-	}
-	if w.Each != nil {
-		a := Answer{Sha: sha, Choice: choice, Pending: stateField(body, "pending"), Drawn: stateField(body, "drawn"), Hand: stateHand(body)}
-		if ds := strings.Fields(firstWith(body, "decision ")); len(ds) >= 4 {
-			a.Seq, a.Kind = ds[2], ds[3]
-		}
-		w.Each(a)
 	}
 	if pos := w.place(body, choice, w.canvasFor(sha)); pos != "" {
 		advice += "；" + pos
@@ -299,4 +315,26 @@ func stateHand(body string) []string {
 		}
 	}
 	return nil
+}
+
+// prefetch: the segment commits the answers in log answer, the ones not in the cache, in one fetch
+func (w *Watcher) prefetch(log string) {
+	var want []string
+	for _, c := range strings.Split(log, "\x1e") {
+		_, msg, ok := strings.Cut(strings.TrimSpace(c), "\x1f")
+		if !ok {
+			continue
+		}
+		words := strings.Fields(strings.SplitN(msg, "\n", 2)[0])
+		if len(words) < 2 || len(words[0]) != 40 || strings.Trim(words[0], "0123456789abcdef") != "" {
+			continue
+		}
+		if _, err := w.git("cat-file", "-e", words[0]+"^{commit}"); err == nil {
+			continue
+		}
+		want = append(want, words[0])
+	}
+	if len(want) > 0 {
+		w.git(append([]string{"fetch", "-q", "--filter=tree:0", "--depth=1", w.Repo}, want...)...)
+	}
 }

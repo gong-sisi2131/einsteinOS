@@ -101,3 +101,82 @@ func TestTheCardIsPlaced(t *testing.T) {
 		t.Fatalf("a card not held placed")
 	}
 }
+
+// NoTiming (PC1): an answer's line at once — no fetch of its segment commit, no time — its card placed
+// on the window measured now.
+func TestNoTimingShowsTheAnswerAtOnce(t *testing.T) {
+	tmp := t.TempDir()
+	origin, pc1 := filepath.Join(tmp, "o.git"), filepath.Join(tmp, "pc1")
+	run := func(dir string, a ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+	}
+	exec.Command("git", "init", "-q", "--bare", origin).Run()
+	exec.Command("git", "clone", "-q", origin, pc1).Run()
+	run(pc1, "checkout", "-q", "--orphan", "answers")
+	run(pc1, "commit", "-q", "--allow-empty", "-m", "answers")
+	run(pc1, "push", "-q", "origin", "answers")
+	var got []string
+	w := &Watcher{Repo: "file://" + origin, Cache: filepath.Join(tmp, "c.git"), Deadline: 10 * time.Second, NoTiming: true,
+		Live: func() string { return "1726x971+85" },
+		Send: func(_, b string) error { got = append(got, b); return nil }}
+	if err := w.Step(); err != nil {
+		t.Fatal(err)
+	}
+	run(pc1, "commit", "-q", "--allow-empty", "-m", "0123456789abcdef0123456789abcdef01234567 9s",
+		"-m", "decision c 41 discard\n建议 打 九条；摸到 八条\nstate pending=discard drawn=8s hand=[1m 6m 9m 9s 1p 2p 5p 9p E W C F P 8s]")
+	run(pc1, "push", "-q", "origin", "answers")
+	before := w.fetches
+	if err := w.Step(); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.fetches - before; n != 1 {
+		t.Fatalf("%d fetches: the segment commit fetched", n)
+	}
+	if len(got) != 1 || got[0] != "建议 打 九条；摸到 八条；从左数第4张 中心=(419.6,960.7)\n" {
+		t.Fatalf("lines: %q", got)
+	}
+}
+
+// The segment commits of a step's answers are fetched together, in one fetch (12/18 PC1: a fetch an
+// answer, 10-20 s each through SSR).
+func TestTheSegmentCommitsAreFetchedTogether(t *testing.T) {
+	tmp := t.TempDir()
+	origin, pc1 := filepath.Join(tmp, "o.git"), filepath.Join(tmp, "pc1")
+	run := func(dir string, a ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", a, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	exec.Command("git", "init", "-q", "--bare", origin).Run()
+	run(origin, "config", "uploadpack.allowFilter", "true")
+	run(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+	exec.Command("git", "clone", "-q", origin, pc1).Run()
+	run(pc1, "commit", "-q", "--allow-empty", "-m", "seg 1")
+	s1 := run(pc1, "rev-parse", "HEAD")
+	run(pc1, "commit", "-q", "--allow-empty", "-m", "seg 2")
+	s2 := run(pc1, "rev-parse", "HEAD")
+	run(pc1, "push", "-q", "origin", "HEAD:refs/heads/main")
+	cache := filepath.Join(tmp, "c.git")
+	exec.Command("git", "init", "-q", "--bare", cache).Run()
+	w := &Watcher{Repo: "file://" + origin, Cache: cache}
+	log := "t\x1f" + s1 + " N\n\ndecision c 1 discard\x1et\x1f" + s2 + " pong\n\ndecision c 2 claim\x1e"
+	w.prefetch(log)
+	if w.fetches != 1 {
+		t.Fatalf("%d fetches for two segment commits", w.fetches)
+	}
+	for _, s := range []string{s1, s2} {
+		if _, err := w.git("cat-file", "-e", s+"^{commit}"); err != nil {
+			t.Fatalf("%s not fetched", s[:7])
+		}
+	}
+	w.prefetch(log)
+	if w.fetches != 1 {
+		t.Fatalf("fetched again what the cache has")
+	}
+}
