@@ -48,7 +48,7 @@ var FddsSazTimeout = 10 * time.Second
 var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame REPOSITORY\n" +
-	"answer: einsteinos fdds answer <sha> <a tile|pong|pass>   state: einsteinos fdds state\n"
+	"answer: a commit on branch {answer_branch} of repo, message \"<sha> <a tile|pong|pass>\"\n"
 
 // FddsSazDecoder and FddsSazDecoderSHA256: the capture's reader — cmd/fddsgame, Go as the kernel,
 // built static for linux/amd64 and pinned by its commit on the branch fdds-bin — which reads the
@@ -58,6 +58,13 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 // calls, 3 and 2 minutes, before one answer each, past its deadline
 var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/64c0802b0bebae3302416b6fc040c8733d14c1fa/fddsgame"
 var FddsSazDecoderSHA256 = "bfe813be40c157e5d8b0816b7542c2b509e0a931437152a3672ce7994a045b58"
+
+// FddsSazAnswerBranch: the branch of the capture's repository the live conversation pushes its
+// answers to, one commit an answer ("<sha> <choice>"), mailed from there by the repository's Action
+// (answer-mail.yml) — the conversation's sandbox has no einsteinos and no way to this machine but
+// GitHub: 12/18 03:31 3c2437e0, its `einsteinos fdds answer` not found there, pushed its answer to
+// main, and PC1's next pushes were refused (fetch first, cannot lock ref)
+var FddsSazAnswerBranch = "answers"
 
 // fddsSazKeep bounds the commits remembered for timing answers.
 const fddsSazKeep = 4096
@@ -207,6 +214,7 @@ func fddsSazSaw(h string) {
 			"deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
 			"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": s.head, "saz_prev": s.prev,
 			"decoder": FddsSazDecoder, "decoder_sha256": FddsSazDecoderSHA256,
+			"answer_branch": FddsSazAnswerBranch,
 		})
 		go s.run(prompt, s.forks)
 	}

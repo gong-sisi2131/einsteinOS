@@ -91,7 +91,7 @@ func startSazWatch() {
 	for _, e := range []struct {
 		name string
 		to   *string
-	}{{"EINSTEINOS_FDDS_DECODER", &kernel.FddsSazDecoder}, {"EINSTEINOS_FDDS_DECODER_SHA256", &kernel.FddsSazDecoderSHA256}} {
+	}{{"EINSTEINOS_FDDS_DECODER", &kernel.FddsSazDecoder}, {"EINSTEINOS_FDDS_DECODER_SHA256", &kernel.FddsSazDecoderSHA256}, {"EINSTEINOS_FDDS_ANSWER_BRANCH", &kernel.FddsSazAnswerBranch}} {
 		if v := os.Getenv(e.name); v != "" {
 			*e.to = v
 		}
