@@ -10,9 +10,9 @@
 // among them — each line the advice fddsgame wrote under the decision (建议 打 北风；摸到 八条；…),
 // and the answer's time against its segment commit's (fetched alone, --filter=tree:0), in time or
 // not — one mail a fetch.  The commits on the branch when it starts are not mailed.  The account is
-// net/mail's (EINSTEINOS_SMTP_USER, _PASS, EINSTEINOS_MAIL_TO).  With FDDS_MJPOS (mjlean's mjpos)
-// a discard's line also says where the card is: 从左数第N张, and with FDDS_CANVAS (1726x971+85) its
-// slot's centre in the game window.
+// net/mail's (EINSTEINOS_SMTP_USER, _PASS, EINSTEINOS_MAIL_TO).  A discard's line also says where the
+// card is (net/mjlayout): 从左数第N张, and its slot's centre in the game window on the canvas PC1 sent
+// with the segment, or FDDS_CANVAS (1726x971+85).
 package main
 
 import (
@@ -24,10 +24,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"google.golang.org/adk/v2/net/mail"
+	"google.golang.org/adk/v2/net/mjlayout"
 )
 
 var branch = "answers"
@@ -55,8 +57,8 @@ func main() {
 		return
 	}
 	w := &Watcher{Repo: repo, Cache: cacheDir(repo), Deadline: *deadline,
-		Mjpos: os.Getenv("FDDS_MJPOS"), Canvas: os.Getenv("FDDS_CANVAS"),
-		Send: func(subject, body string) error { return mail.Send(cfg, subject, body) }}
+		Canvas: os.Getenv("FDDS_CANVAS"),
+		Send:   func(subject, body string) error { return mail.Send(cfg, subject, body) }}
 	log.Printf("fddsmail: %s's %s read every %s, its answers mailed to %s", redact(repo), branch, *every, cfg.To)
 	for {
 		if err := w.Step(); err != nil {
@@ -70,7 +72,6 @@ func main() {
 type Watcher struct {
 	Repo, Cache string
 	Deadline    time.Duration
-	Mjpos       string // mjlean's mjpos, to place the card on the screen; "" not to
 	Canvas      string // the game window's canvas, W x H + titlebar, e.g. 1726x971+85
 	Send        func(subject, body string) error
 	last        string
@@ -181,14 +182,11 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 	return advice + "｜" + took, true
 }
 
-// place: where the card to play is on the screen, from mjlean's mjpos (FDDS_MJPOS) and the answer's
-// state line — 从左数第N张, and its slot's centre on canvas: the game window's as PC1 measured it with
-// the segment (canvas= in its commit), else FDDS_CANVAS (W x H + titlebar, e.g. 1726x971+85); "" without
-// mjpos, a state line or a discard to place
+// place: where the card to play is on the screen — 从左数第N张 in the client's order, and its slot's
+// centre on canvas: the game window's as PC1 measured it with the segment (canvas= in its commit), else
+// FDDS_CANVAS (W x H + titlebar, e.g. 1726x971+85) — by net/mjlayout, mjlean's specification in Go;
+// "" without a state line or a discard to place, or for a card not held
 func (w *Watcher) place(body, choice, canvas string) string {
-	if w.Mjpos == "" {
-		return ""
-	}
 	var st string
 	for _, l := range strings.Split(body, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(l), "state ") {
@@ -198,32 +196,38 @@ func (w *Watcher) place(body, choice, canvas string) string {
 	if st == "" || !strings.Contains(st, "pending=discard") {
 		return ""
 	}
-	field := func(name string) string {
-		for _, f := range strings.Fields(st) {
-			if v, ok := strings.CutPrefix(f, name+"="); ok {
-				return v
-			}
+	drawn := "-"
+	for _, f := range strings.Fields(st) {
+		if v, ok := strings.CutPrefix(f, "drawn="); ok {
+			drawn = v
 		}
-		return ""
 	}
-	hand := ""
+	var hand []string
 	if i := strings.Index(st, "hand=["); i >= 0 {
 		if j := strings.Index(st[i:], "]"); j >= 0 {
-			hand = st[i+len("hand=[") : i+j]
+			hand = strings.Fields(st[i+len("hand=[") : i+j])
 		}
 	}
-	args := []string{"-hand", hand, "-drawn", field("drawn"), "-choice", choice}
 	if canvas == "" {
 		canvas = w.Canvas
 	}
+	var cv *mjlayout.Canvas3
 	if cw, ch, tb, ok := canvasOf(canvas); ok {
-		args = append(args, "-w", cw, "-h", ch, "-titlebar", tb)
+		x, e1 := strconv.ParseFloat(cw, 64)
+		y, e2 := strconv.ParseFloat(ch, 64)
+		z, e3 := strconv.ParseFloat(tb, 64)
+		if e1 == nil && e2 == nil && e3 == nil {
+			cv = &mjlayout.Canvas3{W: x, H: y, Titlebar: z}
+		}
 	}
-	out, err := exec.Command(w.Mjpos, args...).Output()
-	if err != nil {
+	p := mjlayout.PositionOf(hand, drawn, choice, cv)
+	if p.Index == 0 {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	if p.Slot == nil {
+		return fmt.Sprintf("从左数第%d张", p.Index)
+	}
+	return fmt.Sprintf("从左数第%d张 中心=(%.1f,%.1f)", p.Index, p.Slot.CX, p.Slot.CY)
 }
 
 // canvasOf: "1726x971+85" as its width, height and titlebar

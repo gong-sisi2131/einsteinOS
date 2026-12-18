@@ -63,25 +63,24 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 	}
 }
 
-// With mjpos the line says where the card is, from the answer's state line and the canvas.
-func TestTheCardIsPlacedByMjpos(t *testing.T) {
-	tmp := t.TempDir()
-	fake := filepath.Join(tmp, "mjpos")
-	os.WriteFile(fake, []byte("#!/bin/sh\necho \"从左数第4张 args=$*\"\n"), 0o755)
-	w := &Watcher{Mjpos: fake, Canvas: "1726x971+85"}
-	body := "decision c 17 discard\n建议 打 九条\nstate pending=discard drawn=8s hand=[1m 9s 8s]\n"
-	got := w.place(body, "9s", "")
-	if got != "从左数第4张 args=-hand 1m 9s 8s -drawn 8s -choice 9s -w 1726 -h 971 -titlebar 85" {
+// The line says where the card is (net/mjlayout): its place in the client's order and its slot's centre on
+// the canvas PC1 sent with the segment, FDDS_CANVAS when it sent none.
+func TestTheCardIsPlaced(t *testing.T) {
+	w := &Watcher{Canvas: "1726x971+85"}
+	body := "decision c 17 discard\n建议 打 九条\nstate pending=discard drawn=8s hand=[1m 6m 9m 9s 1p 2p 5p 9p E W C F P 8s]\n"
+	if got := w.place(body, "9s", ""); got != "从左数第4张 中心=(419.6,960.7)" {
 		t.Fatalf("place: %q", got)
 	}
-	// the canvas PC1 measured with the segment comes before FDDS_CANVAS
-	if got := w.place(body, "9s", "1920x1000+80"); got != "从左数第4张 args=-hand 1m 9s 8s -drawn 8s -choice 9s -w 1920 -h 1000 -titlebar 80" {
+	if got := w.place(body, "9s", "1920x1000+80"); got == "从左数第4张 中心=(419.6,960.7)" || !strings.HasPrefix(got, "从左数第4张 中心=(") {
 		t.Fatalf("place on the segment's canvas: %q", got)
+	}
+	if got := (&Watcher{}).place(body, "9s", ""); got != "从左数第4张" {
+		t.Fatalf("place without a canvas: %q", got)
 	}
 	if w.place("decision c 39 claim\nstate pending=claim drawn=- hand=[E E]\n", "pong", "") != "" {
 		t.Fatalf("a claim placed")
 	}
-	if (&Watcher{}).place(body, "9s", "") != "" {
-		t.Fatalf("placed without mjpos")
+	if w.place(body, "3m", "") != "" {
+		t.Fatalf("a card not held placed")
 	}
 }
