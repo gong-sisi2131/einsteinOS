@@ -1,2 +1,2 @@
-fddsmail: linux/amd64, static (CGO_ENABLED=0), built from gong-sisi2131/einsteinOS b5553ba5cc21e06679f9f743a7f47dda914b9453 (fdds-saz) cmd/fddsmail
-sha256 1a7c5e2ca20f69ea2bea7a1743f68cc876673836ee174360a21cbcff7e3834b7
+fddsmail: linux/amd64, static (CGO_ENABLED=0), built from gong-sisi2131/einsteinOS 711565ec88bbcab000daf0234fb1434621ab0f51 (fdds-saz) cmd/fddsmail
+sha256 321b22f5ec1d7548b8c4ddbc75fa511a0e03d625f6709e786c584ff3f866ce38
