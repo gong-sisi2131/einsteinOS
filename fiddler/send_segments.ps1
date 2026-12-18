@@ -220,6 +220,12 @@ function Push-Capture([string]$cap) {
         $merged = Merge-Segments $todo $lastSent[$cap]
         $last = $todo[-1].Seq
         $name = 'seg{0:D6}.saz' -f $last
+        # in groups of 100 (<capture>/s<N div 100>/seg<N>.saz): a push rewrites a tree of a few entries,
+        # not the capture's thousands — 12/18 PC1 a segment pushed into a capture of 6887 files took
+        # 4.0 s, an empty commit 2.8 s; einsteinOS's ReadSegments reads both layouts
+        $group = 's{0:D4}' -f [int64][math]::Floor($last / 100)
+        New-Item -ItemType Directory -Force -Path (Join-Path $outDir $group) | Out-Null
+        $name = "$group/$name"
         [System.IO.File]::WriteAllBytes((Join-Path $outDir $name), $merged.Bytes)
         $tMerge = $sw.Elapsed.TotalSeconds
         $t0 = [DateTime]::UtcNow
