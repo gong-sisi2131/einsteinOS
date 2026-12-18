@@ -92,3 +92,13 @@ func answered(log, sha string) bool {
 	}
 	return false
 }
+
+// Choose puts the conversation's own choice for the state line's commit on the answers branch, by
+// the same commit-tree and push as the greedy answer — so the conversation neither clones the
+// repository nor makes the branch itself: 12/18 06:29 88beca71 cloned main, made answers from it
+// with checkout -b, was refused and rebased main's segments onto answers, and the branch carried
+// thousands of them.
+func Choose(dir, line, choice string) string {
+	sha := field(line, "sha")
+	return answerPush(dir, sha+" "+choice) + " " + choice
+}

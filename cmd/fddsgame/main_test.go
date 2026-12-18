@@ -280,3 +280,67 @@ func TestAPendingDecisionIsAnsweredInTheSameRun(t *testing.T) {
 		t.Fatalf("answered with nothing pending")
 	}
 }
+
+// The conversation's own choice goes through fddsgame too — on the answers branch as it is, no clone
+// of its own, main's segments never on it — and nothing is pushed for a commit with no decision
+// pending (12/18 06:26 "a P" for a settled hand, 06:29 "9m" for a discard already made).
+func TestTheConversationsChoiceIsPushedByFddsgameOnlyWhenPending(t *testing.T) {
+	git := func(dir string, a ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tmp := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache"))
+	origin, work := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "pc1")
+	exec.Command("git", "init", "-q", "--bare", "-b", "main", origin).Run()
+	exec.Command("git", "clone", "-q", origin, work).Run()
+	git(work, "checkout", "-q", "--orphan", "answers")
+	os.WriteFile(filepath.Join(work, "README.md"), []byte("answers\n"), 0o644)
+	git(work, "add", ".")
+	git(work, "commit", "-q", "-m", "answers")
+	git(work, "push", "-q", "origin", "answers")
+	git(work, "checkout", "-q", "--orphan", "main")
+	git(work, "rm", "-rq", "--cached", ".")
+	os.Remove(filepath.Join(work, "README.md"))
+	all := filepath.Join(tmp, "all")
+	os.MkdirAll(all, 0o755)
+	segs := writeSegments(t, all, tapRecords(t), 7)
+	capDir := filepath.Join(work, "fiddler-20261218-134803")
+	os.MkdirAll(capDir, 0o755)
+	var pendingLine, noneLine, dir string
+	for i := 1; i <= segs && (pendingLine == "" || noneLine == ""); i++ {
+		b, _ := os.ReadFile(filepath.Join(all, fmt.Sprintf("seg%06d.saz", i)))
+		os.WriteFile(filepath.Join(capDir, fmt.Sprintf("seg%06d.saz", i)), b, 0o644)
+		git(work, "add", ".")
+		git(work, "commit", "-q", "-m", "seg")
+		git(work, "push", "-q", "origin", "HEAD:main")
+		d, head, err := Checkout("file://" + origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs, n, _ := fiddler.ReadSegments(filepath.Join(d, "fiddler-20261218-134803"), "c")
+		l, _ := State("c", n, recs)
+		l = "sha=" + head + " " + l
+		dir = d
+		if field(l, "pending") == "discard" && pendingLine == "" {
+			pendingLine = l
+		}
+		if field(l, "pending") == "none" && field(l, "events") != "0" && noneLine == "" {
+			noneLine = l
+		}
+	}
+	if pendingLine == "" || noneLine == "" {
+		t.Fatalf("no decision pending, or none without one, in the hand")
+	}
+	if got := Choose(dir, pendingLine, "5m"); got != "pushed 5m" {
+		t.Fatalf("pending: %q", got)
+	}
+	log := git(origin, "log", "--format=%s", "answers")
+	if log != field(pendingLine, "sha")+" 5m\nanswers" {
+		t.Fatalf("answers branch: %q", log)
+	}
+}

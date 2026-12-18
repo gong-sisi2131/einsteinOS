@@ -3,7 +3,7 @@
 // kernel is, not a reader the conversation writes (12/18 02:53-02:58 e6a5cacc and 1b6e800b spent
 // 26 and 11 tool calls, 3 and 2 minutes, before their one answer, past its deadline).
 //
-//	fddsgame [-capture NAME] [-events] REPOSITORY
+//	fddsgame [-capture NAME] [-events] [-choice <a tile|pong|pass>] REPOSITORY
 //
 // REPOSITORY is the repository's URL as the prompt gives it (cloned into a cache on the first run,
 // fetched and reset to its default branch on each run after) or a checkout of it.  It reads
@@ -32,6 +32,7 @@ func main() {
 	capture := flag.String("capture", "", "the capture's directory in the repository (default: the newest)")
 	events := flag.Bool("events", false, "print each event's line before the state")
 	answer := flag.Bool("answer", true, "push the greedy answer of a pending decision to the answers branch (a repository URL only)")
+	choice := flag.String("choice", "", "push this choice (a tile, pong or pass) for the pending decision instead of the greedy one")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] REPOSITORY")
@@ -60,7 +61,10 @@ func main() {
 	}
 	line, evs := State(*capture, segs, recs)
 	line = "sha=" + head + " " + line
-	if *answer && dir != repo {
+	switch {
+	case *choice != "" && dir != repo:
+		line += " answered=" + Choose(repo, line, *choice)
+	case *answer && dir != repo:
 		line += " answered=" + Answer(repo, line)
 	}
 	if *events {
