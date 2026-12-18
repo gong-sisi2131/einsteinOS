@@ -108,3 +108,18 @@ func TestTheConversationCommandsAreNotMaskedAsTheReferencesName(t *testing.T) {
 		t.Errorf("a command the kernel does not answer is shown: %s", out)
 	}
 }
+
+// 12/17 14:5x dev_unit_2 of u7798a30cbc (7dd9ed70) read this machine's output of its git show
+// of the state branch's plan with the file named .einsteinOS/plans/Ref__dev-f3a51a1b97.json, and
+// took the kernel for renaming its own files: the plan file's name is the branch's, slashes made __
+func TestAPlanFileNameIsNotMaskedAsTheReferencesName(t *testing.T) {
+	p := devStatePlanPath("einsteinOS/dev-f3a51a1b97")
+	// MaskReferenceText's mask, for the reference bound on the pod
+	out := newRefMask(refMaskIdent, "gong-sisi2131/einsteinOS").Replace("fatal: path '" + p + "' does not exist in 'origin/" + devStateBranch + "'")
+	if !strings.Contains(out, p) {
+		t.Fatalf("the plan file's name masked: %s", out)
+	}
+	if !strings.Contains(out, devStateBranch) {
+		t.Errorf("the state branch masked: %s", out)
+	}
+}

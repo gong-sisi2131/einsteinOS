@@ -23,11 +23,21 @@ package kernel
 // showed "ref spawn work" and "ref conv <addr> files", and the conversation's "ref conv
 // 7683d918-9c0 files" was no command the kernel answers (HandleEinsteinCommand reads
 // einsteinCmd).
+//
+// And a plan file's name: devStatePlanPath names it by its branch with the slashes made __, so
+// .einsteinOS/plans/einsteinOS__dev-f3a51a1b97.json reached the conversation, in what this machine
+// printed of its git show of the state branch, as Ref__dev-f3a51a1b97.json — a file the kernel
+// had never written, and the conversation took the kernel for renaming its own files.
 
 import "strings"
 
-// kernelNames: the kernel's own names that hold the word "einsteinOS", longest first
-var kernelNames = []string{DoneMarker, einsteinCmd + " spawn", einsteinCmd + " conv", ".einsteinOS", "einsteinOS/"}
+// kernelNames: the kernel's own names that hold the word "einsteinOS" in some casing; a name
+// another one holds comes after it (.einsteinOS before einsteinOS/)
+var kernelNames = []string{DoneMarker, einsteinCmd + " spawn", einsteinCmd + " conv", ".einsteinOS", kernelBranchPrefix,
+	strings.ReplaceAll(kernelBranchPrefix, "/", "__")} // a plan file's name (devStatePlanPath)
+
+// kernelBranchPrefix: what the kernel's branches on a dev repository start with
+const kernelBranchPrefix = "einsteinOS/"
 
 // kernelNameHold: a private-use rune per kernel name, standing for it while the mask runs
 func kernelNameHold(i int) string { return string(rune(0xE000 + i)) }
