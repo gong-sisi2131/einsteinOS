@@ -5,16 +5,21 @@
 //
 //	fddsgame [-capture NAME] [-events] REPOSITORY
 //
-// It reads <REPOSITORY>/<capture>/seg*.saz in order (the newest capture when none is named), follows
+// REPOSITORY is the repository's URL as the prompt gives it (cloned into a cache on the first run,
+// fetched and reset to its default branch on each run after) or a checkout of it.  It reads
+// <capture>/seg*.saz in order (the newest capture when none is named), follows
 // the hand (nnmj.Hand) and prints one line: the capture, the segments and events read, this player's
 // seat, the decision pending and what it follows (seq, drawn, offer), the hand, the last discards on
 // the table, an answer made at once (nnmj.Greedy) and whether the hand is settled.
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -31,7 +36,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] REPOSITORY")
 		os.Exit(2)
 	}
-	repo := flag.Arg(0)
+	repo, head, err := Checkout(flag.Arg(0))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fddsgame:", err)
+		os.Exit(1)
+	}
 	if *capture == "" {
 		*capture = newestCapture(repo)
 		if *capture == "" {
@@ -40,11 +49,15 @@ func main() {
 		}
 	}
 	recs, segs, err := fiddler.ReadSegments(filepath.Join(repo, *capture), *capture)
+	if err == nil && segs == 0 {
+		err = fmt.Errorf("no seg*.saz in %s", filepath.Join(repo, *capture))
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fddsgame:", err)
 		os.Exit(1)
 	}
 	line, evs := State(*capture, segs, recs)
+	line = "sha=" + head + " " + line
 	if *events {
 		for _, e := range evs {
 			fmt.Println(nnmj.Line(e))
@@ -96,3 +109,43 @@ func dash(s string) string {
 	}
 	return s
 }
+
+// Checkout is the directory the repository is read from and the commit it is at: a URL (12/18
+// 03:31 3c2437e0 gave fddsgame the repository's URL as its prompt gives it, four times, and read
+// "segments=0" each time before writing a reader of its own) is cloned into a cache once and fetched
+// and reset to its default branch on every run after; a local directory is read as it is.
+func Checkout(arg string) (string, string, error) {
+	if !strings.Contains(arg, "://") && !strings.HasPrefix(arg, "git@") {
+		return arg, gitHead(arg), nil
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	sum := sha256.Sum256([]byte(arg))
+	dir := filepath.Join(base, "fddsgame", hex.EncodeToString(sum[:6]))
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		os.RemoveAll(dir)
+		if out, err := exec.Command("git", "clone", "-q", arg, dir).CombinedOutput(); err != nil {
+			return "", "", fmt.Errorf("git clone: %v: %s", err, strings.TrimSpace(redact(string(out), arg)))
+		}
+	} else {
+		for _, a := range [][]string{{"fetch", "-q", "origin"}, {"reset", "-q", "--hard", "origin/HEAD"}} {
+			if out, err := exec.Command("git", append([]string{"-C", dir}, a...)...).CombinedOutput(); err != nil {
+				return "", "", fmt.Errorf("git %s: %v: %s", a[0], err, strings.TrimSpace(redact(string(out), arg)))
+			}
+		}
+	}
+	return dir, gitHead(dir), nil
+}
+
+func gitHead(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return "-"
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// redact: git's messages carry the URL, token and all
+func redact(s, url string) string { return strings.ReplaceAll(s, url, "<repository>") }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,5 +151,52 @@ func TestTheSegmentsInTheirOrderAreTheWholeHand(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no segment of the hand has a decision pending with an answer")
+	}
+}
+
+// The repository's URL, as the prompt gives it, is what fddsgame takes: cloned once, then fetched
+// on each run, so the commit it reads (sha) and the segments are the newest pushed.
+func TestTheRepositorysURLIsReadAtItsNewestCommit(t *testing.T) {
+	git := func(dir string, a ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+	}
+	tmp := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache"))
+	origin, work := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "pc1")
+	exec.Command("git", "init", "-q", "--bare", "-b", "main", origin).Run()
+	exec.Command("git", "clone", "-q", origin, work).Run()
+	all := filepath.Join(tmp, "all")
+	os.MkdirAll(all, 0o755)
+	segs := writeSegments(t, all, tapRecords(t), 7)
+	capDir := filepath.Join(work, "fiddler-20261218-104941")
+	os.MkdirAll(capDir, 0o755)
+	push := func(from, to int) {
+		for i := from; i <= to; i++ {
+			b, _ := os.ReadFile(filepath.Join(all, fmt.Sprintf("seg%06d.saz", i)))
+			os.WriteFile(filepath.Join(capDir, fmt.Sprintf("seg%06d.saz", i)), b, 0o644)
+		}
+		git(work, "add", ".")
+		git(work, "commit", "-q", "-m", "segs")
+		git(work, "push", "-q", "origin", "HEAD:main")
+	}
+	push(1, segs/2)
+	url := "file://" + origin
+	dir, head1, err := Checkout(url)
+	if err != nil || len(head1) != 40 {
+		t.Fatalf("first: %v %q", err, head1)
+	}
+	r1, n1, _ := fiddler.ReadSegments(filepath.Join(dir, "fiddler-20261218-104941"), "c")
+	push(segs/2+1, segs)
+	dir2, head2, err := Checkout(url)
+	r2, n2, _ := fiddler.ReadSegments(filepath.Join(dir2, "fiddler-20261218-104941"), "c")
+	if err != nil || dir2 != dir || head2 == head1 || n1 != segs/2 || n2 != segs {
+		t.Fatalf("second: %v dir %v head %s→%s segments %d→%d of %d", err, dir2 == dir, head1, head2, n1, n2, segs)
+	}
+	if l, _ := State("c", n2, r2); !strings.Contains(l, "settled=true") || len(r1) >= len(r2) {
+		t.Fatalf("the newest pushed is not read: %s", l)
 	}
 }
