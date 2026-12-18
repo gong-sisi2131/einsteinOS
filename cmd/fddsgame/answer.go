@@ -97,8 +97,12 @@ func answered(log, sha string) bool {
 // the same commit-tree and push as the greedy answer — so the conversation neither clones the
 // repository nor makes the branch itself: 12/18 06:29 88beca71 cloned main, made answers from it
 // with checkout -b, was refused and rebased main's segments onto answers, and the branch carried
-// thousands of them.
+// thousands of them.  A commit with no decision pending is not answered ("- nothing pending"):
+// 06:26 e160bb8e answered "a P" for a settled hand, 06:29 88beca71 "9m" for a discard already made.
 func Choose(dir, line, choice string) string {
-	sha := field(line, "sha")
+	sha, pending := field(line, "sha"), field(line, "pending")
+	if sha == "" || sha == "-" || pending == "" || pending == "none" || field(line, "settled") == "true" {
+		return "- nothing pending"
+	}
 	return answerPush(dir, sha+" "+choice) + " " + choice
 }

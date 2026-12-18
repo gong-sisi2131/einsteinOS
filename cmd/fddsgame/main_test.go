@@ -336,6 +336,9 @@ func TestTheConversationsChoiceIsPushedByFddsgameOnlyWhenPending(t *testing.T) {
 	if pendingLine == "" || noneLine == "" {
 		t.Fatalf("no decision pending, or none without one, in the hand")
 	}
+	if got := Choose(dir, noneLine, "9m"); got != "- nothing pending" {
+		t.Fatalf("nothing pending: %q", got)
+	}
 	if got := Choose(dir, pendingLine, "5m"); got != "pushed 5m" {
 		t.Fatalf("pending: %q", got)
 	}
