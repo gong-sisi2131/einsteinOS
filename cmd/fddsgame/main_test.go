@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/adk/v2/net/fiddler"
 )
@@ -364,5 +365,73 @@ func TestTheNewestCaptureIsFoundWithItsSegmentsGrouped(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "fiddler-20261218-134803", "s0001", "seg000100.saz"), nil, 0o644)
 	if c := newestCapture(repo); c != "fiddler-20261218-134803" {
 		t.Fatalf("newest: %q", c)
+	}
+}
+
+// pendingRepo: an origin with an answers branch and main pushed segment by segment up to the first
+// decision pending; its URL, the PC1 clone, and the segments still to push
+func pendingRepo(t *testing.T, backdate string) (url, work string, rest []string) {
+	t.Helper()
+	git := func(dir string, a ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...)
+		if backdate != "" {
+			cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+backdate)
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+	}
+	tmp := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache"))
+	origin, work := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "pc1")
+	exec.Command("git", "init", "-q", "--bare", "-b", "main", origin).Run()
+	exec.Command("git", "clone", "-q", origin, work).Run()
+	git(work, "checkout", "-q", "--orphan", "answers")
+	os.WriteFile(filepath.Join(work, "README.md"), []byte("answers\n"), 0o644)
+	git(work, "add", ".")
+	git(work, "commit", "-q", "-m", "answers")
+	git(work, "push", "-q", "origin", "answers")
+	git(work, "checkout", "-q", "--orphan", "main")
+	git(work, "rm", "-rq", "--cached", ".")
+	os.Remove(filepath.Join(work, "README.md"))
+	all := filepath.Join(tmp, "all")
+	os.MkdirAll(all, 0o755)
+	segs := writeSegments(t, all, tapRecords(t), 7)
+	capDir := filepath.Join(work, "fiddler-20261218-134803")
+	os.MkdirAll(capDir, 0o755)
+	url = "file://" + origin
+	for i := 1; i <= segs; i++ {
+		name := fmt.Sprintf("seg%06d.saz", i)
+		b, _ := os.ReadFile(filepath.Join(all, name))
+		os.WriteFile(filepath.Join(capDir, name), b, 0o644)
+		git(work, "add", ".")
+		git(work, "commit", "-q", "-m", "seg")
+		git(work, "push", "-q", "origin", "HEAD:main")
+		l, _, err := Once(url, "", "", false, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if field(l, "pending") != "none" && field(l, "settled") == "false" {
+			for j := i + 1; j <= segs; j++ {
+				rest = append(rest, filepath.Join(all, fmt.Sprintf("seg%06d.saz", j)))
+			}
+			return url, work, rest
+		}
+	}
+	t.Fatalf("no decision pending in the hand")
+	return
+}
+
+// LIFESPAN: a decision whose commit is older than the deadline is not answered ("- expired"); one
+// younger is.
+func TestADecisionOlderThanTheDeadlineIsNotAnswered(t *testing.T) {
+	url, _, _ := pendingRepo(t, "2026-12-18T07:00:00Z") // committed long before now
+	if l, _, err := Once(url, "", "", true, 10*time.Second); err != nil || !strings.Contains(l, "answered=- expired") {
+		t.Fatalf("an old decision: %v %s", err, l)
+	}
+	url, _, _ = pendingRepo(t, "")
+	if l, _, err := Once(url, "", "", true, 10*time.Second); err != nil || !strings.Contains(l, "answered=pushed") {
+		t.Fatalf("a young decision: %v %s", err, l)
 	}
 }

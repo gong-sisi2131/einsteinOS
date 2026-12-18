@@ -22,7 +22,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/adk/v2/net/fiddler"
 	"google.golang.org/adk/v2/net/nnmj"
@@ -33,39 +35,16 @@ func main() {
 	events := flag.Bool("events", false, "print each event's line before the state")
 	answer := flag.Bool("answer", true, "push the greedy answer of a pending decision to the answers branch (a repository URL only)")
 	choice := flag.String("choice", "", "push this choice (a tile, pong or pass) for the pending decision instead of the greedy one")
+	deadline := flag.Duration("deadline", 10*time.Second, "an answer is pushed only while its commit is younger than this (LIFESPAN)")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] REPOSITORY")
+		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] [-choice <a tile|pong|pass>] [-deadline 10s] REPOSITORY")
 		os.Exit(2)
 	}
-	dir := flag.Arg(0)
-	repo, head, err := Checkout(dir)
+	line, evs, err := Once(flag.Arg(0), *capture, *choice, *answer, *deadline)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fddsgame:", err)
 		os.Exit(1)
-	}
-	if *capture == "" {
-		*capture = newestCapture(repo)
-		if *capture == "" {
-			fmt.Fprintln(os.Stderr, "fddsgame: no <capture>/seg*.saz in", repo)
-			os.Exit(1)
-		}
-	}
-	recs, segs, err := fiddler.ReadSegments(filepath.Join(repo, *capture), *capture)
-	if err == nil && segs == 0 {
-		err = fmt.Errorf("no seg*.saz in %s", filepath.Join(repo, *capture))
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "fddsgame:", err)
-		os.Exit(1)
-	}
-	line, evs := State(*capture, segs, recs)
-	line = "sha=" + head + " " + line
-	switch {
-	case *choice != "" && dir != repo:
-		line += " answered=" + Choose(repo, line, *choice)
-	case *answer && dir != repo:
-		line += " answered=" + Answer(repo, line)
 	}
 	if *events {
 		for _, e := range evs {
@@ -73,6 +52,61 @@ func main() {
 		}
 	}
 	fmt.Println(line)
+}
+
+// Once reads the repository at its newest commit and answers its pending decision: the state line
+// (sha=… age=… … answered=…) and the events.
+func Once(arg, capture, choice string, answer bool, deadline time.Duration) (string, []nnmj.Event, error) {
+	repo, head, err := Checkout(arg)
+	if err != nil {
+		return "", nil, err
+	}
+	if capture == "" {
+		if capture = newestCapture(repo); capture == "" {
+			return "", nil, fmt.Errorf("no <capture>/seg*.saz in %s", repo)
+		}
+	}
+	recs, segs, err := fiddler.ReadSegments(filepath.Join(repo, capture), capture)
+	if err == nil && segs == 0 {
+		err = fmt.Errorf("no seg*.saz in %s", filepath.Join(repo, capture))
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	line, evs := State(capture, segs, recs)
+	age := time.Since(commitTime(repo))
+	line = fmt.Sprintf("sha=%s age=%.1fs %s", head, age.Seconds(), line)
+	if arg == repo || (choice == "" && !answer) {
+		return line, evs, nil
+	}
+	return line + " answered=" + Respond(repo, line, choice, age, deadline), evs, nil
+}
+
+// Respond answers the line's decision — the choice given, or the greedy one — unless its commit is
+// older than the deadline: as DDS's LIFESPAN, a sample past its lifespan is not delivered, an answer
+// to a decision the player has had the time to make no answer to it (12/18 06:26-06:29 the
+// conversations answered decisions made or settled seconds before).
+func Respond(repo, line, choice string, age, deadline time.Duration) string {
+	if field(line, "pending") == "none" || field(line, "settled") == "true" {
+		return "-"
+	}
+	if age > deadline {
+		return fmt.Sprintf("- expired %.1fs", age.Seconds())
+	}
+	if choice != "" {
+		return Choose(repo, line, choice)
+	}
+	return Answer(repo, line)
+}
+
+// commitTime: when the checkout's HEAD was committed (PC1's clock, as the answers' Action reads it)
+func commitTime(dir string) time.Time {
+	out, err := exec.Command("git", "-C", dir, "log", "-1", "--format=%ct", "HEAD").Output()
+	if err != nil {
+		return time.Now()
+	}
+	sec, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	return time.Unix(sec, 0)
 }
 
 // newestCapture: the capture directories are fiddler-<yyyymmdd-hhmmss>, so the last by name
