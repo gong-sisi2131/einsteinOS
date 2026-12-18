@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -36,6 +37,9 @@ func Advice(line, choice string) string {
 	switch field(line, "pending") {
 	case "discard":
 		fmt.Fprintf(&b, "建议 打 %s", FullName(choice))
+		if pos := positionOf(handOf(line), field(line, "drawn"), choice); pos != "" {
+			b.WriteString("（" + pos + "）")
+		}
 		if d := field(line, "drawn"); d != "" && d != "-" {
 			fmt.Fprintf(&b, "；摸到 %s", FullName(d))
 		}
@@ -80,7 +84,7 @@ func bySuit(h []string) string {
 		}
 	}
 	var parts []string
-	for _, s := range []string{"万", "筒", "条", "字"} {
+	for _, s := range []string{"万", "条", "筒", "字"} { // the table's order: by the tile's byte
 		if g := groups[s]; len(g) > 0 {
 			sep := ""
 			if s == "字" {
@@ -90,4 +94,45 @@ func bySuit(h []string) string {
 		}
 	}
 	return strings.Join(parts, "｜")
+}
+
+// clientRank: where the game's client puts a tile in the hand, left to right — by the tile's byte
+// (mj_common game.js _sortDataByChair: ArrayEx.sort of the card numbers): 万 0x01-09, 条 0x11-19,
+// 筒 0x21-29, then 东南西北中发白 0x31-37
+func clientRank(t string) int {
+	honors := map[string]int{"E": 0x31, "S": 0x32, "W": 0x33, "N": 0x34, "C": 0x35, "F": 0x36, "P": 0x37}
+	if r, ok := honors[t]; ok {
+		return r
+	}
+	if len(t) == 2 && t[0] >= '1' && t[0] <= '9' {
+		if n, ok := map[string]int{"m": 0x00, "s": 0x10, "p": 0x20}[t[1:]]; ok {
+			return n + int(t[0]-'0')
+		}
+	}
+	return 0x100
+}
+
+// positionOf: where the tile to discard is as the player sees it — the tile just drawn kept at the
+// right end, the others sorted by clientRank (game.js _sortDataByChair splices the last card off
+// before sorting) — "最右边刚摸的那张" or "从左数第 N 张"; the melds, laid down apart, not counted
+func positionOf(hand []string, drawn, choice string) string {
+	rest := append([]string(nil), hand...)
+	if drawn != "" && drawn != "-" {
+		for i, t := range rest {
+			if t == drawn {
+				rest = append(rest[:i], rest[i+1:]...)
+				break
+			}
+		}
+		if choice == drawn {
+			return "最右边刚摸的那张"
+		}
+	}
+	sort.SliceStable(rest, func(i, j int) bool { return clientRank(rest[i]) < clientRank(rest[j]) })
+	for i, t := range rest {
+		if t == choice {
+			return fmt.Sprintf("从左数第 %d 张", i+1)
+		}
+	}
+	return ""
 }
