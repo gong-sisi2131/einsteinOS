@@ -304,7 +304,10 @@ function Push-Capture([string]$cap) {
         # refs/heads/hand moves with a commit whose segment carries the hand (Test-Hand): linux1 starts
         # and keeps its conversation on it, not on every push — 12/18 08:10-08:36 the lobby's socket,
         # its heartbeats sealed and pushed, forked conversations with no hand at the table
-        $refs = @("HEAD:$GitBranch"); if ($merged.Hand) { $refs += "HEAD:refs/heads/hand" }
+        # hand is a marker, not a history: it is moved by force (+), and with --atomic it moves only
+        # with main — 12/18 a push moved hand and was refused for main, the rebase after it renamed the
+        # commit, and hand, left on the old one, was refused as non-fast-forward at every push after
+        $refs = @('--atomic', "HEAD:$GitBranch"); if ($merged.Hand) { $refs += "+HEAD:refs/heads/hand" }
         try {
             Invoke-Git (@('push', '-q', 'origin') + $refs)
         } catch {
