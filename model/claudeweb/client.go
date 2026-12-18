@@ -37,6 +37,7 @@ type Client struct {
 	httpClient *http.Client
 	pageMu     sync.Mutex
 	pagedSince map[string]time.Time      // account → its first page answered to a read, no JSON since (accounts.go)
+	startedAt  map[string]time.Time      // conversation → when startIn started it (accounts.go accountPaged)
 	uploads    map[string][]uploadedFile // conversation → the files uploaded to it (upload.go)
 	moved      map[string]movedFrom      // conversation → the account it left before it started
 }

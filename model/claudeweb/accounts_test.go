@@ -1174,3 +1174,45 @@ func TestAPagedAccountThatLeavesNoneWithQuotaTellsTheKernel(t *testing.T) {
 		t.Fatalf("every account spent, the kernel is told until when: %v", told)
 	}
 }
+
+// 12/18 09:15:05 account 234960c9 was counted spent for the pages 33ca3cca's reads had been
+// answered with for 5m1s; at 09:15:07 conversation 3fd39999, started in it two seconds before,
+// was ended for "5m3s" of pages it had never read: an account counted spent is measured anew
+func TestAnAccountCountedPagedIsMeasuredAnewForTheNextConversation(t *testing.T) {
+	old := allAccounts
+	allAccounts = newAccountsState()
+	t.Cleanup(func() { allAccounts = old })
+	now := time.Now()
+	oldNow := pageNow
+	pageNow = func() time.Time { return now }
+	t.Cleanup(func() { pageNow = oldNow })
+	oldSet := setProxyQuotaSpent
+	setProxyQuotaSpent = func(time.Time) {}
+	t.Cleanup(func() { setProxyQuotaSpent = oldSet })
+	f := filepath.Join(t.TempDir(), "accounts") // the run's only account
+	os.WriteFile(f, []byte("export CLAUDE_WEB_COOKIE='a=1'\nexport CLAUDE_WEB_ORG_ID='orgA'\n"), 0o600)
+	c := NewClient(ClientConfig{BaseURL: "http://127.0.0.1:1", OrgID: "orgA", Cookie: "a=1"})
+	SetAccountsFile(f, "")
+	c.acc.bind("33ca3cca", "orgA")
+	c.notePage("orgA", true)
+	now = now.Add(5*time.Minute + time.Second)
+	if err := c.accountPaged("33ca3cca"); !errors.Is(err, errAccountPaged) {
+		t.Fatalf("5m1s of pages: %v", err)
+	}
+	c.startIn("3fd39999")
+	if _, org, _ := c.account("3fd39999"); org != "orgA" {
+		t.Fatalf("started in %q, not the run's only account", org)
+	}
+	now = now.Add(2 * time.Second)
+	if err := c.accountPaged("3fd39999"); err != nil {
+		t.Fatalf("a conversation ended for pages read before it was started: %v", err)
+	}
+	if err := c.accountPaged("33ca3cca"); !errors.Is(err, errAccountPaged) {
+		t.Fatalf("the conversation that read the pages is still the account's: %v", err)
+	}
+	// its own five minutes of pages end it
+	now = now.Add(5*time.Minute + time.Second)
+	if err := c.accountPaged("3fd39999"); !errors.Is(err, errAccountPaged) {
+		t.Fatalf("5m1s of its own pages: %v", err)
+	}
+}

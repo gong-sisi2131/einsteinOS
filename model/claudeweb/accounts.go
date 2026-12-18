@@ -895,6 +895,12 @@ func (c *Client) startIn(convID string) {
 		c.acc.setModel(convID, mdl)
 	}
 	c.acc.noteAsked(org)
+	c.pageMu.Lock()
+	if c.startedAt == nil {
+		c.startedAt = map[string]time.Time{}
+	}
+	c.startedAt[convID] = pageNow()
+	c.pageMu.Unlock()
 	log.Printf(newConvAccountFmt, convID[:min(8, len(convID))], org, mdl)
 }
 
@@ -972,6 +978,12 @@ func (c *Client) accountPaged(convID string) error {
 	_, org, _ := c.account(convID)
 	c.pageMu.Lock()
 	since, ok := c.pagedSince[org]
+	// a conversation is measured from when it was started, not from pages read before it:
+	// 12/18 09:15:07 conversation 3fd39999, started in 234960c9 two seconds before, was ended
+	// for the 5m3s of pages 33ca3cca had read
+	if st, started := c.startedAt[convID]; ok && started && st.After(since) {
+		since = st
+	}
 	c.pageMu.Unlock()
 	if !ok {
 		return nil
