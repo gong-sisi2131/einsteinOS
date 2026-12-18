@@ -257,8 +257,8 @@ func TestFddsSazWatchMailsNothing(t *testing.T) {
 	}
 }
 
-// The newest commit read is the hand ref's when the repository has one — it moves only with the
-// hand, not with the lobby's heartbeats — and main's when it has none.
+// The newest commit read is the hand ref's — it moves only with the hand, not with the lobby's
+// heartbeats — and nothing while the repository has none: main is no stand-in.
 func TestFddsSazReadsTheHandRef(t *testing.T) {
 	oldRepo, oldKey := FddsSazRepo, FddsSazKey
 	defer func() { FddsSazRepo, FddsSazKey = oldRepo, oldKey }()
@@ -279,8 +279,8 @@ func TestFddsSazReadsTheHandRef(t *testing.T) {
 	mainSha := git(tmp+"/w", "rev-parse", "HEAD")
 	git(tmp+"/w", "push", "-q", "origin", "HEAD:refs/heads/main")
 	FddsSazRepo, FddsSazKey = tmp+"/o.git", ""
-	if h, err := fddsSazLsRemote(context.Background()); err != nil || h != mainSha {
-		t.Fatalf("no hand ref: %v %s, want main %s", err, h, mainSha)
+	if h, err := fddsSazLsRemote(context.Background()); err != nil || h != "" {
+		t.Fatalf("no hand ref: %v %q, want nothing read (main %s no stand-in)", err, h, mainSha)
 	}
 	git(tmp+"/w", "push", "-q", "origin", handSha+":refs/heads/hand")
 	if h, err := fddsSazLsRemote(context.Background()); err != nil || h != handSha {

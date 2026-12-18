@@ -149,15 +149,17 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 			refs[f[1]] = f[0]
 		}
 	}
-	// the hand's ref when the sender keeps one: it moves only with a commit carrying the hand, so
-	// the lobby's heartbeats start and keep no conversation (12/18 08:10-08:36)
+	// the hand's ref alone: it moves only with a commit carrying the hand, so the lobby's heartbeats
+	// start and keep no conversation (12/18 08:10-08:36); with no hand dealt yet there is none, and
+	// nothing is read — main is no stand-in: 08:41:42 the hand ref not made yet, main's lobby commits
+	// forked a conversation while the player chose a mode
 	if h := refs["refs/heads/"+FddsSazHandRef]; h != "" {
 		return h, nil
 	}
-	if m := refs["refs/heads/"+FddsSazBranch]; m != "" {
-		return m, nil
+	if refs["refs/heads/"+FddsSazBranch] == "" {
+		return "", fmt.Errorf("no branch %s on %s", FddsSazBranch, FddsSazRepo)
 	}
-	return "", fmt.Errorf("no branch %s on %s", FddsSazBranch, FddsSazRepo)
+	return "", nil // no hand yet
 }
 
 // FddsSazWatch reads the newest commit every FddsSazEvery until ctx is done.  An address SSH does
@@ -188,7 +190,7 @@ func FddsSazWatch(ctx context.Context) {
 			s.lastErr = ""
 		}
 		s.mu.Unlock()
-		if err == nil {
+		if err == nil && h != "" {
 			fddsSazSaw(h)
 		}
 		fddsSazSweep()
