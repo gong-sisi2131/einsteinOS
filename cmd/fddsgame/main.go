@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,10 +37,15 @@ func main() {
 	answer := flag.Bool("answer", true, "push the greedy answer of a pending decision to the answers branch (a repository URL only)")
 	choice := flag.String("choice", "", "push this choice (a tile, pong or pass) for the pending decision instead of the greedy one")
 	deadline := flag.Duration("deadline", 10*time.Second, "an answer is pushed only while its commit is younger than this (LIFESPAN)")
+	watch := flag.Duration("watch", 0, "read the newest commit every second for this long, answering each decision as it comes")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] [-choice <a tile|pong|pass>] [-deadline 10s] REPOSITORY")
 		os.Exit(2)
+	}
+	if *watch > 0 {
+		fmt.Println(Watch(os.Stdout, flag.Arg(0), *capture, *watch, *deadline, time.Second))
+		return
 	}
 	line, evs, err := Once(flag.Arg(0), *capture, *choice, *answer, *deadline)
 	if err != nil {
@@ -97,6 +103,42 @@ func Respond(repo, line, choice string, age, deadline time.Duration) string {
 		return Choose(repo, line, choice)
 	}
 	return Answer(repo, line)
+}
+
+// Watch is a reader that stays: it reads the newest commit every `every` for `d` — KEEP_LAST(1), the
+// commits between two reads passed over, not queued — answers each pending decision greedily as it
+// comes, writes a line for each answer, expiry or error to w, and is a summary of the watch: 12/18
+// 07:11-07:14 2d4e6f40 ran fddsgame every 10-15 s, between its tool calls, and the player's
+// decisions, two or three seconds each, came and went between its runs; two of a hand's were answered.
+func Watch(w io.Writer, arg, capture string, d, deadline, every time.Duration) string {
+	end := time.Now().Add(d)
+	reads, answered, expired, failed := 0, 0, 0, 0
+	last := ""
+	for time.Now().Before(end) {
+		line, _, err := Once(arg, capture, "", true, deadline)
+		reads++
+		switch {
+		case err != nil:
+			failed++
+			fmt.Fprintln(w, "fddsgame:", err)
+		case field(line, "sha") != last:
+			last = field(line, "sha")
+			a := line[strings.Index(line, " answered=")+len(" answered="):]
+			switch {
+			case strings.HasPrefix(a, "pushed"):
+				answered++
+				fmt.Fprintln(w, line)
+			case strings.HasPrefix(a, "- expired"):
+				expired++
+				fmt.Fprintln(w, line)
+			case strings.HasPrefix(a, "error"):
+				failed++
+				fmt.Fprintln(w, line)
+			}
+		}
+		time.Sleep(every)
+	}
+	return fmt.Sprintf("watch: %s, %d reads, %d answered, %d expired (older than %s), %d failed; last sha=%s", d, reads, answered, expired, deadline, failed, last)
 }
 
 // commitTime: when the checkout's HEAD was committed (PC1's clock, as the answers' Action reads it)

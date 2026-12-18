@@ -435,3 +435,31 @@ func TestADecisionOlderThanTheDeadlineIsNotAnswered(t *testing.T) {
 		t.Fatalf("a young decision: %v %s", err, l)
 	}
 }
+
+// -watch stays: commits pushed while it watches are read and each decision pending in them answered,
+// with no tool call between (12/18 07:11-07:14 two answers of a hand, between the runs of fddsgame)
+func TestWatchAnswersTheDecisionsAsTheyCome(t *testing.T) {
+	url, work, rest := pendingRepo(t, "")
+	git := func(a ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
+			t.Errorf("git %v: %v %s", a, err, out)
+		}
+	}
+	done := make(chan string)
+	var out strings.Builder
+	go func() { done <- Watch(&out, url, "", 6*time.Second, 10*time.Second, 50*time.Millisecond) }()
+	capDir := filepath.Join(work, "fiddler-20261218-134803")
+	for _, seg := range rest[:min(len(rest), 12)] { // PC1 pushing on while it watches
+		b, _ := os.ReadFile(seg)
+		os.WriteFile(filepath.Join(capDir, filepath.Base(seg)), b, 0o644)
+		git("add", ".")
+		git("commit", "-q", "-m", "seg")
+		git("push", "-q", "origin", "HEAD:main")
+		time.Sleep(150 * time.Millisecond)
+	}
+	sum := <-done
+	n := strings.Count(out.String(), "answered=pushed")
+	if n < 2 || !strings.Contains(sum, fmt.Sprintf("%d answered", n)) {
+		t.Fatalf("answered %d in the watch: %s\n%s", n, sum, out.String())
+	}
+}
