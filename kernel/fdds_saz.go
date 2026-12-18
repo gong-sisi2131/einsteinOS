@@ -60,8 +60,8 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 // pending and an answer made at once; put in the prompt by .format, so a conversation fetches and
 // runs it and does not write a reader: 12/18 02:53-02:58 e6a5cacc and 1b6e800b spent 26 and 11 tool
 // calls, 3 and 2 minutes, before one answer each, past its deadline
-var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/888a9198fc84789e6e82072162c5ab41eafeacfc/fddsgame"
-var FddsSazDecoderSHA256 = "c08b085e305150b41bd13611ce822638738ad5a5ab0f405d2674b1170ada006c"
+var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/1ae21d984aac2cf828e2137e35ace5abeed19d20/fddsgame"
+var FddsSazDecoderSHA256 = "22984854eff05c9763ef00a821f692bc5d214c2586aedb1d3417c0385dcf915b"
 
 // FddsSazAnswerBranch: the branch of the capture's repository the live conversation pushes its
 // answers to, one commit an answer ("<sha> <choice>"), mailed from there by the repository's Action
