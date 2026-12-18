@@ -47,7 +47,17 @@ var FddsSazTimeout = 10 * time.Second
 // FddsSazTemplate is the live conversation's prompt; each {field} is put in by .format.
 var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
+	"decoder={decoder_repo} ref={decoder_ref} path={decoder}\n" +
 	"answer: einsteinos fdds answer <sha> <a tile|pong|pass>   state: einsteinos fdds state\n"
+
+// FddsSazDecoderRepo, FddsSazDecoderRef and FddsSazDecoder: where the capture's decoder is — the
+// reference that turns a saz into the game's events (fiddler_dds tools/nnmj.py, with saz.py and
+// wsproto.py beside it, checked against 1215_majiang.saz's settlement) — put in the prompt by
+// .format, so a conversation runs it and does not write one: 12/18 01:11-01:18 a55753b4's first
+// round took 20 tool calls and 7 minutes ("streaming... 67s since last output") to read the segments
+var FddsSazDecoderRepo = "https://github.com/gong-sisi2131/einsteinOS.git"
+var FddsSazDecoderRef = "fiddler_dds"
+var FddsSazDecoder = "tools/nnmj.py"
 
 // fddsSazKeep bounds the commits remembered for timing answers.
 const fddsSazKeep = 4096
@@ -196,6 +206,7 @@ func fddsSazSaw(h string) {
 		prompt := fddsFormat(FddsSazTemplate, map[string]string{
 			"deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
 			"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": s.head, "saz_prev": s.prev,
+			"decoder_repo": FddsSazDecoderRepo, "decoder_ref": FddsSazDecoderRef, "decoder": FddsSazDecoder,
 		})
 		go s.run(prompt, s.forks)
 	}

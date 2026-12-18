@@ -88,6 +88,14 @@ func startSazWatch() {
 	if b := os.Getenv("EINSTEINOS_FDDS_SAZ_BRANCH"); b != "" {
 		kernel.FddsSazBranch = b
 	}
+	for _, e := range []struct {
+		name string
+		to   *string
+	}{{"EINSTEINOS_FDDS_DECODER_REPO", &kernel.FddsSazDecoderRepo}, {"EINSTEINOS_FDDS_DECODER_REF", &kernel.FddsSazDecoderRef}, {"EINSTEINOS_FDDS_DECODER", &kernel.FddsSazDecoder}} {
+		if v := os.Getenv(e.name); v != "" {
+			*e.to = v
+		}
+	}
 	if m, ok := mail.FromEnv(); ok {
 		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }
 	}
