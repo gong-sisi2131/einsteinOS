@@ -16,6 +16,14 @@ import (
 // The live fdds conversation's round over is its end: the answer it wrote is the kernel's and it is
 // sent no further message (12/18 01:11 a55753b4 was sent 这一轮没有工具调用 three times).
 func TestTheLiveConversationIsSentNothingAfterItsRound(t *testing.T) {
+	for _, stop := range []string{"end_turn", "user_canceled"} {
+		t.Run(stop, func(t *testing.T) { liveRoundEnds(t, stop) })
+	}
+}
+
+// liveRoundEnds: a round ended by stop is the live conversation's end (user_canceled: 12/18
+// 03:43:39 1d7b8f4e, stopped in the web, was sent a Continue and went on)
+func liveRoundEnds(t *testing.T, stop string) {
 	kernelInitOnce.Do(kernel.Init)
 	var mu sync.Mutex
 	completions := 0
@@ -32,7 +40,7 @@ func TestTheLiveConversationIsSentNothingAfterItsRound(t *testing.T) {
 			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
 			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"**answer:** einsteinos fdds answer 07abd6d96ce8ae19ec993e81dca09750e6ebe46c pass"}}`},
 			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
-			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"` + stop + `"}}`},
 			{"message_stop", `{"type":"message_stop"}`},
 		} {
 			w.Write([]byte("event: " + ev.name + "\ndata: " + ev.data + "\n\n"))

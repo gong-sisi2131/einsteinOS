@@ -1562,10 +1562,12 @@ rounds:
 			return
 		}
 
-		// the live fdds conversation's round over (end_turn): its tools ran in its sandbox and none
-		// here, its written answers are taken (fdds_text.go); it is sent nothing — the writer has
-		// lost its liveliness, and the next new commit forks the next (kernel/fdds_saz.go)
-		if childRole == kernel.RoleFddsLive && len(toolResults) == 0 && stopReason == "end_turn" {
+		// the live fdds conversation's round over, however it ended — end_turn, or a person's stop
+		// (user_canceled: 12/18 03:43:39 1d7b8f4e stopped in the web was sent a Continue and went on),
+		// or the tool calls it left for here: its tools ran in its sandbox, its written answers are
+		// taken (fdds_text.go); it is sent nothing — the writer has lost its liveliness, and the next
+		// new commit forks the next (kernel/fdds_saz.go)
+		if childRole == kernel.RoleFddsLive {
 			log.Printf("claudeweb: %s: round %d of %s over — ending without another message", truncate(convID, 8), st.rounds, childRole)
 			doExit(exitNormal, textBuf.String())
 			return
