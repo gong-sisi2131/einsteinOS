@@ -105,7 +105,17 @@ func digestFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// snapshotTree digests every kept regular file under dir.
+// cmakeBuildTree: dir holds CMakeCache.txt, the file CMake writes at the root of every build
+// tree it makes — what is under it is the build's output, whatever the directory is called.
+// 12/18 03:46:53 unit u1044db70e8's delta held 409 files of its build tree build-asan/, pushed
+// to the dev branch, and at 03:51:54 its review was a FAIL for the test logs ctest rewrote under
+// build-asan/Testing and build/Testing. The tree's root (an in-source build) is not taken.
+func cmakeBuildTree(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, "CMakeCache.txt"))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// snapshotTree digests every kept regular file under dir, outside CMake's build trees.
 func snapshotTree(dir string) (fileDigest, error) {
 	out := fileDigest{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -122,7 +132,7 @@ func snapshotTree(dir string) (fileDigest, error) {
 			return ierr
 		}
 		if d.IsDir() {
-			if skipTreeEntry(rel, true, 0) {
+			if skipTreeEntry(rel, true, 0) || cmakeBuildTree(p) {
 				return filepath.SkipDir
 			}
 			return nil
