@@ -37,9 +37,6 @@ func Advice(line, choice string) string {
 	switch field(line, "pending") {
 	case "discard":
 		fmt.Fprintf(&b, "建议 打 %s", FullName(choice))
-		if pos := positionOf(handOf(line), field(line, "drawn"), choice); pos != "" {
-			b.WriteString("（" + pos + "）")
-		}
 		if d := field(line, "drawn"); d != "" && d != "-" {
 			fmt.Fprintf(&b, "；摸到 %s", FullName(d))
 		}
@@ -74,6 +71,8 @@ func handOf(line string) []string {
 // bySuit: 万 一二六｜条 八九｜筒 三三｜字 北风 白板 — the client's order (万 < 条 < 筒 < 字)
 func bySuit(h []string) string {
 	groups := map[string][]string{}
+	h = append([]string(nil), h...)
+	sort.SliceStable(h, func(i, j int) bool { return clientRank(h[i]) < clientRank(h[j]) }) // 东南西北中发白
 	for _, t := range h {
 		if _, ok := honorName[t]; ok {
 			groups["字"] = append(groups["字"], honorName[t])
@@ -110,29 +109,4 @@ func clientRank(t string) int {
 		}
 	}
 	return 0x100
-}
-
-// positionOf: where the tile to discard is as the player sees it — the tile just drawn kept at the
-// right end, the others sorted by clientRank (game.js _sortDataByChair splices the last card off
-// before sorting) — "最右边刚摸的那张" or "从左数第 N 张"; the melds, laid down apart, not counted
-func positionOf(hand []string, drawn, choice string) string {
-	rest := append([]string(nil), hand...)
-	if drawn != "" && drawn != "-" {
-		for i, t := range rest {
-			if t == drawn {
-				rest = append(rest[:i], rest[i+1:]...)
-				break
-			}
-		}
-		if choice == drawn {
-			return "最右边刚摸的那张"
-		}
-	}
-	sort.SliceStable(rest, func(i, j int) bool { return clientRank(rest[i]) < clientRank(rest[j]) })
-	for i, t := range rest {
-		if t == choice {
-			return fmt.Sprintf("从左数第 %d 张", i+1)
-		}
-	}
-	return ""
 }
