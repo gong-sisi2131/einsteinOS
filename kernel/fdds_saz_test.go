@@ -233,3 +233,25 @@ func TestFddsSazHandOverKillsTheLiveConversation(t *testing.T) {
 		t.Fatalf("killed %v 31 s after the last commit", killed)
 	}
 }
+
+// The watch mails nothing: the answers are mailed by the repository's Action, and this machine does
+// not see them, so its missed commits are no failure to mail every 5 s.
+func TestFddsSazWatchMailsNothing(t *testing.T) {
+	oldRepo, oldLs, oldDigest, oldEvery := FddsSazRepo, fddsSazLsRemoteFn, FddsDigest, FddsSazEvery
+	defer func() {
+		FddsSazRepo, fddsSazLsRemoteFn, FddsDigest, FddsSazEvery = oldRepo, oldLs, oldDigest, oldEvery
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
+	}()
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{},
+		missedSince: []string{"aaaaaaa"}, live: true, forks: 1}
+	FddsSazRepo, FddsSazEvery = "git@github.com:o/n.git", 10*time.Millisecond
+	fddsSazLsRemoteFn = func(context.Context) (string, error) { return "aaaaaaa1111", nil }
+	mailed := 0
+	FddsDigest = func(string, string) error { mailed++; return nil }
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(FddsMailTicks)*time.Second/FddsHz+500*time.Millisecond)
+	defer cancel()
+	FddsSazWatch(ctx)
+	if mailed != 0 {
+		t.Fatalf("the watch mailed %d times", mailed)
+	}
+}

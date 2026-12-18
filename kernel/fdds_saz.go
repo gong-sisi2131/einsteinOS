@@ -155,7 +155,10 @@ func FddsSazWatch(ctx context.Context) {
 	}
 	log.Printf("[fdds_saz] the newest commit of %s (%s) read over SSH every %s; one conversation (%s) on them, its answers due %s after their commit is read",
 		FddsSazRepo, FddsSazBranch, FddsSazEvery, RoleFddsLive, FddsShadowDeadline)
-	go fddsSazMail(ctx)
+	// no mail from here: the answers are mailed, with their time, by the repository's Action on
+	// each push to {answer_branch} (answer-mail.yml), and this machine no longer sees them — 12/18
+	// 04:3x it mailed "N 个提交到期无答案（超时）" every 5 s, a mailbox of failures, for commits whose
+	// answers it was never to see
 	for {
 		h, err := fddsSazLsRemoteFn(ctx)
 		s := &fddsSaz
