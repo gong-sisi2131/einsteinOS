@@ -1,9 +1,11 @@
 // fddspc1 is PC1's second window: each answer pushed to the capture repository's answers branch shown a
 // second after its push, with where its card is in the game window as it is now — the window measured
 // here (微乐*麻将*, WeChatAppEx's mini program: its client area less the mini program's own top bar) and
-// the card placed by net/mjlayout, mjlean's specification in Go — and with -calibrate a screenshot of
+// the card placed by net/mjlayout, mjlean's specification in Go — with a semi-transparent Tiffany-blue
+// disc over the advised card or button (碰, 过) for a few seconds, on top and passing the mouse through
+// to the game — and with -calibrate a screenshot of
 // the window with mjlayout's slots drawn on it, to see them fall on the cards. It reads the window's size
-// and takes screenshots; it sends the game no input.
+// takes screenshots and shows the disc; it sends the game no input.
 //
 //	fddspc1 -git-repo C:\…\dds_einsteinOS [-calibrate C:\…\calibrate]
 package main
@@ -29,6 +31,7 @@ func main() {
 	window := flag.String("window", "微乐*麻将*", "the game window's title (a filepath.Match pattern)")
 	titlebar := flag.Float64("titlebar", 85, "the mini program's own top bar inside the window, pixels")
 	calibrate := flag.String("calibrate", "", "a directory for a screenshot of the window with the slots drawn, each discard")
+	marker := flag.Duration("marker", 3*time.Second, "how long the Tiffany-blue disc stays on the advised card or button (0: none)")
 	every := flag.Duration("every", 500*time.Millisecond, "between two reads of the answers branch")
 	logFile := flag.String("log", "fddspc1.log", "every line shown, appended here too")
 	flag.Parse()
@@ -67,10 +70,18 @@ func main() {
 		}}
 	if *calibrate != "" {
 		os.MkdirAll(*calibrate, 0o755)
-		w.Each = func(a fddsanswers.Answer) {
-			if a.Pending != "discard" {
-				return
+	}
+	w.Each = func(a fddsanswers.Answer) {
+		// the advised action marked where it is in the window as it is now: a disc over the card to
+		// discard, or over 碰 or 过 — shown, not clicked
+		if *marker > 0 {
+			if x, y, r, ok := target(a, live()); ok {
+				if ox, oy, ok := clientOrigin(*window); ok {
+					showMarker(ox+int(x), oy+int(y), int(r), *marker)
+				}
 			}
+		}
+		if *calibrate != "" && a.Pending == "discard" {
 			if err := calibrateShot(*window, *titlebar, a, *calibrate); err != nil {
 				say("calibrate: " + err.Error())
 			}
