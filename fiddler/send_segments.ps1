@@ -214,13 +214,19 @@ function Push-Capture([string]$cap) {
         if ($todo.Count -eq 0) { return }
         $stats.LastBusy = [DateTime]::UtcNow
         if (-not $lastSent.ContainsKey($cap)) { $lastSent[$cap] = @{} }
+        # each step timed: 12/18 PC1 a bare push took 2.8 s (Measure-Command) where this loop said
+        # 5.5-8.7 s, and which step holds the rest is to be read, not guessed
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $merged = Merge-Segments $todo $lastSent[$cap]
         $last = $todo[-1].Seq
         $name = 'seg{0:D6}.saz' -f $last
         [System.IO.File]::WriteAllBytes((Join-Path $outDir $name), $merged.Bytes)
+        $tMerge = $sw.Elapsed.TotalSeconds
         $t0 = [DateTime]::UtcNow
         Invoke-Git @('add', '--', "$cap/$name")
+        $tAdd = $sw.Elapsed.TotalSeconds
         Invoke-Git @('commit', '-q', '--allow-empty', '-m', "$cap $name")   # empty: the same file again after a failed push
+        $tCommit = $sw.Elapsed.TotalSeconds
         try {
             Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
         } catch {
@@ -237,8 +243,9 @@ function Push-Capture([string]$cap) {
         foreach ($s in $todo) { Move-Sent $s $sentDir; $stats.Segments++ }
         $stats.Bytes += $merged.Bytes.Length
         $took = ([DateTime]::UtcNow - $t0).TotalSeconds
-        if ($took -ge 5) {
-            Write-Host ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took)
+        $tPush = $sw.Elapsed.TotalSeconds
+        if ($took -ge 2) {
+            Write-Host ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s (merge {4:N2} s, add {5:N2} s, commit {6:N2} s, push {7:N2} s)" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took, $tMerge, ($tAdd - $tMerge), ($tCommit - $tAdd), ($tPush - $tCommit))
         }
     }
 }
