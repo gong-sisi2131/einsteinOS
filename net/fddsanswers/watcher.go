@@ -285,8 +285,8 @@ func (w *Watcher) canvasFor(sha string) string {
 // Answer is an answer as its commit has it: the segment commit it answers, the choice, the decision's
 // seq and kind, and the hand as read (its state line)
 type Answer struct {
-	Sha, Choice, Seq, Kind, Pending, Drawn string
-	Hand                                   []string
+	Sha, Choice, Seq, Kind, Pending, Drawn, Offer string
+	Hand                                          []string
 }
 
 func firstWith(body, prefix string) string {

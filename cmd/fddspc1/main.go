@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/adk/v2/net/fddsanswers"
@@ -34,6 +35,7 @@ func main() {
 	marker := flag.Duration("marker", 3*time.Second, "how long the Tiffany-blue disc stays on the advised card or button (0: none)")
 	every := flag.Duration("every", 500*time.Millisecond, "between two reads of the answers branch")
 	logFile := flag.String("log", "fddspc1.log", "every line shown, appended here too")
+	captures := flag.String("captures", "", "the capture root Fiddler seals into (default: fdds beside -git-repo)")
 	flag.Parse()
 	if *repo == "" && *gitRepo != "" {
 		out, err := exec.Command("git", "-C", *gitRepo, "remote", "get-url", "origin").Output()
@@ -61,6 +63,18 @@ func main() {
 		}
 		return fmt.Sprintf("%dx%g+%g", w, float64(h)-*titlebar, *titlebar)
 	}
+	var mu sync.Mutex
+	local := map[string]string{} // "<deal>.<seq>" -> the choice marked here
+	mark := func(a fddsanswers.Answer) {
+		if *marker <= 0 {
+			return
+		}
+		if x, y, r, ok := target(a, live()); ok {
+			if ox, oy, ok := clientOrigin(*window); ok {
+				showMarker(ox+int(x), oy+int(y), int(r), *marker)
+			}
+		}
+	}
 	// NoTiming: the line and the marker at once, with no fetch of the segment commit for a time the
 	// mail gives anyway (12/18 20:46-20:51 the answers came here 20-80 s late, a fetch for each)
 	w := &fddsanswers.Watcher{Repo: *repo, Cache: fddsanswers.CacheDir(*repo), Deadline: 10 * time.Second, Live: live, NoTiming: true,
@@ -74,14 +88,13 @@ func main() {
 		os.MkdirAll(*calibrate, 0o755)
 	}
 	w.Each = func(a fddsanswers.Answer) {
-		// the advised action marked where it is in the window as it is now: a disc over the card to
-		// discard, or over 碰 or 过 — shown, not clicked
-		if *marker > 0 {
-			if x, y, r, ok := target(a, live()); ok {
-				if ox, oy, ok := clientOrigin(*window); ok {
-					showMarker(ox+int(x), oy+int(y), int(r), *marker)
-				}
-			}
+		// the answers branch's answer marked only when it is not the one marked here already: the
+		// conversation's own choice (-choice), or a decision the local reader did not see
+		mu.Lock()
+		same := local[a.Seq] == a.Choice
+		mu.Unlock()
+		if !same {
+			mark(a)
 		}
 		if *calibrate != "" && a.Pending == "discard" {
 			if err := calibrateShot(*window, *titlebar, a, *calibrate); err != nil {
@@ -89,7 +102,42 @@ func main() {
 			}
 		}
 	}
-	say(fmt.Sprintf("fddspc1: the answers of %s shown here, the card placed on %s as it is now", fddsanswers.Redact(*repo), *window))
+	// the local reader: the greedy answer of each decision marked from PC1's own capture, a moment after
+	// its frame, with no round trip through GitHub; the answers branch still brings the conversation's
+	// own choices, marked when they differ
+	if *captures == "" && *gitRepo != "" {
+		*captures = filepath.Join(filepath.Dir(filepath.Clean(*gitRepo)), "fdds")
+	}
+	if *captures != "" {
+		go func() {
+			f := newFollower(*captures)
+			for {
+				if a, ok := f.step(); ok {
+					mark(a)
+					mu.Lock()
+					local[a.Seq] = a.Choice
+					mu.Unlock()
+					line := "本地 建议 "
+					if a.Kind == "claim" {
+						line += map[string]string{"pong": "碰 ", "pass": "过（不碰 "}[a.Choice] + zhName(a.Offer)
+						if a.Choice == "pass" {
+							line += "）"
+						}
+					} else {
+						line += "打 " + zhName(a.Choice)
+					}
+					if a.Kind == "discard" {
+						if x, y, _, ok := target(a, live()); ok {
+							line += fmt.Sprintf("；中心=(%.1f,%.1f)", x, y)
+						}
+					}
+					say(line)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}()
+	}
+	say(fmt.Sprintf("fddspc1: the answers of %s shown here, the card placed on %s as it is now; the capture read here: %s", fddsanswers.Redact(*repo), *window, *captures))
 	for {
 		if err := w.Step(); err != nil {
 			say(err.Error())
