@@ -1769,7 +1769,14 @@ func (m *Model) RunConversation(pid int64, prompt string) (string, string) {
 
 	m.toolLog.Reset()
 	var result strings.Builder
+	// a conversation whose commands run only in its sandbox runs in its task's context, so that
+	// Kill(pid, SIGKILL) ends it here and, by stopKilled, there — with Background it ran on: 12/18
+	// 07:43:46 the hand-over kill of 4dce8a1f was followed by two more tool calls and a minute of
+	// streaming, its end at 07:45:24 its own end_turn
 	ctx := context.Background()
+	if pid > 0 && kernel.RoleRunsInSandbox(kernel.PeekForkRole()) {
+		ctx = kernel.PidCtx(pid)
+	}
 
 	m.completionLoop(ctx, convID, webReq, false, func(resp *model.LLMResponse, err error) bool {
 		if err != nil {
