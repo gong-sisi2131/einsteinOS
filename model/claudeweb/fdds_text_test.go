@@ -1,6 +1,7 @@
 package claudeweb
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -36,5 +37,25 @@ func TestTheLiveConversationsChainedAnswerReachesTheKernel(t *testing.T) {
 	m.shadowExecute(conv, "bash_tool", jsonCommand("cd /tmp/r && git pull -q && einsteinos fdds answer abcdef1234 pass"))
 	if kernel.FddsSazStatForTest() == before {
 		t.Fatalf("the chained answer did not reach the kernel")
+	}
+}
+
+// An answer in a command is read from the command, not its JSON: a line break after it is not part
+// of the answer (12/18 03:33:19 "F\\" for F).
+func TestAnAnswerInACommandIsReadFromTheCommand(t *testing.T) {
+	kernelInitOnce.Do(kernel.Init)
+	var got []string
+	in := `{"command":"cd /tmp/r && einsteinos fdds answer d991f8164949074f6061bbb966115a2713804ea5 F\necho done"}`
+	var cmd struct{ Command string }
+	json.Unmarshal([]byte(in), &cmd)
+	got = fddsAnswerRe.FindAllString(cmd.Command, -1)
+	if len(got) != 1 || !strings.HasSuffix(got[0], " F") {
+		t.Fatalf("from the command: %q", got)
+	}
+	if n := fddsAnswersInCommand("c-live", kernel.RoleFddsLive, in); n != 1 {
+		t.Fatalf("answers taken: %d", n)
+	}
+	if raw := fddsAnswerRe.FindAllString(in, -1); len(raw) == 1 && strings.HasSuffix(raw[0], " F") {
+		t.Fatalf("the JSON reads the same, the test shows nothing")
 	}
 }

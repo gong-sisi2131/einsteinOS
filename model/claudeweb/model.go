@@ -452,7 +452,7 @@ func (m *Model) shadowExecuteRaw(convID, toolName, inputJSON string) string {
 			log.Printf("[kernel-cmd] %s: %s → %s", truncate(convID, 8), truncateCmd(cmd, 100), truncate(out, 160))
 			return out
 		}
-		fddsAnswersIn(convID, r, inputJSON) // an answer after `cd … &&` or in a loop is the kernel's too
+		fddsAnswersInCommand(convID, r, inputJSON) // an answer after `cd … &&` or in a loop is the kernel's too
 		log.Printf(sandboxNotRunHereFmt, r)
 		return ""
 	}
