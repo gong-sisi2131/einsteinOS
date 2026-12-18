@@ -497,7 +497,7 @@ func TestAChoiceConfirmingTheGreedyAnswerIsNotPushedAgain(t *testing.T) {
 	}
 	g := field(l, "greedy")
 	body, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%b", "answers").Output()
-	if !strings.Contains(string(body), "建议 打 "+FullName(g)) {
+	if !strings.Contains(string(body), "建议 打 "+FullName(g)) || !strings.Contains(string(body), "\nstate pending=discard drawn=") || !strings.Contains(string(body), " hand=[") {
 		t.Fatalf("the answer's advice: %q", body)
 	}
 	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=already "+g) {

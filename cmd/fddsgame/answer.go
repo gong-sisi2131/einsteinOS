@@ -29,7 +29,7 @@ func Answer(dir, line string) string {
 	if sha == "" || sha == "-" || greedy == "" || greedy == "-" || field(line, "settled") == "true" {
 		return "-"
 	}
-	return answerPush(dir, sha+" "+greedy+"\n\n"+decisionKey(line)+"\n"+Advice(line, greedy)) + " " + greedy
+	return answerPush(dir, sha+" "+greedy+"\n\n"+decisionKey(line)+"\n"+Advice(line, greedy)+"\n"+stateOf(line)) + " " + greedy
 }
 
 // decisionKey: the decision a commit's state is pending — capture, seq and kind — written in the
@@ -125,7 +125,7 @@ func Choose(dir, line, choice string) string {
 	if !fits(line, pending, choice) {
 		return "- not a choice of " + pending
 	}
-	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice+"\n"+Advice(line, choice)) + " " + choice
+	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice+"\n"+Advice(line, choice)+"\n"+stateOf(line)) + " " + choice
 }
 
 // fits: a discard is of a tile in the hand (or the one drawn), a claim is pong or pass — a choice for
@@ -175,4 +175,17 @@ func decided(log, key string) bool {
 		}
 	}
 	return false
+}
+
+// stateOf: the hand as the line has it, under the advice — "state pending=… drawn=… hand=[…]" — for
+// the mailer to place the card on the screen (mjlean's mjpos: its place from the left in the client's
+// order, its slot's centre)
+func stateOf(line string) string {
+	h := ""
+	if i := strings.Index(line, "hand=["); i >= 0 {
+		if j := strings.Index(line[i:], "]"); j >= 0 {
+			h = line[i : i+j+1]
+		}
+	}
+	return "state pending=" + field(line, "pending") + " drawn=" + field(line, "drawn") + " " + h
 }
