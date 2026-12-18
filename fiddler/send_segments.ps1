@@ -144,7 +144,7 @@ function Move-Sent($seg, [string]$sentDir) {
     if (Test-Path -LiteralPath $seg.Path) { Move-Item -LiteralPath $seg.Path -Destination (Join-Path $sentDir $seg.Name) -Force }
 }
 
-$stats = @{ Segments = 0; Bytes = 0; Reconnects = 0; LastBusy = [DateTime]::UtcNow }
+$stats = @{ Segments = 0; Bytes = 0; Reconnects = 0; Rebased = 0; LastBusy = [DateTime]::UtcNow }
 
 function Send-Capture([string]$cap) {
     $capDir = Join-Path $Root $cap
@@ -221,7 +221,18 @@ function Push-Capture([string]$cap) {
         $t0 = [DateTime]::UtcNow
         Invoke-Git @('add', '--', "$cap/$name")
         Invoke-Git @('commit', '-q', '--allow-empty', '-m', "$cap $name")   # empty: the same file again after a failed push
-        Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
+        try {
+            Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
+        } catch {
+            # the branch moved on there (another pusher): put ours after it and push again, once; the
+            # segment files have their own names, so the rebase meets no conflict. 12/18 03:2x PC1:
+            # '! [rejected] HEAD -> main (fetch first)' on every try after, the sender stuck for good
+            if ($_.Exception.Message -notmatch 'fetch first|non-fast-forward') { throw }
+            try { Invoke-Git @('pull', '-q', '--rebase', 'origin', $GitBranch) }
+            catch { & git -C $GitRepo rebase --abort 2>&1 | Out-Null; throw }
+            Invoke-Git @('push', '-q', 'origin', "HEAD:$GitBranch")
+            $stats.Rebased++
+        }
         $lastSent[$cap] = $merged.Upto
         foreach ($s in $todo) { Move-Sent $s $sentDir; $stats.Segments++ }
         $stats.Bytes += $merged.Bytes.Length
@@ -253,7 +264,7 @@ if ($GitRepo) {
         elseif ($UntilIdle -gt 0 -and ([DateTime]::UtcNow - $idleSince).TotalSeconds -gt $UntilIdle) { break }
         Start-Sleep -Milliseconds 20
     }
-    Write-Host ("send_segments: {0} segments pushed, {1:N1} MB, {2} failed pushes" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects)
+    Write-Host ("send_segments: {0} segments pushed, {1:N1} MB, {2} failed pushes, {3} put after another pusher's" -f $stats.Segments, ($stats.Bytes / 1e6), $stats.Reconnects, $stats.Rebased)
     exit 0
 }
 Write-Host "send_segments: $Root -> ${BridgeHost}:$Port"
