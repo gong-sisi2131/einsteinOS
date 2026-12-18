@@ -224,3 +224,29 @@ func TestConvFilesCommand(t *testing.T) {
 		t.Fatalf("unknown conv: %v", l)
 	}
 }
+
+// 12/17 06:27:07 theorize_chunk_1 (7683d918) pushed conv.json, its whole record with the
+// reference's twelve internal/jsonschema files in it, to the dev repository dev conversations
+// clone: a chunk stores its theory and the plan's manifest, nothing of the conversation
+func TestATheoryChunkStoresItsTheoryNotItsConversation(t *testing.T) {
+	plan := newTheoryPlanRef("7ce10f9b63d6aaaa", [][]string{{"internal/jsonschema/json_pointer.go"}})
+	rel := plan.ChunkDir(1, "7683d918-9c07-4e0e-a18c-7468269ad043")
+	got := chunkStoreFiles(plan, rel, []chunkFile{
+		{Name: "JsonPointerNavigation.lean", Content: []byte("theorem unescape_escape : True := trivial\n")},
+		{Name: "JsonValueEquality.lean", Content: []byte("def equalValue := 0\n")},
+	})
+	want := []string{plan.PlanFile(), rel + "/JsonPointerNavigation.lean", rel + "/JsonValueEquality.lean"}
+	if len(got) != len(want) {
+		t.Fatalf("stored %d file(s), want %d: %v", len(got), len(want), got)
+	}
+	for _, p := range want {
+		if _, ok := got[p]; !ok {
+			t.Errorf("%s not stored", p)
+		}
+	}
+	for p := range got {
+		if strings.HasSuffix(p, "conv.json") {
+			t.Errorf("the conversation's record stored at %s", p)
+		}
+	}
+}

@@ -176,3 +176,19 @@ func findConvFile(files []convFile, name string) (convFile, bool) {
 	}
 	return convFile{}, false
 }
+
+// chunkStoreFiles: what a theory chunk puts on the dev repository's conv/<id> branch and
+// einsteinOS/theory, by path — its .lean files under chunkRel and the plan's manifest (the same
+// bytes from every chunk of the plan: git merges identical additions cleanly). Not the
+// conversation's record: 12/17 06:27:07 theorize_chunk_1 (7683d918) pushed a conv.json of 847969
+// bytes with the reference's twelve internal/jsonschema files in it, package clause and
+// copyright header and all, unmasked; the dev repository is what dev conversations clone, and
+// dev_unit_2 of u7798a30cbc (7dd9ed70) read that conv.json at 14:5x. A conversation's record
+// stays on the server under its id (9c2795c5 for the dev branch's records, 11/08).
+func chunkStoreFiles(plan theoryPlanRef, chunkRel string, files []chunkFile) map[string][]byte {
+	out := map[string][]byte{plan.PlanFile(): plan.Manifest()}
+	for _, f := range files {
+		out[chunkRel+"/"+f.Name] = f.Content
+	}
+	return out
+}

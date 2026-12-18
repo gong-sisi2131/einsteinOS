@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -438,50 +439,18 @@ func ref_store_chunk(convID string, chunkIdx int, owner, repo string, plan theor
 	}
 	chunkRel := plan.ChunkDir(chunkIdx, convID) // .einsteinOS/theory/<ref12>/<plan>/<NN>-<conv12>
 
-	// 1. download raw conversation JSON
-	rawJSON, err := DownloadConvRaw(convID)
-	if err != nil {
-		log.Printf("ref_store_chunk: %s download raw failed: %v", chunkName, err)
-		return
-	}
-
-	// write conv JSON to temp
-	// children have repeatedly hardcoded the Axle session cookie and CSRF token
-	// into verification scripts (/tmp/axle.sh, /tmp/verify.py, ...) they write via
-	// bash_tool — the raw conversation transcript records those commands verbatim,
-	// and this JSON is what lands in the git-tracked conv.json. GitHub's secret
-	// scanning push protection correctly blocked it ("push declined due to
-	// repository rule violations") — the fix is to never let the secret reach a
-	// tracked file in the first place, not to react after GitHub catches it.
-	rawJSON = []byte(redactSecrets(string(rawJSON)))
-
-	convTmp := fmt.Sprintf("/tmp/chunk_%s_conv.json", convShort(convID))
-	if err := os.WriteFile(convTmp, rawJSON, 0644); err != nil {
-		log.Printf("ref_store_chunk: %s write conv tmp failed: %v", chunkName, err)
-		return
-	}
-
-	// 2+3. the files the conversation left in its sandbox (chunk_files.go): every
-	// .lean it wrote, by create_file or by bash or python, validated by downloading
-	chunkDir := fmt.Sprintf("/tmp/chunk_%s_files", convShort(convID))
-	os.MkdirAll(chunkDir, 0755)
-
-	downloadedFiles := []string{} // local tmp paths
-	destPaths := []string{}       // paths under .einsteinOS/
-	for _, f := range chunkFilesFor(convID) {
-		localTmp := fmt.Sprintf("%s/%s", chunkDir, f.Name)
-		if err := os.WriteFile(localTmp, f.Content, 0644); err != nil {
-			log.Printf("ref_store_chunk: %s write file %s failed: %v", chunkName, f.Name, err)
-			continue
-		}
-		downloadedFiles = append(downloadedFiles, localTmp)
-		destPaths = append(destPaths, chunkRel+"/"+f.Name)
+	// 1. the files the conversation left in its sandbox (chunk_files.go): every .lean it wrote,
+	// by create_file or by bash or python, validated by downloading. Its record is not stored:
+	// the dev repository is what dev conversations clone (chunkStoreFiles).
+	files := chunkFilesFor(convID)
+	forgetChunkFiles(convID)
+	for _, f := range files {
 		log.Printf("ref_store_chunk: %s downloaded %s (%d bytes)", chunkName, f.Name, len(f.Content))
 	}
-	forgetChunkFiles(convID)
+	stored := chunkStoreFiles(plan, chunkRel, files)
 
 	// 4. push to conv/<convID> branch (one branch per chunk)
-	if len(downloadedFiles) == 0 {
+	if len(files) == 0 {
 		log.Printf("ref_store_chunk: %s 0 files downloaded, skipping push+PR", chunkName)
 		return
 	}
@@ -499,21 +468,15 @@ func ref_store_chunk(convID string, chunkIdx int, owner, repo string, plan theor
 		return
 	}
 
-	// copy conv JSON + downloaded files into the work tree
-	gitChunkDir := repoDir + "/" + chunkRel
-	os.MkdirAll(gitChunkDir, 0755)
-
-	convDest := fmt.Sprintf("%s/conv.json", gitChunkDir)
-	copyFile(convTmp, convDest)
-	// the same bytes from every chunk of the plan: git merges identical additions cleanly
-	if err := os.WriteFile(repoDir+"/"+plan.PlanFile(), plan.Manifest(), 0644); err != nil {
-		log.Printf("ref_store_chunk: %s write %s failed: %v", chunkName, plan.PlanFile(), err)
-	}
-	for i, localTmp := range downloadedFiles {
-		copyFile(localTmp, fmt.Sprintf("%s/%s", repoDir, destPaths[i]))
+	for rel, b := range stored {
+		dst := repoDir + "/" + rel
+		os.MkdirAll(filepath.Dir(dst), 0755)
+		if err := os.WriteFile(dst, b, 0644); err != nil {
+			log.Printf("ref_store_chunk: %s write %s failed: %v", chunkName, rel, err)
+		}
 	}
 
-	commitMsg := fmt.Sprintf("theory: %s — conv %s, %d files → %s", chunkName, convID[:8], len(downloadedFiles), chunkRel)
+	commitMsg := fmt.Sprintf("theory: %s — conv %s, %d files → %s", chunkName, convID[:8], len(files), chunkRel)
 	GitCommit(repoDir, commitMsg)
 
 	// push with retry (Go-native, not bash)
@@ -521,8 +484,7 @@ func ref_store_chunk(convID string, chunkIdx int, owner, repo string, plan theor
 		log.Printf("ref_store_chunk: %s push failed: %v", chunkName, err)
 		return
 	}
-	log.Printf("ref_store_chunk: %s pushed to %s:%s — %d files, conv.json (%d bytes raw)",
-		chunkName, devRepos[0], convBranch, len(downloadedFiles), len(rawJSON))
+	log.Printf("ref_store_chunk: %s pushed to %s:%s — %d files", chunkName, devRepos[0], convBranch, len(files))
 
 	// Merge this chunk's work into the SHARED branch — not a PR: nothing in this
 	// codebase ever merges a PR for theory chunks (the only PR-merge code,
@@ -542,7 +504,7 @@ func ref_store_chunk(convID string, chunkIdx int, owner, repo string, plan theor
 		log.Printf("ref_store_chunk: %s checkout %s failed: %v — chunk work stays on %s only", chunkName, baseBranch, err, convBranch)
 		return
 	}
-	mergeMsg := fmt.Sprintf("theory: merge %s — conv %s, %d files", chunkName, convID[:8], len(downloadedFiles))
+	mergeMsg := fmt.Sprintf("theory: merge %s — conv %s, %d files", chunkName, convID[:8], len(files))
 	if err := GitMerge(repoDir, convBranch, mergeMsg); err != nil {
 		// each chunk writes only under its own identity directory (theory_store.go) plus
 		// its plan's plan.json, which every chunk of the plan writes with the same bytes,
