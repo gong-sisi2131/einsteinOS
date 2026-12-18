@@ -188,8 +188,8 @@ func State(capture string, segs int, recs []any) (string, []nnmj.Event) {
 	if pending == "" {
 		pending = "none"
 	}
-	return fmt.Sprintf("capture=%s segments=%d events=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] greedy=%s settled=%v",
-		capture, segs, len(evs), h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), h.Settled), evs
+	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] greedy=%s settled=%v",
+		capture, segs, len(evs), h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), h.Settled), evs
 }
 
 func dash(s string) string {

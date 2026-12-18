@@ -37,7 +37,9 @@ func Answer(dir, line string) string {
 // frames come between) is answered greedily once: 12/18 07:41:46-07:42:04 four commits with the
 // same discard pending were each answered "6s", 07:42:26-07:43:05 four "8s"
 func decisionKey(line string) string {
-	return "decision " + field(line, "capture") + " " + field(line, "seq") + " " + field(line, "pending")
+	// the hand's number in the capture with the seq, which starts again at 1 each hand: one capture holds
+	// every hand played while Fiddler ran, and hand 2's seq 17 is not hand 1's
+	return "decision " + field(line, "capture") + " " + field(line, "deal") + "." + field(line, "seq") + " " + field(line, "pending")
 }
 
 // answerPush commits msg on the answers branch as it is at the origin and pushes it; a push refused
