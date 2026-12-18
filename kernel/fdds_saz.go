@@ -93,6 +93,9 @@ type fddsSazState struct {
 	settled     map[string]bool           // answered, or their deadline passed
 	missedSince []string                  // missed since the last digest
 	answers     map[string]*fddsSazAnswer // since the last digest, by commit
+	livePid     int64                     // the live conversation
+	newAt       time.Time                 // when the newest commit was first read
+	reaped      bool                      // the live conversation was ended for the hand being over
 }
 
 var fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
@@ -172,6 +175,7 @@ func FddsSazWatch(ctx context.Context) {
 			fddsSazSaw(h)
 		}
 		fddsSazSweep()
+		fddsSazReap()
 		select {
 		case <-ctx.Done():
 			return
@@ -194,6 +198,7 @@ func fddsSazSaw(h string) {
 		return
 	}
 	s.prev, s.head = s.head, h
+	s.newAt = fddsSazNow()
 	if _, ok := s.seenAt[h]; !ok {
 		s.seenAt[h] = fddsSazNow()
 		s.order = append(s.order, h)
@@ -237,11 +242,14 @@ func (s *fddsSazState) run(prompt string, n int) {
 		log.Printf("[fdds_saz] live conversation %d: fork: %v", n, err)
 	} else {
 		log.Printf("[fdds_saz] live conversation %d is pid %d", n, pid)
+		s.mu.Lock()
+		s.livePid, s.reaped = pid, false
+		s.mu.Unlock()
 		fddsWaitFn(pid)
 		log.Printf("[fdds_saz] live conversation %d (pid %d) ended; the next new commit forks the next", n, pid)
 	}
 	s.mu.Lock()
-	s.live = false
+	s.live, s.livePid = false, 0
 	s.mu.Unlock()
 }
 
@@ -392,5 +400,25 @@ func fddsSazSweep() {
 	}
 	if missed {
 		fddsSazSetLastIn("no")
+	}
+}
+
+// fddsSazReap: the hand is over when no new commit has come for three deadlines (PC1 pushes only
+// while the game socket moves), and the live conversation, a writer with no instance left, is killed
+// — here and, by claudeweb's stopKilled, there: 12/18 03:3x-03:43 1d7b8f4e ran 44 tool calls and 8
+// minutes of thinking after the hand, and while it ran no writer could be forked for the next
+func fddsSazReap() {
+	s := &fddsSaz
+	s.mu.Lock()
+	pid := s.livePid
+	over := s.live && pid != 0 && !s.reaped && !s.newAt.IsZero() && fddsSazNow().Sub(s.newAt) >= 3*FddsShadowDeadline
+	if over {
+		s.reaped = true
+	}
+	since := fddsSazNow().Sub(s.newAt)
+	s.mu.Unlock()
+	if over {
+		log.Printf("[fdds_saz] no new commit for %.0fs (3 deadlines): the hand is over, live conversation pid %d killed", since.Seconds(), pid)
+		fddsKillFn(pid)
 	}
 }

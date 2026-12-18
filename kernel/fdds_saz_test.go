@@ -204,3 +204,32 @@ func TestFddsSazDeadlineMissedIsRecordedNotEnded(t *testing.T) {
 		t.Fatalf("a missed commit counted again: %d", fddsSaz.missed)
 	}
 }
+
+// With no new commit for three deadlines the hand is over and the live conversation is killed, once;
+// not before.
+func TestFddsSazHandOverKillsTheLiveConversation(t *testing.T) {
+	oldNow, oldKill, oldD := fddsSazNow, fddsKillFn, FddsShadowDeadline
+	defer func() {
+		fddsSazNow, fddsKillFn, FddsShadowDeadline = oldNow, oldKill, oldD
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
+	}()
+	now := time.Unix(7000, 0)
+	fddsSazNow = func() time.Time { return now }
+	FddsShadowDeadline = 10 * time.Second
+	var killed []int64
+	fddsKillFn = func(pid int64) { killed = append(killed, pid) }
+	fddsSaz = fddsSazState{head: "aaaaaaa1111", seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{},
+		live: true, forks: 1, livePid: 7}
+	fddsSazSaw("bbbbbbb2222")
+	now = now.Add(29 * time.Second)
+	fddsSazReap()
+	if len(killed) != 0 {
+		t.Fatalf("killed %v 29 s after the last commit", killed)
+	}
+	now = now.Add(2 * time.Second)
+	fddsSazReap()
+	fddsSazReap()
+	if len(killed) != 1 || killed[0] != 7 {
+		t.Fatalf("killed %v 31 s after the last commit", killed)
+	}
+}
