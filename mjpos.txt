@@ -1,0 +1,2 @@
+mjpos: linux/amd64, built from gong-sisi2131/einsteinOS bd254109e647e06012573f62042d19f8484a8948 (pc1), Lean 4.15 mjlean, glibc >= 2.14
+sha256 7f5416af37623099a7b9b929f8efce476ade7fc1fd2f3c5b01d879cd47df1319
