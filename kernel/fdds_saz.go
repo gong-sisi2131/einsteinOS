@@ -74,6 +74,7 @@ type fddsSazState struct {
 	lastErr  string
 	inTime   int
 	late     int
+	refused  int                       // for commits not read
 	answers  map[string]*fddsSazAnswer // since the last digest, by commit
 }
 
@@ -237,6 +238,7 @@ func fddsSazAnswerSha(sha, choice string) error {
 		}
 	}
 	if full == "" {
+		s.refused++
 		return fmt.Errorf("commit %s: not one this machine has read", sha)
 	}
 	at := fddsSazNow().Sub(s.seenAt[full])
@@ -327,4 +329,12 @@ func fddsSazStateLine() string {
 	s.mu.Unlock()
 	return fmt.Sprintf(" saz_sha=%s saz_prev=%s saz_read=%.1fs_ago deadline=%s last_in_time=%s",
 		head, prev, age.Seconds(), FddsShadowDeadline, fddsSazLastIn())
+}
+
+// FddsSazStatForTest: the answers taken, in time and late, and refused for commits not read
+func FddsSazStatForTest() [3]int {
+	s := &fddsSaz
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return [3]int{s.inTime, s.late, s.refused}
 }

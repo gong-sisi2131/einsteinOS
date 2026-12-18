@@ -23,3 +23,18 @@ func TestTheLiveConversationsWrittenAnswerReachesTheKernel(t *testing.T) {
 		t.Fatalf("in a loop: %q", m)
 	}
 }
+
+// An answer the live conversation runs inside a longer command (after `cd … &&`, in a loop) reaches
+// the kernel; the command itself is still not run here.
+func TestTheLiveConversationsChainedAnswerReachesTheKernel(t *testing.T) {
+	kernelInitOnce.Do(kernel.Init)
+	m := &Model{Shadow: &ShadowExecutor{WorkDir: t.TempDir(), Enabled: true}}
+	conv := "c-live-chain"
+	convRoles.Store(conv, kernel.RoleFddsLive)
+	defer convRoles.Delete(conv)
+	before := kernel.FddsSazStatForTest()
+	m.shadowExecute(conv, "bash_tool", jsonCommand("cd /tmp/r && git pull -q && einsteinos fdds answer abcdef1234 pass"))
+	if kernel.FddsSazStatForTest() == before {
+		t.Fatalf("the chained answer did not reach the kernel")
+	}
+}
