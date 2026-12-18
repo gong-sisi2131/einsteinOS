@@ -11,7 +11,7 @@ package kernel
 // — many in one round, a round being one request — and asks `einsteinos fdds state` for the newest
 // commit this machine has read.  An answer is timed from when this machine read its commit and
 // refused past FddsShadowDeadline.  When the conversation ends, the next new commit forks another,
-// no sooner than FddsSazRestart after the last.  The answers are given to FddsDigest every
+// at once — the request window is api_throttle's, measured from the proxy.  The answers are given to FddsDigest every
 // FddsMailTicks ticks (5 s).
 
 import (
@@ -43,9 +43,6 @@ var FddsSazEvery = time.Second
 
 // FddsSazTimeout bounds one read.
 var FddsSazTimeout = 10 * time.Second
-
-// FddsSazRestart is the least time between two forks of the live conversation.
-var FddsSazRestart = 30 * time.Second
 
 // FddsSazTemplate is the live conversation's prompt; each {field} is put in by .format.
 var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
@@ -184,7 +181,7 @@ func fddsSazSaw(h string) {
 			s.order = s.order[1:]
 		}
 	}
-	if !s.live && (s.forks == 0 || fddsSazNow().Sub(s.forkedAt) >= FddsSazRestart) {
+	if !s.live { // no writer alive: the next takes over at this commit (the request window is api_throttle's)
 		s.live, s.forkedAt = true, fddsSazNow()
 		s.forks++
 		url := FddsSazURL
@@ -217,7 +214,7 @@ func (s *fddsSazState) run(prompt string, n int) {
 	} else {
 		log.Printf("[fdds_saz] live conversation %d is pid %d", n, pid)
 		fddsWaitFn(pid)
-		log.Printf("[fdds_saz] live conversation %d (pid %d) ended; the next new commit forks another, no sooner than %s after this one's fork", n, pid, FddsSazRestart)
+		log.Printf("[fdds_saz] live conversation %d (pid %d) ended; the next new commit forks the next", n, pid)
 	}
 	s.mu.Lock()
 	s.live = false

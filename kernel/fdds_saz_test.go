@@ -10,19 +10,19 @@ import (
 
 // One conversation for the commits, not one a commit: the first new commit forks it with the
 // commit and the one before in its prompt, the commits after it fork nothing while it runs, and
-// one after it ended forks another no sooner than FddsSazRestart.  An answer names its commit and
+// one after it ended forks the next at once — the writer gone, the next takes over.  An answer names its commit and
 // is timed from that commit's read; past the deadline, or for a commit not read, it is refused.
 func TestFddsSazOneLiveConversationAnswersByCommit(t *testing.T) {
-	oldF, oldW, oldD, oldR, oldNow, oldDigest := fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, FddsSazRestart, fddsSazNow, FddsDigest
+	oldF, oldW, oldD, oldNow, oldDigest := fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, fddsSazNow, FddsDigest
 	oldRepo, oldURL := FddsSazRepo, FddsSazURL
 	defer func() {
-		fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, FddsSazRestart, fddsSazNow, FddsDigest = oldF, oldW, oldD, oldR, oldNow, oldDigest
+		fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, fddsSazNow, FddsDigest = oldF, oldW, oldD, oldNow, oldDigest
 		FddsSazRepo, FddsSazURL = oldRepo, oldURL
 		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	}()
 	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	FddsSazRepo, FddsSazURL = "git@github.com:gong-sisi2131/dds_einsteinOS.git", "https://github.com/gong-sisi2131/dds_einsteinOS.git"
-	FddsShadowDeadline, FddsSazRestart = 10*time.Second, 30*time.Second
+	FddsShadowDeadline = 10 * time.Second
 	now := time.Unix(1000, 0)
 	fddsSazNow = func() time.Time { return now }
 	var mu sync.Mutex
@@ -91,17 +91,11 @@ func TestFddsSazOneLiveConversationAnswersByCommit(t *testing.T) {
 		t.Fatalf("second fork: %q", prompts)
 	}
 	ended(2)
-	now = now.Add(5 * time.Second) // 5 s after the last fork: not yet
+	now = now.Add(1 * time.Second) // the writer gone, the next commit's writer is forked at once
 	fddsSazSaw("iiiiiii8888")
-	time.Sleep(20 * time.Millisecond)
-	if forks() != 2 {
-		t.Fatalf("forked again 5 s after the last fork")
-	}
-	now = now.Add(30 * time.Second)
-	fddsSazSaw("jjjjjjj9999")
 	waitFor(func() bool { return forks() == 3 })
-	if forks() != 3 {
-		t.Fatalf("no fork %s after the last", 35*time.Second)
+	if forks() != 3 || !strings.Contains(prompts[2], "sha=iiiiiii8888 prev=ggggggg7777") {
+		t.Fatalf("third fork: %q", prompts)
 	}
 	ended(3)
 }
