@@ -27,7 +27,8 @@ param(
     [switch]$KeepQuickEdit,    # leave the console's QuickEdit on (a selection then pauses the sender)
     [string]$GameWindow = '微乐*麻将*',  # the game's window title (WeChatAppEx's mini program window)
     [double]$GameTitlebar = 85,          # the mini program's own top bar inside the window, pixels
-    [string]$Canvas = ''                 # the canvas as given (tests); empty: measured from the window
+    [string]$Canvas = '',                # the canvas as given (tests); empty: measured from the window
+    [double]$HandFresh = 10              # seconds: older segments do not move hand (a backlog is no hand in play)
 )
 # every line the sender writes goes to <Root>\send_segments.log too, to be read or copied there while
 # the console's QuickEdit is off (12/18: with it off the window takes no selection)
@@ -307,7 +308,11 @@ function Push-Capture([string]$cap) {
         # hand is a marker, not a history: it is moved by force (+), and with --atomic it moves only
         # with main — 12/18 a push moved hand and was refused for main, the rebase after it renamed the
         # commit, and hand, left on the old one, was refused as non-fast-forward at every push after
-        $refs = @('--atomic', "HEAD:$GitBranch"); if ($merged.Hand) { $refs += "+HEAD:refs/heads/hand" }
+        # …and only for a hand being played: segments sealed more than -HandFresh seconds ago (a backlog
+        # pushed late — 12/18 12:33 and 12:39 the last hand's segments, left unsent while hand was refused,
+        # pushed when the sender was restarted in the lobby) move main alone, starting no conversation
+        $age = ((Get-Date) - (Get-Item -LiteralPath $todo[-1].Path).LastWriteTime).TotalSeconds
+        $refs = @('--atomic', "HEAD:$GitBranch"); if ($merged.Hand -and $age -le $HandFresh) { $refs += "+HEAD:refs/heads/hand" }
         try {
             Invoke-Git (@('push', '-q', 'origin') + $refs)
         } catch {
