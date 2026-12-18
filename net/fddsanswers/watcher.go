@@ -26,8 +26,9 @@ var Branch = "answers"
 type Watcher struct {
 	Repo, Cache string
 	Deadline    time.Duration
-	Canvas      string        // the game window's canvas, W x H + titlebar, e.g. 1726x971+85 (FDDS_CANVAS)
-	Live        func() string // the window's canvas measured now (PC1); nil or "": the segment's, then Canvas
+	Canvas      string         // the game window's canvas, W x H + titlebar, e.g. 1726x971+85 (FDDS_CANVAS)
+	Live        func() string  // the window's canvas measured now (PC1); nil or "": the segment's, then Canvas
+	Each        func(a Answer) // each answer as it is read, before the lines are sent (PC1's calibration)
 	Send        func(subject, body string) error
 	last        string
 	started     bool
@@ -130,6 +131,13 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 			}
 			took = fmt.Sprintf("%ds %s", int(d.Round(time.Second).Seconds()), verdict)
 		}
+	}
+	if w.Each != nil {
+		a := Answer{Sha: sha, Choice: choice, Pending: stateField(body, "pending"), Drawn: stateField(body, "drawn"), Hand: stateHand(body)}
+		if ds := strings.Fields(firstWith(body, "decision ")); len(ds) >= 4 {
+			a.Seq, a.Kind = ds[2], ds[3]
+		}
+		w.Each(a)
 	}
 	if pos := w.place(body, choice, w.canvasFor(sha)); pos != "" {
 		advice += "；" + pos
@@ -256,4 +264,39 @@ func (w *Watcher) canvasFor(sha string) string {
 		}
 	}
 	return w.segCanvas(sha)
+}
+
+// Answer is an answer as its commit has it: the segment commit it answers, the choice, the decision's
+// seq and kind, and the hand as read (its state line)
+type Answer struct {
+	Sha, Choice, Seq, Kind, Pending, Drawn string
+	Hand                                   []string
+}
+
+func firstWith(body, prefix string) string {
+	for _, l := range strings.Split(body, "\n") {
+		if l = strings.TrimSpace(l); strings.HasPrefix(l, prefix) {
+			return l
+		}
+	}
+	return ""
+}
+
+func stateField(body, name string) string {
+	for _, f := range strings.Fields(firstWith(body, "state ")) {
+		if v, ok := strings.CutPrefix(f, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func stateHand(body string) []string {
+	st := firstWith(body, "state ")
+	if i := strings.Index(st, "hand=["); i >= 0 {
+		if j := strings.Index(st[i:], "]"); j >= 0 {
+			return strings.Fields(st[i+len("hand=[") : i+j])
+		}
+	}
+	return nil
 }
