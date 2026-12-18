@@ -20,6 +20,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -130,7 +131,7 @@ func FddsSazCommitArg(a string) bool {
 func fddsSazLsRemote(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, FddsSazTimeout)
 	defer cancel()
-	ssh := "ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new"
+	ssh := FddsSazSSHCommand()
 	if FddsSazKey != "" {
 		ssh += " -i " + FddsSazKey + " -o IdentitiesOnly=yes"
 	}
@@ -440,4 +441,14 @@ func fddsSazReap() {
 		log.Printf("[fdds_saz] no new commit for %.0fs (3 deadlines): the hand is over, live conversation pid %d killed", since.Seconds(), pid)
 		fddsKillFn(pid)
 	}
+}
+
+// FddsSazSSHCommand: ssh for ls-remote, its connection to GitHub kept and shared (ControlMaster) so
+// that a read every second makes no new handshake — 12/18 13:52-14:11 linux1's handshakes with
+// github.com hung (signal: killed, "Connection timed out during banner exchange") and the hand's
+// first commit was read 1 min 40 s after PC1 pushed it, the hand over before its conversation began
+func FddsSazSSHCommand() string {
+	return "ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new" +
+		" -o ControlMaster=auto -o ControlPersist=600 -o ControlPath=" + filepath.Join(os.TempDir(), "fdds-ssh-%r@%h:%p") +
+		" -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 }

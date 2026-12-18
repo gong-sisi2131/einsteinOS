@@ -287,3 +287,13 @@ func TestFddsSazReadsTheHandRef(t *testing.T) {
 		t.Fatalf("hand ref: %v %s, want %s", err, h, handSha)
 	}
 }
+
+// The reads share one SSH connection to GitHub: no handshake a second.
+func TestFddsSazSharesItsSSHConnection(t *testing.T) {
+	c := FddsSazSSHCommand()
+	for _, o := range []string{"ControlMaster=auto", "ControlPersist=600", "ControlPath=", "ServerAliveInterval=15", "BatchMode=yes"} {
+		if !strings.Contains(c, o) {
+			t.Fatalf("%q lacks %s", c, o)
+		}
+	}
+}
