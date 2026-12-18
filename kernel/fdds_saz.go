@@ -58,24 +58,27 @@ type fddsSazAnswer struct {
 }
 
 type fddsSazState struct {
-	mu       sync.Mutex
-	head     string               // the newest commit read
-	prev     string               // the one before it
-	seenAt   map[string]time.Time // when each commit was first read
-	order    []string
-	live     bool      // the live conversation runs
-	forkedAt time.Time // its last fork
-	forks    int
-	reads    uint64
-	fails    uint64
-	lastErr  string
-	inTime   int
-	late     int
-	refused  int                       // for commits not read
-	answers  map[string]*fddsSazAnswer // since the last digest, by commit
+	mu          sync.Mutex
+	head        string               // the newest commit read
+	prev        string               // the one before it
+	seenAt      map[string]time.Time // when each commit was first read
+	order       []string
+	live        bool      // the live conversation runs
+	forkedAt    time.Time // its last fork
+	forks       int
+	reads       uint64
+	fails       uint64
+	lastErr     string
+	inTime      int
+	late        int
+	refused     int                       // for commits not read
+	missed      int                       // commits whose deadline passed with no answer
+	settled     map[string]bool           // answered, or their deadline passed
+	missedSince []string                  // missed since the last digest
+	answers     map[string]*fddsSazAnswer // since the last digest, by commit
 }
 
-var fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+var fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
 
 var fddsSazLsRemoteFn = fddsSazLsRemote
 var fddsSazNow = time.Now
@@ -151,6 +154,7 @@ func FddsSazWatch(ctx context.Context) {
 		if err == nil {
 			fddsSazSaw(h)
 		}
+		fddsSazSweep()
 		select {
 		case <-ctx.Done():
 			return
@@ -178,6 +182,7 @@ func fddsSazSaw(h string) {
 		s.order = append(s.order, h)
 		if len(s.order) > fddsSazKeep {
 			delete(s.seenAt, s.order[0])
+			delete(s.settled, s.order[0])
 			s.order = s.order[1:]
 		}
 	}
@@ -248,6 +253,10 @@ func fddsSazAnswerSha(sha, choice string) error {
 		s.inTime++
 	}
 	s.answers[full] = &fddsSazAnswer{sha: full, choice: choice, at: at}
+	if s.settled == nil {
+		s.settled = map[string]bool{}
+	}
+	s.settled[full] = true
 	fddsSazSetLastIn("yes")
 	log.Printf("[fdds_saz] %s: 决策 %s (%.1fs)", short7(full), choice, at.Seconds())
 	return nil
@@ -280,6 +289,7 @@ func fddsSazMail(ctx context.Context) {
 }
 
 func fddsSazFlush() {
+	fddsSazSweep()
 	s := &fddsSaz
 	s.mu.Lock()
 	var lines []string
@@ -289,6 +299,10 @@ func fddsSazFlush() {
 		}
 	}
 	s.answers = map[string]*fddsSazAnswer{}
+	if len(s.missedSince) > 0 {
+		lines = append(lines, fmt.Sprintf("%d 个提交到期无答案（超时）: %s", len(s.missedSince), strings.Join(s.missedSince, " ")))
+		s.missedSince = nil
+	}
 	s.mu.Unlock()
 	if len(lines) == 0 || FddsDigest == nil {
 		return
@@ -306,8 +320,8 @@ func FddsSazStat() string {
 	s := &fddsSaz
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fmt.Sprintf("fdds_saz: %s %s head %s; %d reads, %d failed (last %q); live conversation forked %d times, running: %v; %d answers in time, %d late",
-		FddsSazRepo, FddsSazBranch, short7(s.head), s.reads, s.fails, s.lastErr, s.forks, s.live, s.inTime, s.late)
+	return fmt.Sprintf("fdds_saz: %s %s head %s; %d reads, %d failed (last %q); live conversation forked %d times, running: %v; %d answers in time, %d late, %d commits past their deadline with none",
+		FddsSazRepo, FddsSazBranch, short7(s.head), s.reads, s.fails, s.lastErr, s.forks, s.live, s.inTime, s.late, s.missed)
 }
 
 // fddsSazStateLine: what `einsteinos fdds state` says of the capture's commits, as the prompt's
@@ -334,4 +348,30 @@ func FddsSazStatForTest() [3]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return [3]int{s.inTime, s.late, s.refused}
+}
+
+// fddsSazSweep: each commit whose deadline has passed with no answer is the kernel's own record of
+// it — no answer (timed out) — counted, mailed and said to the next answer as last_in_time=no, as
+// DDS's reader is told requested_deadline_missed and the data goes on: the writer is not ended for it
+func fddsSazSweep() {
+	s := &fddsSaz
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settled == nil {
+		s.settled = map[string]bool{}
+	}
+	now := fddsSazNow()
+	missed := false
+	for _, sha := range s.order {
+		if s.settled[sha] || now.Sub(s.seenAt[sha]) <= FddsShadowDeadline {
+			continue
+		}
+		s.settled[sha] = true
+		s.missed++
+		s.missedSince = append(s.missedSince, short7(sha))
+		missed = true
+	}
+	if missed {
+		fddsSazSetLastIn("no")
+	}
 }

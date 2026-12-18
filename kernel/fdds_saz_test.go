@@ -69,7 +69,8 @@ func TestFddsSazOneLiveConversationAnswersByCommit(t *testing.T) {
 	var mailed string
 	FddsDigest = func(s, b string) error { mailed = s + "\n" + b; return nil }
 	fddsSazFlush()
-	if !strings.Contains(mailed, "ccccccc: 决策 5m (3.0s)") || strings.Contains(mailed, "bbbbbbb") {
+	if !strings.Contains(mailed, "ccccccc: 决策 5m (3.0s)") || strings.Contains(mailed, "bbbbbbb: 决策") ||
+		!strings.Contains(mailed, "到期无答案（超时）: bbbbbbb ddddddd") {
 		t.Fatalf("digest: %q", mailed)
 	}
 	now = now.Add(40 * time.Second) // the conversation still runs, 53 s after its fork
@@ -166,5 +167,38 @@ func TestFddsStateCarriesTheNewestCommit(t *testing.T) {
 	out := HandleEinsteinCommand("c-live", "einsteinos fdds state")
 	if !strings.Contains(out, "saz_sha=bbbbbbb2222 saz_prev=aaaaaaa1111 saz_read=1.5s_ago") {
 		t.Fatalf("state: %s", out)
+	}
+}
+
+// A commit whose deadline passes with no answer is the kernel's own record — no answer (timed out):
+// counted, in the digest, said as last_in_time=no; the conversation is not ended for it.
+func TestFddsSazDeadlineMissedIsRecordedNotEnded(t *testing.T) {
+	oldNow, oldDigest, oldD := fddsSazNow, FddsDigest, FddsShadowDeadline
+	defer func() {
+		fddsSazNow, FddsDigest, FddsShadowDeadline = oldNow, oldDigest, oldD
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
+	}()
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	FddsShadowDeadline = 10 * time.Second
+	fddsSaz = fddsSazState{head: "aaaaaaa1111", live: true, forks: 1,
+		seenAt: map[string]time.Time{"aaaaaaa1111": now, "bbbbbbb2222": now}, order: []string{"aaaaaaa1111", "bbbbbbb2222"},
+		answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
+	if err := fddsSazAnswerSha("bbbbbbb", "5m"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(11 * time.Second)
+	var mailed string
+	FddsDigest = func(s, b string) error { mailed = b; return nil }
+	fddsSazFlush()
+	if !strings.Contains(mailed, "bbbbbbb: 决策 5m") || !strings.Contains(mailed, "1 个提交到期无答案（超时）: aaaaaaa") {
+		t.Fatalf("digest: %q", mailed)
+	}
+	if fddsSaz.missed != 1 || !fddsSaz.live || fddsSazLastIn() != "no" {
+		t.Fatalf("missed=%d live=%v last_in_time=%s", fddsSaz.missed, fddsSaz.live, fddsSazLastIn())
+	}
+	fddsSazSweep()
+	if fddsSaz.missed != 1 {
+		t.Fatalf("a missed commit counted again: %d", fddsSaz.missed)
 	}
 }
