@@ -324,7 +324,7 @@ if ($GitRepo) {
     $answerJob = Start-Job -ArgumentList $GitRepo -ScriptBlock {
         param($repo)
         $url = (& git -C $repo remote get-url origin).Trim()
-        $bare = Join-Path $repo '.git\fdds_answers.git'
+        $bare = Join-Path (Join-Path $repo '.git') 'fdds_answers.git'
         if (-not (Test-Path $bare)) { & git init -q --bare $bare 2>&1 | Out-Null }
         $last = ''
         while ($true) {
