@@ -61,7 +61,9 @@ func main() {
 		}
 		return fmt.Sprintf("%dx%g+%g", w, float64(h)-*titlebar, *titlebar)
 	}
-	w := &fddsanswers.Watcher{Repo: *repo, Cache: fddsanswers.CacheDir(*repo), Deadline: 10 * time.Second, Live: live,
+	// NoTiming: the line and the marker at once, with no fetch of the segment commit for a time the
+	// mail gives anyway (12/18 20:46-20:51 the answers came here 20-80 s late, a fetch for each)
+	w := &fddsanswers.Watcher{Repo: *repo, Cache: fddsanswers.CacheDir(*repo), Deadline: 10 * time.Second, Live: live, NoTiming: true,
 		Send: func(_, body string) error {
 			for _, l := range strings.Split(strings.TrimSpace(body), "\n") {
 				say(l)
