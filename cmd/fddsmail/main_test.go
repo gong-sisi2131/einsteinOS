@@ -59,3 +59,22 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 		t.Fatalf("nothing new, yet mailed: %v %q", err, mails)
 	}
 }
+
+// With mjpos the line says where the card is, from the answer's state line and the canvas.
+func TestTheCardIsPlacedByMjpos(t *testing.T) {
+	tmp := t.TempDir()
+	fake := filepath.Join(tmp, "mjpos")
+	os.WriteFile(fake, []byte("#!/bin/sh\necho \"从左数第4张 args=$*\"\n"), 0o755)
+	w := &Watcher{Mjpos: fake, Canvas: "1726x971+85"}
+	body := "decision c 17 discard\n建议 打 九条\nstate pending=discard drawn=8s hand=[1m 9s 8s]\n"
+	got := w.place(body, "9s")
+	if got != "从左数第4张 args=-hand 1m 9s 8s -drawn 8s -choice 9s -w 1726 -h 971 -titlebar 85" {
+		t.Fatalf("place: %q", got)
+	}
+	if w.place("decision c 39 claim\nstate pending=claim drawn=- hand=[E E]\n", "pong") != "" {
+		t.Fatalf("a claim placed")
+	}
+	if (&Watcher{}).place(body, "9s") != "" {
+		t.Fatalf("placed without mjpos")
+	}
+}

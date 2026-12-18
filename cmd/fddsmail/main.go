@@ -10,7 +10,9 @@
 // among them — each line the advice fddsgame wrote under the decision (建议 打 北风；摸到 八条；…),
 // and the answer's time against its segment commit's (fetched alone, --filter=tree:0), in time or
 // not — one mail a fetch.  The commits on the branch when it starts are not mailed.  The account is
-// net/mail's (EINSTEINOS_SMTP_USER, _PASS, EINSTEINOS_MAIL_TO).
+// net/mail's (EINSTEINOS_SMTP_USER, _PASS, EINSTEINOS_MAIL_TO).  With FDDS_MJPOS (mjlean's mjpos)
+// a discard's line also says where the card is: 从左数第N张, and with FDDS_CANVAS (1726x971+85) its
+// slot's centre in the game window.
 package main
 
 import (
@@ -53,6 +55,7 @@ func main() {
 		return
 	}
 	w := &Watcher{Repo: repo, Cache: cacheDir(repo), Deadline: *deadline,
+		Mjpos: os.Getenv("FDDS_MJPOS"), Canvas: os.Getenv("FDDS_CANVAS"),
 		Send: func(subject, body string) error { return mail.Send(cfg, subject, body) }}
 	log.Printf("fddsmail: %s's %s read every %s, its answers mailed to %s", redact(repo), branch, *every, cfg.To)
 	for {
@@ -67,6 +70,8 @@ func main() {
 type Watcher struct {
 	Repo, Cache string
 	Deadline    time.Duration
+	Mjpos       string // mjlean's mjpos, to place the card on the screen; "" not to
+	Canvas      string // the game window's canvas, W x H + titlebar, e.g. 1726x971+85
 	Send        func(subject, body string) error
 	last        string
 	started     bool
@@ -170,7 +175,64 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 			took = fmt.Sprintf("%ds %s", int(d.Round(time.Second).Seconds()), verdict)
 		}
 	}
+	if pos := w.place(body, choice); pos != "" {
+		advice += "；" + pos
+	}
 	return advice + "｜" + took, true
+}
+
+// place: where the card to play is on the screen, from mjlean's mjpos (FDDS_MJPOS) and the answer's
+// state line — 从左数第N张, and its slot's centre on the canvas FDDS_CANVAS (W x H + titlebar, e.g.
+// 1726x971+85) when set; "" without mjpos, a state line or a discard to place
+func (w *Watcher) place(body, choice string) string {
+	if w.Mjpos == "" {
+		return ""
+	}
+	var st string
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "state ") {
+			st = strings.TrimSpace(l)
+		}
+	}
+	if st == "" || !strings.Contains(st, "pending=discard") {
+		return ""
+	}
+	field := func(name string) string {
+		for _, f := range strings.Fields(st) {
+			if v, ok := strings.CutPrefix(f, name+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	hand := ""
+	if i := strings.Index(st, "hand=["); i >= 0 {
+		if j := strings.Index(st[i:], "]"); j >= 0 {
+			hand = st[i+len("hand=[") : i+j]
+		}
+	}
+	args := []string{"-hand", hand, "-drawn", field("drawn"), "-choice", choice}
+	if cw, ch, tb, ok := canvasOf(w.Canvas); ok {
+		args = append(args, "-w", cw, "-h", ch, "-titlebar", tb)
+	}
+	out, err := exec.Command(w.Mjpos, args...).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// canvasOf: "1726x971+85" as its width, height and titlebar
+func canvasOf(s string) (string, string, string, bool) {
+	wh, tb, _ := strings.Cut(s, "+")
+	cw, ch, ok := strings.Cut(wh, "x")
+	if !ok || cw == "" || ch == "" {
+		return "", "", "", false
+	}
+	if tb == "" {
+		tb = "0"
+	}
+	return cw, ch, tb, true
 }
 
 // commitTime: the segment commit's time, its commit object alone fetched (no tree, no file)
