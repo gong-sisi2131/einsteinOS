@@ -29,7 +29,7 @@ func Answer(dir, line string) string {
 	if sha == "" || sha == "-" || greedy == "" || greedy == "-" || field(line, "settled") == "true" {
 		return "-"
 	}
-	return answerPush(dir, sha+" "+greedy+"\n\n"+decisionKey(line)) + " " + greedy
+	return answerPush(dir, sha+" "+greedy+"\n\n"+decisionKey(line)+"\n"+Advice(line, greedy)) + " " + greedy
 }
 
 // decisionKey: the decision a commit's state is pending — capture, seq and kind — written in the
@@ -70,11 +70,13 @@ func answerOnce(dir, msg string) string {
 	if parent != "" { // one answer a commit, one greedy answer a decision
 		sha := strings.Fields(msg)[0]
 		_, key, _ := strings.Cut(msg, "\n\n")
+		key, _, _ = strings.Cut(key, "\n")
 		greedy := len(strings.Fields(key)) != 5 // a choice is judged by its decision and choice below
 		if log, _ := git("log", "--format=%s", "-500", parent); greedy && answered(log, sha) {
 			return "already"
 		}
 		if _, key, ok := strings.Cut(msg, "\n\n"); ok {
+			key, _, _ = strings.Cut(key, "\n") // the decision line; the advice follows it
 			log, _ := git("log", "--format=%s%x1f%b%x1e", "-500", parent)
 			if decided(log, key) {
 				return "already"
@@ -123,7 +125,7 @@ func Choose(dir, line, choice string) string {
 	if !fits(line, pending, choice) {
 		return "- not a choice of " + pending
 	}
-	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice) + " " + choice
+	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice+"\n"+Advice(line, choice)) + " " + choice
 }
 
 // fits: a discard is of a tile in the hand (or the one drawn), a claim is pong or pass — a choice for
@@ -161,7 +163,7 @@ func decided(log, key string) bool {
 	}
 	for _, c := range strings.Split(log, "\x1e") {
 		subj, body, _ := strings.Cut(strings.TrimSpace(c), "\x1f")
-		body = strings.TrimSpace(body)
+		body, _, _ = strings.Cut(strings.TrimSpace(body), "\n") // the decision line
 		if body != base && !strings.HasPrefix(body, base+" ") {
 			continue
 		}

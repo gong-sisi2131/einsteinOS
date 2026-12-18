@@ -496,6 +496,10 @@ func TestAChoiceConfirmingTheGreedyAnswerIsNotPushedAgain(t *testing.T) {
 		t.Fatalf("greedy: %v %s", err, l)
 	}
 	g := field(l, "greedy")
+	body, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%b", "answers").Output()
+	if !strings.Contains(string(body), "建议 打 "+FullName(g)) {
+		t.Fatalf("the answer's advice: %q", body)
+	}
 	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=already "+g) {
 		t.Fatalf("the greedy answer chosen again: %s", c)
 	}
