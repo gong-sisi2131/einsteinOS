@@ -1,0 +1,64 @@
+package main
+
+import (
+	"os/exec"
+	"strings"
+)
+
+// answerBranch is the capture repository's branch the answers go to (kernel FddsSazAnswerBranch).
+var answerBranch = "answers"
+
+// field: a "name=value" word of the state line
+func field(line, name string) string {
+	for _, w := range strings.Fields(line) {
+		if v, ok := strings.CutPrefix(w, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// Answer puts the greedy answer of the state line for its commit on the answers branch at once —
+// "<sha> <greedy>", a commit made with commit-tree in the checkout fddsgame already holds, pushed to
+// the origin — so a decision is answered in the same tool call that reads it: 12/18 05:53:31-55
+// c0b49e2b read greedy=9m at its second call and pushed it at its third, after 6-8 s of thinking
+// and a second clone of the repository.  It says what it did: "<choice> pushed", or "-" when
+// nothing is pending.
+func Answer(dir, line string) string {
+	sha, greedy := field(line, "sha"), field(line, "greedy")
+	if sha == "" || sha == "-" || greedy == "" || greedy == "-" || field(line, "settled") == "true" {
+		return "-"
+	}
+	return answerPush(dir, sha+" "+greedy) + " " + greedy
+}
+
+// answerPush commits msg on the answers branch as it is at the origin and pushes it.
+func answerPush(dir, msg string) string {
+	git := func(a ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, a...)...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=fddsgame", "GIT_AUTHOR_EMAIL=fddsgame@fdds",
+			"GIT_COMMITTER_NAME=fddsgame", "GIT_COMMITTER_EMAIL=fddsgame@fdds")
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	parent, tree := "", ""
+	if _, err := git("fetch", "-q", "origin", "+refs/heads/"+answerBranch+":refs/remotes/origin/"+answerBranch); err == nil {
+		parent, _ = git("rev-parse", "refs/remotes/origin/"+answerBranch)
+		tree, _ = git("rev-parse", parent+"^{tree}")
+	}
+	if tree == "" { // a branch not there yet: the empty tree
+		tree, _ = git("hash-object", "-t", "tree", "-w", "--stdin")
+	}
+	args := []string{"commit-tree", tree, "-m", msg}
+	if parent != "" {
+		args = append(args, "-p", parent)
+	}
+	c, err := git(args...)
+	if err != nil {
+		return "error:commit-tree"
+	}
+	if _, err := git("push", "-q", "origin", c+":refs/heads/"+answerBranch); err != nil {
+		return "error:push"
+	}
+	return "pushed"
+}

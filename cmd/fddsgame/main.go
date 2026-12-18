@@ -31,12 +31,14 @@ import (
 func main() {
 	capture := flag.String("capture", "", "the capture's directory in the repository (default: the newest)")
 	events := flag.Bool("events", false, "print each event's line before the state")
+	answer := flag.Bool("answer", true, "push the greedy answer of a pending decision to the answers branch (a repository URL only)")
 	flag.Parse()
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] REPOSITORY")
 		os.Exit(2)
 	}
-	repo, head, err := Checkout(flag.Arg(0))
+	dir := flag.Arg(0)
+	repo, head, err := Checkout(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fddsgame:", err)
 		os.Exit(1)
@@ -58,6 +60,9 @@ func main() {
 	}
 	line, evs := State(*capture, segs, recs)
 	line = "sha=" + head + " " + line
+	if *answer && dir != repo {
+		line += " answered=" + Answer(repo, line)
+	}
 	if *events {
 		for _, e := range evs {
 			fmt.Println(nnmj.Line(e))
