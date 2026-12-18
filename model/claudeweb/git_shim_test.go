@@ -157,3 +157,28 @@ func TestGitRmInAMirrorRemovesTheFilesHere(t *testing.T) {
 		t.Error("a path git rm cannot remove here is this machine's failure, not a 0")
 	}
 }
+
+// git mv in a mirror moved nothing here and returned 0, as git rm did (72f599f2 lists both)
+func TestGitMvInAMirrorMovesTheFileHere(t *testing.T) {
+	mirror, clone := t.TempDir(), t.TempDir()
+	kernel.RegisterMirrorTip(mirror, clone, "abc")
+	defer kernel.UnregisterMirrorTip(mirror)
+	os.MkdirAll(filepath.Join(mirror, "include/ref/plan"), 0o755)
+	os.WriteFile(filepath.Join(mirror, "include/ref/plan/plan.hpp"), []byte("p\n"), 0o644)
+	c := exec.Command("bash", "-c", kernel.MirrorCloneShellFunc()+gitShimClone+gitShim+"mkdir -p include/baloon && git mv include/ref/plan/plan.hpp include/baloon/plan.hpp")
+	c.Dir = mirror
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(mirror, "include/baloon/plan.hpp")); err != nil || string(b) != "p\n" {
+		t.Fatalf("not moved here: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(mirror, "include/ref/plan/plan.hpp")); !os.IsNotExist(err) {
+		t.Fatal("the old path stayed")
+	}
+	c = exec.Command("bash", "-c", kernel.MirrorCloneShellFunc()+gitShimClone+gitShim+"git mv no/such.hpp x.hpp")
+	c.Dir = mirror
+	if c.Run() == nil {
+		t.Error("a file git mv cannot move here is this machine's failure, not a 0")
+	}
+}

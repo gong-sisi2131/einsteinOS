@@ -449,6 +449,7 @@ const gitShimClone = `gitShimCloneTarget() { local u="" t="" a=("$@") j=0; while
 // (__eos_git_tree). 12/17 15:1x–17:0x dev_fix_1 and dev_fix_2 of u7798a30cbc removed four theory
 // files with git rm in /home/claude/moonds-u7798a30cbc: git found no repository, the shim said 0,
 // and the mirror kept the files the next two verifications judged.
+// git mv the same: in a mirror it moved nothing here and returned 0.
 const gitShim = `__eos_git_tree() { local d="$1" wt gd rc; shift; type __eos_mirror_root >/dev/null 2>&1 || return 255; ` +
 	`( cd "$d" 2>/dev/null && command git rev-parse --git-dir >/dev/null 2>&1 ) && return 255; wt="$(__eos_mirror_root "$d")"; [ -n "$wt" ] || return 255; ` +
 	`gd="$(mktemp -d)" || return 255; ( export GIT_DIR="$gd" GIT_WORK_TREE="$wt" GIT_AUTHOR_NAME=shadow GIT_AUTHOR_EMAIL=shadow@local GIT_COMMITTER_NAME=shadow GIT_COMMITTER_EMAIL=shadow@local; ` +
@@ -456,7 +457,7 @@ const gitShim = `__eos_git_tree() { local d="$1" wt gd rc; shift; type __eos_mir
 ` +
 	`git() { local a=("$@") i=0 c=""; while [ $i -lt ${#a[@]} ]; do case "${a[$i]}" in -C) c="${a[$((i+1))]}"; i=$((i+2));; -c) i=$((i+2));; -*) i=$((i+1));; *) break;; esac; done; ` +
 	`case "${a[$i]}" in clone) gitShimCloneTarget "${a[@]:$((i+1))}"; return 0;; fetch|push|pull|remote|ls-remote|submodule|init) return 0;; ` +
-	`rm) local d="$PWD" rc; [ -n "$c" ] && d="$(cd "$c" 2>/dev/null && pwd)"; __eos_git_tree "$d" "${a[@]:$i}"; rc=$?; [ $rc -ne 255 ] && return $rc;; ` +
+	`rm|mv) local d="$PWD" rc; [ -n "$c" ] && d="$(cd "$c" 2>/dev/null && pwd)"; __eos_git_tree "$d" "${a[@]:$i}"; rc=$?; [ $rc -ne 255 ] && return $rc;; ` +
 	// a command reading the repository writes its output where the command sends it — a file it
 	// is redirected to included — read, in a mirror (no .git), from the kernel's clone it was
 	// primed from (__eos_git_dir). 11/30 a part's git show of the branch's port map into
