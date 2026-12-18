@@ -32,8 +32,21 @@ func Answer(dir, line string) string {
 	return answerPush(dir, sha+" "+greedy) + " " + greedy
 }
 
-// answerPush commits msg on the answers branch as it is at the origin and pushes it.
+// answerPush commits msg on the answers branch as it is at the origin and pushes it; a push refused
+// because the branch moved on meanwhile (another answer, the conversation's own commit) is made
+// again on what is there, once.
 func answerPush(dir, msg string) string {
+	r := answerOnce(dir, msg)
+	if r == "error:push" {
+		r = answerOnce(dir, msg)
+	}
+	return r
+}
+
+// beforePush: a test's way to move the branch on between the fetch and the push
+var beforePush = func() {}
+
+func answerOnce(dir, msg string) string {
 	git := func(a ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", dir}, a...)...)
 		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=fddsgame", "GIT_AUTHOR_EMAIL=fddsgame@fdds",
@@ -63,6 +76,7 @@ func answerPush(dir, msg string) string {
 	if err != nil {
 		return "error:commit-tree"
 	}
+	beforePush()
 	if _, err := git("push", "-q", "origin", c+":refs/heads/"+answerBranch); err != nil {
 		return "error:push"
 	}

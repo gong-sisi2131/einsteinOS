@@ -255,16 +255,25 @@ func TestAPendingDecisionIsAnsweredInTheSameRun(t *testing.T) {
 	if line == "" {
 		t.Fatalf("no decision pending in the hand")
 	}
+	moved := false
+	beforePush = func() { // another answer lands on the branch between fddsgame's fetch and push
+		if !moved {
+			moved = true
+			git(work, "fetch", "-q", "origin", "answers")
+			git(work, "push", "-q", "origin", git(work, "commit-tree", git(work, "rev-parse", "FETCH_HEAD^{tree}"), "-p", "FETCH_HEAD", "-m", "0000000aaaa pass")+":refs/heads/answers")
+		}
+	}
+	defer func() { beforePush = func() {} }()
 	got := Answer(dir, line)
 	want := field(line, "sha") + " " + field(line, "greedy")
 	if got != "pushed "+field(line, "greedy") {
 		t.Fatalf("answered: %q", got)
 	}
 	log := git(origin, "log", "--format=%s", "answers")
-	if !strings.HasPrefix(log, want+"\n") || !strings.HasSuffix(log, "answers") {
+	if !strings.HasPrefix(log, want+"\n0000000aaaa pass\n") || !strings.HasSuffix(log, "answers") {
 		t.Fatalf("answers branch: %q, want %q on the branch as it was", log, want)
 	}
-	if again := Answer(dir, line); again != "already "+field(line, "greedy") || git(origin, "rev-list", "--count", "answers") != "2" {
+	if again := Answer(dir, line); again != "already "+field(line, "greedy") || git(origin, "rev-list", "--count", "answers") != "3" {
 		t.Fatalf("answered again: %q, %s commits", again, git(origin, "rev-list", "--count", "answers"))
 	}
 	if Answer(dir, strings.Replace(line, "greedy="+field(line, "greedy"), "greedy=-", 1)) != "-" {
