@@ -175,16 +175,17 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 			took = fmt.Sprintf("%ds %s", int(d.Round(time.Second).Seconds()), verdict)
 		}
 	}
-	if pos := w.place(body, choice); pos != "" {
+	if pos := w.place(body, choice, w.segCanvas(sha)); pos != "" {
 		advice += "；" + pos
 	}
 	return advice + "｜" + took, true
 }
 
 // place: where the card to play is on the screen, from mjlean's mjpos (FDDS_MJPOS) and the answer's
-// state line — 从左数第N张, and its slot's centre on the canvas FDDS_CANVAS (W x H + titlebar, e.g.
-// 1726x971+85) when set; "" without mjpos, a state line or a discard to place
-func (w *Watcher) place(body, choice string) string {
+// state line — 从左数第N张, and its slot's centre on canvas: the game window's as PC1 measured it with
+// the segment (canvas= in its commit), else FDDS_CANVAS (W x H + titlebar, e.g. 1726x971+85); "" without
+// mjpos, a state line or a discard to place
+func (w *Watcher) place(body, choice, canvas string) string {
 	if w.Mjpos == "" {
 		return ""
 	}
@@ -212,7 +213,10 @@ func (w *Watcher) place(body, choice string) string {
 		}
 	}
 	args := []string{"-hand", hand, "-drawn", field("drawn"), "-choice", choice}
-	if cw, ch, tb, ok := canvasOf(w.Canvas); ok {
+	if canvas == "" {
+		canvas = w.Canvas
+	}
+	if cw, ch, tb, ok := canvasOf(canvas); ok {
 		args = append(args, "-w", cw, "-h", ch, "-titlebar", tb)
 	}
 	out, err := exec.Command(w.Mjpos, args...).Output()
@@ -265,4 +269,19 @@ func redact(repo string) string {
 		}
 	}
 	return repo
+}
+
+// segCanvas: the game window's canvas PC1's sender put in the segment commit's message (canvas=…);
+// the commit was fetched for its time
+func (w *Watcher) segCanvas(sha string) string {
+	subj, err := w.git("log", "-1", "--format=%s", sha)
+	if err != nil {
+		return ""
+	}
+	for _, f := range strings.Fields(subj) {
+		if v, ok := strings.CutPrefix(f, "canvas="); ok {
+			return v
+		}
+	}
+	return ""
 }

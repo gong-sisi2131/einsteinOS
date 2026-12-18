@@ -30,7 +30,7 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 	run(nil, origin, "config", "uploadpack.allowAnySHA1InWant", "true")
 	exec.Command("git", "clone", "-q", origin, pc1).Run()
 	at := func(s string) []string { return []string{"GIT_COMMITTER_DATE=" + s, "GIT_AUTHOR_DATE=" + s} }
-	run(at("2026-12-18T08:48:57Z"), pc1, "commit", "-q", "--allow-empty", "-m", "seg 17")
+	run(at("2026-12-18T08:48:57Z"), pc1, "commit", "-q", "--allow-empty", "-m", "fiddler-x s0000/seg000017.saz canvas=1920x1000+80")
 	seg := run(nil, pc1, "rev-parse", "HEAD")
 	run(nil, pc1, "push", "-q", "origin", "HEAD:refs/heads/main")
 	run(nil, pc1, "checkout", "-q", "--orphan", "answers")
@@ -58,6 +58,9 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 	if err := w.Step(); err != nil || len(mails) != 1 {
 		t.Fatalf("nothing new, yet mailed: %v %q", err, mails)
 	}
+	if c := w.segCanvas(seg); c != "1920x1000+80" {
+		t.Fatalf("the segment's canvas: %q", c)
+	}
 }
 
 // With mjpos the line says where the card is, from the answer's state line and the canvas.
@@ -67,14 +70,18 @@ func TestTheCardIsPlacedByMjpos(t *testing.T) {
 	os.WriteFile(fake, []byte("#!/bin/sh\necho \"从左数第4张 args=$*\"\n"), 0o755)
 	w := &Watcher{Mjpos: fake, Canvas: "1726x971+85"}
 	body := "decision c 17 discard\n建议 打 九条\nstate pending=discard drawn=8s hand=[1m 9s 8s]\n"
-	got := w.place(body, "9s")
+	got := w.place(body, "9s", "")
 	if got != "从左数第4张 args=-hand 1m 9s 8s -drawn 8s -choice 9s -w 1726 -h 971 -titlebar 85" {
 		t.Fatalf("place: %q", got)
 	}
-	if w.place("decision c 39 claim\nstate pending=claim drawn=- hand=[E E]\n", "pong") != "" {
+	// the canvas PC1 measured with the segment comes before FDDS_CANVAS
+	if got := w.place(body, "9s", "1920x1000+80"); got != "从左数第4张 args=-hand 1m 9s 8s -drawn 8s -choice 9s -w 1920 -h 1000 -titlebar 80" {
+		t.Fatalf("place on the segment's canvas: %q", got)
+	}
+	if w.place("decision c 39 claim\nstate pending=claim drawn=- hand=[E E]\n", "pong", "") != "" {
 		t.Fatalf("a claim placed")
 	}
-	if (&Watcher{}).place(body, "9s") != "" {
+	if (&Watcher{}).place(body, "9s", "") != "" {
 		t.Fatalf("placed without mjpos")
 	}
 }
