@@ -1,6 +1,7 @@
 /- Where the advised tile is on the screen: its place from the left in the client's order of the hand
    (sortDataByChair), and its slot (handLayoutOf). A hand that can play (count % 3 == 2) keeps its last
-   card — the one drawn — last and unsorted (onBusinessNotSortLastCardCountByHandCount: 1); its melds
+   card — the one drawn — last and unsorted (onBusinessNotSortLastCardCountByHandCount: 1); after a
+   pong nothing is drawn and the hand's last card is its highest, so the whole hand is in order; its melds
    are (14 - count) / 3, a hand offered a discard's (13 - count) / 3. -/
 import MjLayout.Basic
 import MjLayout.Sort
@@ -27,7 +28,7 @@ def positionOf (hand : List String) (drawn choice : String) (canvas : Option (Fl
     match (if canOut then cardValue drawn else none) with
     | some d =>
       if vals.contains d then (vals.erase d, [d]) else (vals.dropLast, vals.getLast?.toList)
-    | none => if canOut then (vals.dropLast, vals.getLast?.toList) else (vals, [])
+    | none => (vals, [])  -- nothing drawn (after a pong): the client shows the whole hand sorted
   let order := sortDataByChair (rest ++ last).toArray last.length
   let melds := if canOut then (14 - min n 14) / 3 else (13 - min n 13) / 3
   let index := (cardValue choice).bind (fun c => (order.findIdx? (· == c)).map (· + 1))

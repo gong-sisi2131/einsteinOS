@@ -74,6 +74,9 @@ def testPosition : TM Unit := do
   check "Position drawn last" ((positionOf hand "8s" "8s" none).index == some 14) ""
   check "Position after pong" ((positionOf ["E", "1m", "2m", "3m", "4m", "5m", "6m", "7m", "8m", "9m", "W"] "-" "W" none).melds == 1) ""
   check "Position not held" ((positionOf hand "8s" "3m" none).index == none) ""
+  -- after a pong, nothing drawn: the whole hand in the client's order (12/18 e2e: W was put 11th)
+  let pong := ["2p", "2p", "5p", "6s", "9p", "9s", "C", "E", "F", "P", "W"]
+  check "Position after pong order" ((positionOf pong "-" "W" none).index == some 8) s!"{(positionOf pong "-" "W" none).index}"
 
 -- formatting as Go's %.Nf: exact binary value, half to even
 def testFormat : TM Unit := do
