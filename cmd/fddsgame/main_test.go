@@ -486,3 +486,30 @@ func TestOneGreedyAnswerADecisionAcrossCommits(t *testing.T) {
 	}
 	_ = rest
 }
+
+// The conversation's -choice confirming the greedy answer of a decision is not pushed again; another
+// choice for it is, once (12/18 08:49:25-08:50:26 five greedy answers pushed again by -choice).
+func TestAChoiceConfirmingTheGreedyAnswerIsNotPushedAgain(t *testing.T) {
+	url, _, _ := pendingRepo(t, "")
+	l, _, err := Once(url, "", "", true, time.Hour)
+	if err != nil || !strings.Contains(l, "answered=pushed") {
+		t.Fatalf("greedy: %v %s", err, l)
+	}
+	g := field(l, "greedy")
+	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=already "+g) {
+		t.Fatalf("the greedy answer chosen again: %s", c)
+	}
+	other := ""
+	for _, x := range strings.Fields(l[strings.Index(l, "hand=[")+6 : strings.Index(l, "]")]) {
+		if x != g {
+			other = x
+			break
+		}
+	}
+	if c, _, _ := Once(url, "", other, false, time.Hour); !strings.Contains(c, "answered=pushed "+other) {
+		t.Fatalf("another choice: %s", c)
+	}
+	if c, _, _ := Once(url, "", other, false, time.Hour); !strings.Contains(c, "answered=already "+other) {
+		t.Fatalf("the other choice again: %s", c)
+	}
+}

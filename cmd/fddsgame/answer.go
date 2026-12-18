@@ -69,11 +69,14 @@ func answerOnce(dir, msg string) string {
 	}
 	if parent != "" { // one answer a commit, one greedy answer a decision
 		sha := strings.Fields(msg)[0]
-		if log, _ := git("log", "--format=%s", "-500", parent); answered(log, sha) {
+		_, key, _ := strings.Cut(msg, "\n\n")
+		greedy := len(strings.Fields(key)) != 5 // a choice is judged by its decision and choice below
+		if log, _ := git("log", "--format=%s", "-500", parent); greedy && answered(log, sha) {
 			return "already"
 		}
 		if _, key, ok := strings.Cut(msg, "\n\n"); ok {
-			if bodies, _ := git("log", "--format=%b", "-500", parent); strings.Contains("\n"+bodies+"\n", "\n"+key+"\n") {
+			log, _ := git("log", "--format=%s%x1f%b%x1e", "-500", parent)
+			if decided(log, key) {
 				return "already"
 			}
 		}
@@ -120,7 +123,7 @@ func Choose(dir, line, choice string) string {
 	if !fits(line, pending, choice) {
 		return "- not a choice of " + pending
 	}
-	return answerPush(dir, sha+" "+choice) + " " + choice
+	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice) + " " + choice
 }
 
 // fits: a discard is of a tile in the hand (or the one drawn), a claim is pong or pass — a choice for
@@ -141,6 +144,32 @@ func fits(line, pending, choice string) bool {
 					}
 				}
 			}
+		}
+	}
+	return false
+}
+
+// decided: whether the answers branch's log (subject \x1f body \x1e, commit after commit) holds the
+// answer key stands for — a greedy key ("decision <capture> <seq> <kind>"): any answer to the
+// decision; a choice's ("… <choice>"): that choice for it, greedy or chosen — 12/18 08:49:25-08:50:26
+// the conversation confirmed five greedy answers with -choice and each was pushed again
+func decided(log, key string) bool {
+	f := strings.Fields(key)
+	base, choice := key, ""
+	if len(f) == 5 {
+		base, choice = strings.Join(f[:4], " "), f[4]
+	}
+	for _, c := range strings.Split(log, "\x1e") {
+		subj, body, _ := strings.Cut(strings.TrimSpace(c), "\x1f")
+		body = strings.TrimSpace(body)
+		if body != base && !strings.HasPrefix(body, base+" ") {
+			continue
+		}
+		if choice == "" {
+			return true
+		}
+		if s := strings.Fields(subj); body == base+" "+choice || (body == base && len(s) > 1 && s[len(s)-1] == choice) {
+			return true
 		}
 	}
 	return false
