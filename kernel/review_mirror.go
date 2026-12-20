@@ -64,3 +64,20 @@ func attemptWaitsBelow(pushed bool, wait func() bool) (waited, ended bool) {
 // %[1]s the repo, %[2]s the unit, %[3]s its conversation, %[4]s when the pushed tree was taken,
 // %[5]s where it was pushed
 const attemptNotWaitedBelowFmt = "dev_from_theorems: %[1]s unit %[2]s: the conversations below %[3]s are not waited for — the attempt's tree taken at %[4]s passed every gate and is pushed into %[5]s; the review goes on beside them"
+
+// reviewMirrorTip: a clone the review makes into its mirror gives it the tree it reviews — the
+// commit the kernel's clone of the unit holds now, the unit's pushed tree, not the base its
+// attempt registered at its start (dev_run.go). 12/19 03:20:53 unit uea98d2ee32's review
+// (baf5ce62) cloned into the unit's mirror, which was primed again from that base: at 03:24:03
+// the review, which had run three reads (sed, ls, grep), was a FAIL for changing the unit's
+// files — the seven its pushed tree held, its port map, build.sh and test.sh "removed" — and the
+// unit's fix attempt (03:25–03:33) went to a verdict the review never gave. A review's mirror of
+// its own (reviewMirrorFor) was registered with nothing, its clone leaving it empty.
+func reviewMirrorTip(mirror, cloneDir string) (string, bool) {
+	sha := gitHeadOf(cloneDir)
+	if sha == "" {
+		return "", false
+	}
+	RegisterMirrorTip(mirror, cloneDir, sha)
+	return sha, true
+}

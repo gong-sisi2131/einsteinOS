@@ -1253,9 +1253,16 @@ func (r *devRun) reviewUnit(unit DevPlanNode, idx, total int, convID string, st 
 		log.Printf(reviewOwnMirrorLogFmt, r.repo, unit.ID, partsRunning(unit.ID), mirror)
 	}
 	du.Mirror = mirror
+	dir, derr := devUnitCloneDir(r.devRepo, unit.ID)
 	if _, err := os.Stat(mirror); err != nil {
-		if dir, derr := devUnitCloneDir(r.devRepo, unit.ID); derr == nil && gitUseBranchFromRemote(dir, r.branch, r.branch) == nil {
+		if derr == nil && gitUseBranchFromRemote(dir, r.branch, r.branch) == nil {
 			primeMirror(dir, mirror)
+		}
+	}
+	// a clone the review makes into its mirror gives it the tree it reviews (review_mirror.go)
+	if derr == nil {
+		if _, ok := reviewMirrorTip(mirror, dir); ok && own {
+			defer UnregisterMirrorTip(mirror)
 		}
 	}
 	before, beforeErr := snapshotTree(mirror)
