@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"google.golang.org/adk/v2/kernel"
@@ -95,6 +96,12 @@ func startSazWatch() {
 		if v := os.Getenv(e.name); v != "" {
 			*e.to = v
 		}
+	}
+	// EINSTEINOS_FDDS_SAMPLE: the file each conversation of the pool is given before the game starts
+	// (1215_majiang.saz); EINSTEINOS_FDDS_POOL_N: how many (3).  With no sample there is no pool.
+	kernel.FddsSazSamplePath = os.Getenv("EINSTEINOS_FDDS_SAMPLE")
+	if n, err := strconv.Atoi(os.Getenv("EINSTEINOS_FDDS_POOL_N")); err == nil && n > 0 {
+		kernel.FddsSazPoolN = n
 	}
 	if m, ok := mail.FromEnv(); ok {
 		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }
