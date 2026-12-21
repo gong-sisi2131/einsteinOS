@@ -278,7 +278,7 @@ function Invoke-Git([string[]]$a) {
 # forwards git's own protocol, so the commit, --atomic, main and hand in one push are unchanged), else
 # 'origin'.  Looked at every 5 s; a relay that failed a push is left alone for 30 s.
 $script:relayUrl = ''; $script:relayCheckedAt = [DateTime]::MinValue; $script:relayOk = $false
-$script:relayDownUntil = [DateTime]::MinValue
+$script:relayDownUntil = [DateTime]::MinValue; $script:lastDest = ''
 function Get-PushTarget {
     if (-not $Relay) { return 'origin' }
     $now = [DateTime]::UtcNow
@@ -348,6 +348,12 @@ function Push-Capture([string]$cap) {
         $age = ((Get-Date) - (Get-Item -LiteralPath $todo[-1].Path).LastWriteTime).TotalSeconds
         $refs = @('--atomic', "HEAD:$GitBranch"); if ($merged.Hand -and $age -le $HandFresh) { $refs += "+HEAD:refs/heads/hand" }
         $dest = Get-PushTarget
+        # said whenever the destination changes, not only when a push is slow: a push through the relay
+        # is quick and says nothing else
+        if ($dest -ne $script:lastDest) {
+            Say ("send_segments: pushing " + $(if ($dest -eq 'origin') { 'to origin' } else { "through the relay $dest" }))
+            $script:lastDest = $dest
+        }
         try {
             try {
                 Invoke-Git (@('push', '-q', $dest) + $refs)
@@ -357,7 +363,7 @@ function Push-Capture([string]$cap) {
                 $script:relayDownUntil = [DateTime]::UtcNow.AddSeconds(30)
                 $m = ($_.Exception.Message -replace '\s+', ' '); if ($m.Length -gt 160) { $m = $m.Substring(0, 160) }
                 Say "send_segments: the relay failed ($m); pushing to origin"
-                $dest = 'origin'
+                $dest = 'origin'; $script:lastDest = 'origin'
                 Invoke-Git (@('push', '-q', 'origin') + $refs)
             }
         } catch {
