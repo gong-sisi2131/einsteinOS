@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"image/png"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"google.golang.org/adk/v2/net/fddsanswers"
+	"google.golang.org/adk/v2/net/ghfast"
 	"google.golang.org/adk/v2/net/mjlayout"
 )
 
@@ -34,6 +36,8 @@ func main() {
 	marker := flag.Duration("marker", 3*time.Second, "how long the Tiffany-blue disc stays on the advised card or button (0: none)")
 	every := flag.Duration("every", 500*time.Millisecond, "between two reads of the answers branch")
 	logFile := flag.String("log", "fddspc1.log", "every line shown, appended here too")
+	fast := flag.Bool("fast", true, "read the answers branch over one kept connection to api.github.com (net/ghfast): 0.5 s a read with an answer in it where git's ls-remote and fetch were 3.5 s through SSR; git when it fails")
+	proxy := flag.String("proxy", "", "-fast's proxy to GitHub (default: the clone's http.proxy, else the environment's)")
 	flag.Parse()
 	if *repo == "" && *gitRepo != "" {
 		out, err := exec.Command("git", "-C", *gitRepo, "remote", "get-url", "origin").Output()
@@ -70,6 +74,26 @@ func main() {
 			}
 			return nil
 		}}
+	if *fast {
+		px := *proxy
+		if px == "" && *gitRepo != "" {
+			px = ghfast.GitProxy(*gitRepo)
+		}
+		if api, err := ghfast.New(*repo, ghfast.Options{Proxy: px}); err != nil {
+			say("fddspc1: -fast off, git reads: " + ghfast.Redact(err.Error()))
+		} else {
+			w.API = api
+			go func() { // the connection open before the first read, and kept open
+				for {
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					api.Warm(ctx)
+					cancel()
+					time.Sleep(25 * time.Second)
+				}
+			}()
+			say("fddspc1: the answers read over one kept connection (git when it fails)")
+		}
+	}
 	if *calibrate != "" {
 		os.MkdirAll(*calibrate, 0o755)
 	}
