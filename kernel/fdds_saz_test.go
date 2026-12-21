@@ -466,3 +466,45 @@ func TestFddsSazMainMovingStartsThePool(t *testing.T) {
 		t.Fatalf("started %d: %q", forks(), prompts)
 	}
 }
+
+// With a pool, a commit of a hand is the pointer one waiting conversation is sent — its commit and the
+// one before it by .format — and no conversation is forked for it; its answer is timed from the
+// commit's read as before.
+func TestFddsSazACommitIsDispatchedToThePoolNotForked(t *testing.T) {
+	oldPool, oldF, oldNow, oldD := fddsSazPool, fddsSazForkFn, fddsSazNow, FddsShadowDeadline
+	defer func() {
+		fddsSazPool, fddsSazForkFn, fddsSazNow, FddsShadowDeadline = oldPool, oldF, oldNow, oldD
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	FddsShadowDeadline = 10 * time.Second
+	now := time.Unix(1000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSazForkFn = func(string) (int64, error) { t.Errorf("forked a conversation for a commit with a pool"); return 0, nil }
+	forkedPool := 0
+	fddsSazPool = &LiveStream{Name: "t", Role: "live_test5", N: 0, Message: "sha={pointer} prev={prev}", Deadline: 10 * time.Second,
+		ForkFn: func(string, []ForkFile) (int64, error) { forkedPool++; return 1, nil }}
+	got := make(chan string, 1)
+	go func() { m, _ := fddsSazPool.Next(); got <- m }()
+	time.Sleep(30 * time.Millisecond)
+	fddsSazSaw("aaaaaaa1111") // what was there before
+	fddsSazSaw("bbbbbbb2222")
+	select {
+	case m := <-got:
+		if m != "sha=bbbbbbb2222 prev=aaaaaaa1111" {
+			t.Fatalf("message: %q", m)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("the commit was not sent to the conversation waiting")
+	}
+	now = now.Add(3 * time.Second)
+	if err := fddsSazAnswerSha("bbbbbbb", "5m"); err != nil {
+		t.Fatalf("an answer in time refused: %v", err)
+	}
+	fddsSaz.mu.Lock()
+	live := fddsSaz.live
+	fddsSaz.mu.Unlock()
+	if live {
+		t.Fatalf("the one conversation of old was marked running")
+	}
+}

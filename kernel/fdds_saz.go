@@ -265,6 +265,9 @@ func fddsSazSaw(h string) {
 	defer s.mu.Unlock()
 	if s.head == "" {
 		s.head = h
+		if p := fddsSazPool; p != nil {
+			p.Seed(h) // what was there before: the prev of the first commit of a hand
+		}
 		return
 	}
 	if h == s.head {
@@ -280,6 +283,11 @@ func fddsSazSaw(h string) {
 			delete(s.settled, s.order[0])
 			s.order = s.order[1:]
 		}
+	}
+	if p := fddsSazPool; p != nil { // the pool: this commit is the pointer one waiting conversation is sent
+		p.Dispatch(h)
+		p.Ensure() // and one started for each that ended
+		return
 	}
 	if !s.live { // no writer alive: the next takes over at this commit (the request window is api_throttle's)
 		s.live, s.forkedAt = true, fddsSazNow()
