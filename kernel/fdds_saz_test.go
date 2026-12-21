@@ -416,7 +416,8 @@ func TestFddsSazStartPoolMakesTheStreamOfTheConfig(t *testing.T) {
 	}
 	prime := p.format(p.Prime, nil)
 	for _, want := range []string{"sample=/mnt/user-data/uploads/1215_majiang.saz n=3 deadline=10s",
-		"repo=https://github.com/gong-sisi2131/dds_einsteinOS.git branch=main answer_branch=answers", "decoder=https://raw.githubusercontent.com/"} {
+		"repo=https://github.com/gong-sisi2131/dds_einsteinOS.git branch=main answer_branch=answers", "decoder=https://raw.githubusercontent.com/",
+		"reads the newest commit with the decoder"} {
 		if !strings.Contains(prime, want) {
 			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
 		}

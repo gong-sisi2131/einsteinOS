@@ -11,8 +11,10 @@ import (
 )
 
 // FddsSazSamplePath is the file every conversation of the pool is given — uploaded to its sandbox
-// before its first message — to build its tools and its own templates from, before the game starts;
-// empty: no pool.
+// before its first message — to build its tools and its own templates from, before the game starts:
+// the decoder's own lines for a recorded game (cmd/fddsgame/testdata/1215_decisions.txt, which
+// fddsgame -replay writes), not the game's capture, which the decoder reads and a conversation need
+// not; empty: no pool.
 var FddsSazSamplePath string
 
 // FddsSazPoolN is the number of conversations kept alive and primed.  Each takes a request of its
@@ -24,7 +26,8 @@ var FddsSazPoolN = 3
 var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadline={deadline} effort={effort}\n" +
 	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] [-choice <a tile|pong|pass>] REPOSITORY\n" +
-	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit and pushes a better one; each message after this one names a commit (sha=, prev=) and is answered within the deadline of it\n"
+	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
+	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit with the decoder and pushes a better one; each message after this one names a commit (sha=, prev=) and is answered within the deadline of it\n"
 
 // FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
 var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
