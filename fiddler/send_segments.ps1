@@ -13,6 +13,7 @@
 # to linux1 carried 5 MB in more than 10 minutes; PC1 reaches GitHub through SSR at once.
 #
 #   powershell -ExecutionPolicy Bypass -File send_segments.ps1 -GitRepo C:\...\dds_einsteinOS [-GitBranch main]
+#   … -Relay http://127.0.0.1:8866      push through fddsrelay (pc1 branch, cmd/fddsrelay) while it answers
 param(
     [string]$Root = "$env:USERPROFILE\Documents\Fiddler2\Captures\fdds",
     [string]$BridgeHost = "192.168.70.214",
@@ -28,7 +29,8 @@ param(
     [string]$GameWindow = '微乐*麻将*',  # the game's window title (WeChatAppEx's mini program window)
     [double]$GameTitlebar = 85,          # the mini program's own top bar inside the window, pixels
     [string]$Canvas = '',                # the canvas as given (tests); empty: measured from the window
-    [double]$HandFresh = 10              # seconds: older segments do not move hand (a backlog is no hand in play)
+    [double]$HandFresh = 10,             # seconds: older segments do not move hand (a backlog is no hand in play)
+    [string]$Relay = ''                  # fddsrelay's address (http://127.0.0.1:8866): the push goes through it while it answers
 )
 # every line the sender writes goes to <Root>\send_segments.log too, to be read or copied there while
 # the console's QuickEdit is off (12/18: with it off the window takes no selection)
@@ -270,6 +272,38 @@ function Invoke-Git([string[]]$a) {
     if ($LASTEXITCODE -ne 0) { throw ("git " + ($a -join ' ') + ": " + ($out | Out-String).Trim()) }
 }
 
+# the push's destination: fddsrelay's address for this repository while it answers /healthz (a git
+# process that connects to GitHub itself pays a SOCKS connect to SSR, two handshakes and the
+# credential helper each push — 12/18 PC1 3.4 s of 4.7; the relay keeps that connection open and
+# forwards git's own protocol, so the commit, --atomic, main and hand in one push are unchanged), else
+# 'origin'.  Looked at every 5 s; a relay that failed a push is left alone for 30 s.
+$script:relayUrl = ''; $script:relayCheckedAt = [DateTime]::MinValue; $script:relayOk = $false
+$script:relayDownUntil = [DateTime]::MinValue
+function Get-PushTarget {
+    if (-not $Relay) { return 'origin' }
+    $now = [DateTime]::UtcNow
+    if ($now -lt $script:relayDownUntil) { return 'origin' }
+    if (($now - $script:relayCheckedAt).TotalSeconds -lt 5) {
+        if ($script:relayOk) { return $script:relayUrl } else { return 'origin' }
+    }
+    $script:relayCheckedAt = $now; $script:relayOk = $false
+    $ErrorActionPreference = 'Continue'
+    try {
+        if (-not $script:relayUrl) {
+            $o = (& git -C $GitRepo remote get-url origin 2>$null | Select-Object -First 1)
+            if ($o -match 'github\.com[/:]([^/]+)/([^/]+?)(\.git)?$') {
+                $script:relayUrl = $Relay.TrimEnd('/') + '/' + $Matches[1] + '/' + $Matches[2] + '.git'
+            }
+        }
+        if ($script:relayUrl) {
+            $req = [System.Net.HttpWebRequest]::Create($Relay.TrimEnd('/') + '/healthz')
+            $req.Timeout = 1000; $req.Proxy = $null    # not through Fiddler or the system's proxy
+            $resp = $req.GetResponse(); $resp.Close(); $script:relayOk = $true
+        }
+    } catch { }
+    if ($script:relayOk) { return $script:relayUrl } else { return 'origin' }
+}
+
 function Push-Capture([string]$cap) {
     $capDir = Join-Path $Root $cap
     $sentDir = Join-Path $capDir "sent"
@@ -313,8 +347,19 @@ function Push-Capture([string]$cap) {
         # pushed when the sender was restarted in the lobby) move main alone, starting no conversation
         $age = ((Get-Date) - (Get-Item -LiteralPath $todo[-1].Path).LastWriteTime).TotalSeconds
         $refs = @('--atomic', "HEAD:$GitBranch"); if ($merged.Hand -and $age -le $HandFresh) { $refs += "+HEAD:refs/heads/hand" }
+        $dest = Get-PushTarget
         try {
-            Invoke-Git (@('push', '-q', 'origin') + $refs)
+            try {
+                Invoke-Git (@('push', '-q', $dest) + $refs)
+            } catch {
+                # the relay failed (not a refusal by the branch): origin, at once, and the relay left alone a while
+                if ($dest -eq 'origin' -or $_.Exception.Message -match 'fetch first|non-fast-forward|cannot lock ref') { throw }
+                $script:relayDownUntil = [DateTime]::UtcNow.AddSeconds(30)
+                $m = ($_.Exception.Message -replace '\s+', ' '); if ($m.Length -gt 160) { $m = $m.Substring(0, 160) }
+                Say "send_segments: the relay failed ($m); pushing to origin"
+                $dest = 'origin'
+                Invoke-Git (@('push', '-q', 'origin') + $refs)
+            }
         } catch {
             # the branch moved on there (another pusher): put ours after it and push again, once; the
             # segment files have their own names, so the rebase meets no conflict. 12/18 03:2x PC1:
@@ -322,7 +367,7 @@ function Push-Capture([string]$cap) {
             if ($_.Exception.Message -notmatch 'fetch first|non-fast-forward|cannot lock ref') { throw }
             try { Invoke-Git @('pull', '-q', '--rebase', 'origin', $GitBranch) }
             catch { & git -C $GitRepo rebase --abort 2>&1 | Out-Null; throw }
-            Invoke-Git (@('push', '-q', 'origin') + $refs)
+            Invoke-Git (@('push', '-q', $dest) + $refs)
             $stats.Rebased++
         }
         $lastSent[$cap] = $merged.Upto
@@ -331,7 +376,7 @@ function Push-Capture([string]$cap) {
         $took = ([DateTime]::UtcNow - $t0).TotalSeconds
         $tPush = $sw.Elapsed.TotalSeconds
         if ($took -ge 2) {
-            Say ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s (merge {4:N2} s, add {5:N2} s, commit {6:N2} s, push {7:N2} s)" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took, $tMerge, ($tAdd - $tMerge), ($tCommit - $tAdd), ($tPush - $tCommit))
+            Say ("send_segments: {0} segments up to seq {1} as one of {2:N1} kB, pushed in {3:N1} s (merge {4:N2} s, add {5:N2} s, commit {6:N2} s, push {7:N2} s{8})" -f $todo.Count, $last, ($merged.Bytes.Length / 1KB), $took, $tMerge, ($tAdd - $tMerge), ($tCommit - $tAdd), ($tPush - $tCommit), $(if ($dest -ne 'origin') { ' via relay' } else { '' }))
         }
     }
 }
@@ -364,6 +409,11 @@ if ($GitRepo) {
         exit 1
     }
     Say "send_segments: $Root -> $GitRepo (git push to its origin, branch $GitBranch)"
+    if ($Relay) {
+        $t = Get-PushTarget
+        if ($t -ne 'origin') { Say "send_segments: pushing through the relay $t while it answers" }
+        else { Say "send_segments: no relay at $Relay yet (start fddsrelay); origin until it answers" }
+    }
     $idleSince = [DateTime]::UtcNow
     while ($true) {
         $busy = $false
