@@ -1,0 +1,77 @@
+package kernel
+
+// fdds_saz_pool: the live conversations of fdds_saz as a LiveStream (live_pool.go) — config, not
+// code: a sample (a whole game, 1215_majiang.saz), the conversations' number, two .format templates.
+// With no sample set fdds_saz is as it was: one conversation forked at the first commit of a hand.
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// FddsSazSamplePath is the file every conversation of the pool is given — uploaded to its sandbox
+// before its first message — to build its tools and its own templates from, before the game starts;
+// empty: no pool.
+var FddsSazSamplePath string
+
+// FddsSazPoolN is the number of conversations kept alive and primed.  Each takes a request of its
+// account's window (40) to begin with, and 2.5 MB of upload: 3.
+var FddsSazPoolN = 3
+
+// FddsSazPrime is the first message of each conversation of the pool; each {field} is put in by
+// .format: the sample's name, the repository, the branches, the decoder, the deadline.
+var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadline={deadline} effort={effort}\n" +
+	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
+	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] [-choice <a tile|pong|pass>] REPOSITORY\n" +
+	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit and pushes a better one; each message after this one names a commit (sha=, prev=) and is answered within the deadline of it\n"
+
+// FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
+var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
+	"repo={saz_url} branch={saz_branch} sha={pointer} prev={prev}\n"
+
+// fddsSazPool is the pool, when there is one.
+var fddsSazPool *LiveStream
+
+// fddsSazPoolFields are the pool's templates' fields from the config: no lock of fddsSaz's is taken,
+// the pool being dispatched to with it held.
+func fddsSazPoolFields(sample string) func() map[string]string {
+	return func() map[string]string {
+		url := FddsSazURL
+		if url == "" {
+			url = FddsSazRepo
+		}
+		return map[string]string{
+			"sample": sample, "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"), "last_in_time": fddsSazLastIn(),
+			"saz_url": url, "saz_branch": FddsSazBranch, "answer_branch": FddsSazAnswerBranch,
+			"decoder": FddsSazDecoder, "decoder_sha256": FddsSazDecoderSHA256,
+		}
+	}
+}
+
+// FddsSazStartPool makes the pool of the config and registers it as the stream of RoleFddsLive; with
+// no FddsSazSamplePath it does nothing.  Its conversations are started by what the stream's
+// activity says (fddsSazMain), not here.
+func FddsSazStartPool() error {
+	if FddsSazSamplePath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(FddsSazSamplePath)
+	if err != nil {
+		return fmt.Errorf("fdds_saz: the sample: %w", err)
+	}
+	name := filepath.Base(FddsSazSamplePath)
+	p := &LiveStream{
+		Name: "fdds_saz", Role: RoleFddsLive, N: FddsSazPoolN,
+		Sample:   []ForkFile{{Name: name, Data: data}},
+		Prime:    FddsSazPrime,
+		Message:  FddsSazPoolMessage,
+		Deadline: FddsShadowDeadline,
+		Fields:   fddsSazPoolFields(name),
+	}
+	RegisterLiveStream(p)
+	fddsSaz.mu.Lock()
+	fddsSazPool = p
+	fddsSaz.mu.Unlock()
+	return nil
+}

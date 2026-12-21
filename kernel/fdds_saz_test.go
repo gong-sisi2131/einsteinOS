@@ -2,7 +2,9 @@ package kernel
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -378,5 +380,46 @@ func TestFddsSazContinueTellsTheLiveConversationTheNextCommit(t *testing.T) {
 	advance(31 * time.Second)
 	if x := got(c); x.ok || x.m != "" {
 		t.Fatalf("the hand over: %v %q", x.ok, x.m)
+	}
+}
+
+// With a sample set, fdds_saz's conversations are a LiveStream of its config: the sample is what
+// each is given, N is 3, the priming message has its fields by .format, and the stream is the one of
+// RoleFddsLive; with none set there is no pool.
+func TestFddsSazStartPoolMakesTheStreamOfTheConfig(t *testing.T) {
+	oldP, oldN, oldRepo, oldURL := FddsSazSamplePath, FddsSazPoolN, FddsSazRepo, FddsSazURL
+	defer func() {
+		FddsSazSamplePath, FddsSazPoolN, FddsSazRepo, FddsSazURL = oldP, oldN, oldRepo, oldURL
+		fddsSazPool = nil
+		liveStreams.mu.Lock()
+		delete(liveStreams.m, RoleFddsLive)
+		liveStreams.mu.Unlock()
+	}()
+	FddsSazRepo, FddsSazURL = "git@github.com:gong-sisi2131/dds_einsteinOS.git", "https://github.com/gong-sisi2131/dds_einsteinOS.git"
+	FddsSazSamplePath = ""
+	if err := FddsSazStartPool(); err != nil || fddsSazPool != nil {
+		t.Fatalf("no sample: %v %v", err, fddsSazPool)
+	}
+	FddsSazSamplePath = filepath.Join(t.TempDir(), "1215_majiang.saz")
+	if err := FddsSazStartPool(); err == nil {
+		t.Fatalf("a sample that is not there was taken")
+	}
+	os.WriteFile(FddsSazSamplePath, []byte("saz-bytes"), 0o644)
+	if err := FddsSazStartPool(); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := LiveStreamOf(RoleFddsLive)
+	if !ok || p != fddsSazPool || p.N != 3 || len(p.Sample) != 1 || p.Sample[0].Name != "1215_majiang.saz" || string(p.Sample[0].Data) != "saz-bytes" {
+		t.Fatalf("the stream: %+v", p)
+	}
+	prime := p.format(p.Prime, nil)
+	for _, want := range []string{"sample=/mnt/user-data/uploads/1215_majiang.saz n=3 deadline=10s",
+		"repo=https://github.com/gong-sisi2131/dds_einsteinOS.git branch=main answer_branch=answers", "decoder=https://raw.githubusercontent.com/"} {
+		if !strings.Contains(prime, want) {
+			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
+		}
+	}
+	if strings.Contains(prime, "{") {
+		t.Fatalf("a field left in the priming message:\n%s", prime)
 	}
 }
