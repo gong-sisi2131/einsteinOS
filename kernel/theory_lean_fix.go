@@ -161,7 +161,12 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 			strings.Join(c.Errors, "\n"), secs[c.File]))
 	}
 	p.WriteString(theoryFixAnswerFact + axleFacts())
-	prompt := BaguFor(WorkProof, theoryFixWhere, fmt.Sprintf(theoryFixWhatFmt, attempt, decls, len(failed)), p.String(), fmt.Sprint(decls), theoryTo())
+	// the work goes where the kernel reads it, the sandbox's outputs, not einsteinOS/theory:
+	// 12/21 74305e2c, told its proofs go to "chen-daqi312/moonds 的 einsteinOS/theory",
+	// committed them at /tmp/moonds_push (46688a2) and spent rounds 9-15 on git push and
+	// GITHUB_TOKEN (21 of its commands not run for touching credentials), its files left at
+	// /mnt/user-data/outputs since round 1
+	prompt := BaguFor(WorkProof, theoryFixWhere, fmt.Sprintf(theoryFixWhatFmt, attempt, decls, len(failed)), p.String(), fmt.Sprint(decls), TheoryOutputsDir)
 	role := fmt.Sprintf("proof_fix_%d", attempt)
 	log.Printf("dev_repair_proofs: %s round %d, %d file(s): %v (%d bytes prompt)", repo, attempt, len(failed), theoryLeanFailedNames(failed), len(prompt))
 	answers := theoryFileFixRunner(pid, repo, role, attempt, prompt)

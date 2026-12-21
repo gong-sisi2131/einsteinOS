@@ -229,3 +229,22 @@ func TestARepairThatEscapesANameChangesNoDefinition(t *testing.T) {
 		t.Fatal("the repair is not told an escaped name is the name")
 	}
 }
+
+// The repair is told its work goes where the kernel reads it. 12/21 74305e2c, told
+// "推到chen-daqi312/moonds 的 einsteinOS/theory", spent six rounds on git push.
+func TestARepairIsToldItsWorkGoesWhereTheKernelReadsIt(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	RegisterDevRepo("chen-daqi312", "moonds", "")
+	defer func() { dev_repos_mu.Lock(); delete(dev_repos, "chen-daqi312/moonds"); dev_repos_mu.Unlock() }()
+	prompts := withFixRunner(t, func(string) map[string]string { return nil })
+	theoryLeanPreflight(1, "r", "b", schemaValidationSection, 1)
+	if len(*prompts) == 0 || !strings.Contains((*prompts)[0], "推到"+TheoryOutputsDir) || strings.Contains((*prompts)[0], "einsteinOS/theory,") {
+		t.Fatalf("where the work goes: %q", (*prompts)[0][strings.LastIndex((*prompts)[0], "推到")-20:])
+	}
+}
