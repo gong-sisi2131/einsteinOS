@@ -88,10 +88,13 @@ func Once(arg, capture, choice string, answer bool, deadline time.Duration) (str
 	return line + " answered=" + Respond(repo, line, choice, age, deadline), evs, nil
 }
 
-// Respond answers the line's decision — the choice given, or the greedy one — unless its commit is
-// older than the deadline: as DDS's LIFESPAN, a sample past its lifespan is not delivered, an answer
-// to a decision the player has had the time to make no answer to it (12/18 06:26-06:29 the
-// conversations answered decisions made or settled seconds before).
+// Respond answers the line's decision with the choice given — and only with it: the decision is the
+// conversation's, and what this program computes (greedy=) is a hint it may read, not an answer it
+// pushes (12/21 PC1 showed nine answers, every one nnmj.Greedy's and none the conversation's: the
+// answers branch's bodies carry no choice).  Not when its commit is older than the deadline: as
+// DDS's LIFESPAN, a sample past its lifespan is not delivered, an answer to a decision the player
+// has had the time to make no answer to it (12/18 06:26-06:29 the conversations answered decisions
+// made or settled seconds before).
 func Respond(repo, line, choice string, age, deadline time.Duration) string {
 	if field(line, "pending") == "none" || field(line, "settled") == "true" {
 		return "-"
@@ -99,10 +102,10 @@ func Respond(repo, line, choice string, age, deadline time.Duration) string {
 	if age > deadline {
 		return fmt.Sprintf("- expired %.1fs", age.Seconds())
 	}
-	if choice != "" {
-		return Choose(repo, line, choice)
+	if choice == "" {
+		return "- no choice"
 	}
-	return Answer(repo, line)
+	return Choose(repo, line, choice)
 }
 
 // Watch is a reader that stays: it reads the newest commit every `every` for `d` — KEEP_LAST(1), the

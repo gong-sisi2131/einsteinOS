@@ -423,16 +423,40 @@ func pendingRepo(t *testing.T, backdate string) (url, work string, rest []string
 	return
 }
 
+// hint reads the repository as it is and gives the hand's greedy= tile, a tile of the hand to choose
+func hint(t *testing.T, url string) string {
+	t.Helper()
+	l, _, err := Once(url, "", "", false, time.Hour)
+	if err != nil || field(l, "greedy") == "-" {
+		t.Fatalf("no tile to choose: %v %s", err, l)
+	}
+	return field(l, "greedy")
+}
+
 // LIFESPAN: a decision whose commit is older than the deadline is not answered ("- expired"); one
-// younger is.
+// younger is, by the choice given.
 func TestADecisionOlderThanTheDeadlineIsNotAnswered(t *testing.T) {
 	url, _, _ := pendingRepo(t, "2026-12-18T07:00:00Z") // committed long before now
-	if l, _, err := Once(url, "", "", true, 10*time.Second); err != nil || !strings.Contains(l, "answered=- expired") {
+	if l, _, err := Once(url, "", hint(t, url), true, 10*time.Second); err != nil || !strings.Contains(l, "answered=- expired") {
 		t.Fatalf("an old decision: %v %s", err, l)
 	}
 	url, _, _ = pendingRepo(t, "")
-	if l, _, err := Once(url, "", "", true, 10*time.Second); err != nil || !strings.Contains(l, "answered=pushed") {
+	g := hint(t, url)
+	if l, _, err := Once(url, "", g, true, 10*time.Second); err != nil || !strings.Contains(l, "answered=pushed "+g) {
 		t.Fatalf("a young decision: %v %s", err, l)
+	}
+}
+
+// A run with no -choice pushes nothing, whatever greedy= says: the answers branch is as it was
+// (12/21 nine answers on it, every one nnmj.Greedy's).
+func TestARunWithNoChoicePushesNothing(t *testing.T) {
+	url, _, _ := pendingRepo(t, "")
+	l, _, err := Once(url, "", "", true, time.Hour)
+	if err != nil || !strings.Contains(l, "answered=- no choice") {
+		t.Fatalf("no choice: %v %s", err, l)
+	}
+	if c, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "rev-list", "--count", "answers").Output(); strings.TrimSpace(string(c)) != "1" {
+		t.Fatalf("answers branch has %s commits, want the one it began with", c)
 	}
 }
 
@@ -471,12 +495,13 @@ func TestWatchSeesTheDecisionsAsTheyComeAndPushesNone(t *testing.T) {
 	}
 }
 
-// A decision still pending in the next commits (another player's frames between) is answered greedily
-// once, not once a commit (12/18 07:41:46-07:42:04 four "6s" for one discard).
-func TestOneGreedyAnswerADecisionAcrossCommits(t *testing.T) {
-	url, work, rest := pendingRepo(t, "")
-	l1, _, err := Once(url, "", "", true, time.Hour)
-	if err != nil || !strings.Contains(l1, "answered=pushed") {
+// A decision still pending in the next commits (another player's frames between) is answered with
+// the same choice once, not once a commit (12/18 07:41:46-07:42:04 four "6s" for one discard).
+func TestOneChoiceADecisionAcrossCommits(t *testing.T) {
+	url, work, _ := pendingRepo(t, "")
+	g := hint(t, url)
+	l1, _, err := Once(url, "", g, true, time.Hour)
+	if err != nil || !strings.Contains(l1, "answered=pushed "+g) {
 		t.Fatalf("first: %v %s", err, l1)
 	}
 	git := func(a ...string) {
@@ -487,28 +512,28 @@ func TestOneGreedyAnswerADecisionAcrossCommits(t *testing.T) {
 	// a commit that changes nothing of the decision: the same segments, a new commit
 	git("commit", "-q", "--allow-empty", "-m", "seg")
 	git("push", "-q", "origin", "HEAD:main")
-	l2, _, err := Once(url, "", "", true, time.Hour)
-	if err != nil || field(l2, "sha") == field(l1, "sha") || !strings.Contains(l2, "answered=already") {
+	l2, _, err := Once(url, "", g, true, time.Hour)
+	if err != nil || field(l2, "sha") == field(l1, "sha") || !strings.Contains(l2, "answered=already "+g) {
 		t.Fatalf("the same decision, a new commit: %v %s", err, l2)
 	}
-	_ = rest
 }
 
-// The conversation's -choice confirming the greedy answer of a decision is not pushed again; another
-// choice for it is, once (12/18 08:49:25-08:50:26 five greedy answers pushed again by -choice).
-func TestAChoiceConfirmingTheGreedyAnswerIsNotPushedAgain(t *testing.T) {
+// The conversation's -choice repeated for a decision is not pushed again; another choice for it —
+// a better one found within the deadline — is, once (12/18 08:49:25-08:50:26 five answers pushed
+// again by -choice).
+func TestAChoiceIsPushedOnceAndAnotherChoiceOnce(t *testing.T) {
 	url, _, _ := pendingRepo(t, "")
-	l, _, err := Once(url, "", "", true, time.Hour)
-	if err != nil || !strings.Contains(l, "answered=pushed") {
-		t.Fatalf("greedy: %v %s", err, l)
-	}
+	l, _, _ := Once(url, "", "", false, time.Hour)
 	g := field(l, "greedy")
+	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=pushed "+g) {
+		t.Fatalf("a choice: %s", c)
+	}
 	body, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%b", "answers").Output()
 	if !strings.Contains(string(body), "建议 打 "+FullName(g)) || !strings.Contains(string(body), "\nstate pending=discard drawn=") || !strings.Contains(string(body), " hand=[") {
 		t.Fatalf("the answer's advice: %q", body)
 	}
 	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=already "+g) {
-		t.Fatalf("the greedy answer chosen again: %s", c)
+		t.Fatalf("the choice again: %s", c)
 	}
 	other := ""
 	for _, x := range strings.Fields(l[strings.Index(l, "hand=[")+6 : strings.Index(l, "]")]) {
