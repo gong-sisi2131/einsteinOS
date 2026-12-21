@@ -1569,7 +1569,21 @@ rounds:
 		// taken (fdds_text.go); it is sent nothing — the writer has lost its liveliness, and the next
 		// new commit forks the next (kernel/fdds_saz.go)
 		if childRole == kernel.RoleFddsLive {
-			log.Printf("claudeweb: %s: round %d of %s over — ending without another message", truncate(convID, 8), st.rounds, childRole)
+			// the hand not over: the next commit is its next message (kernel.FddsSazContinue puts its
+			// fields in by .format) and the conversation goes on — 12/21 16:37-16:40 three
+			// conversations each ended after one round, and a decision that came between the end of
+			// one and the fork of the next was no one's
+			if msg, ok := kernel.FddsSazContinue(); ok {
+				log.Printf("claudeweb: %s: round %d of %s over — the next commit is its next message", truncate(convID, 8), st.rounds, childRole)
+				st.consecutiveContinues = 0
+				kernel.TouchByConv(convID)
+				for _, tb := range collectedTools {
+					st.ledger.markDelivered(tb.id) // its tools ran in its sandbox: nothing of ours to send back
+				}
+				webReq = m.newCompletionRequest(msg)
+				continue rounds
+			}
+			log.Printf("claudeweb: %s: round %d of %s over, the hand over — ending without another message", truncate(convID, 8), st.rounds, childRole)
 			doExit(exitNormal, textBuf.String())
 			return
 		}
