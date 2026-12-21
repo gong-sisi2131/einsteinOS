@@ -194,6 +194,16 @@ func (s *LiveStream) Dispatch(pointer string) {
 	s.pending = p
 }
 
+// Seed is the pointer that was there before the stream's activity: no conversation is sent it, and
+// it is the prev of the first one dispatched.  A stream that has dispatched one is not seeded.
+func (s *LiveStream) Seed(pointer string) {
+	s.mu.Lock()
+	if s.last == "" {
+		s.last = pointer
+	}
+	s.mu.Unlock()
+}
+
 // Next is a conversation's next message, asked when its round is over: the pointer kept for it, if
 // it is not past the deadline, else the next one dispatched, waited for; false when the stream is
 // stopped.

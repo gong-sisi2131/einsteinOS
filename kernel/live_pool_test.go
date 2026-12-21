@@ -198,3 +198,26 @@ func TestALiveStreamGivesUpTheDeadsPlaceAndStops(t *testing.T) {
 	s.Ensure()
 	time.Sleep(30 * time.Millisecond)
 }
+
+// The pointer that was there before is the prev of the first one dispatched, and is sent to no one;
+// once one was dispatched, a seed changes nothing.
+func TestALiveStreamIsSeededWithThePointerThatWasThereBefore(t *testing.T) {
+	s := &LiveStream{Name: "bus", Role: "live_test6", Message: "ptr={pointer} prev={prev}"}
+	s.Seed("p0")
+	s.Seed("p9")     // a second seed: the first stands
+	s.Dispatch("p0") // the one that was there is not a new pointer
+	got := make(chan string, 1)
+	go func() { m, _ := s.Next(); got <- m }()
+	time.Sleep(30 * time.Millisecond)
+	s.Dispatch("p1")
+	if m := <-got; m != "ptr=p1 prev=p0" {
+		t.Fatalf("the first dispatched: %q", m)
+	}
+	s.Seed("p7")
+	go func() { m, _ := s.Next(); got <- m }()
+	time.Sleep(30 * time.Millisecond)
+	s.Dispatch("p2")
+	if m := <-got; m != "ptr=p2 prev=p1" {
+		t.Fatalf("after a late seed: %q", m)
+	}
+}
