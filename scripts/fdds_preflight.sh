@@ -38,9 +38,15 @@ need() { [ -n "${!1:-}" ] && ok "$1 set" || bad "$1 is not set: $2"; }
 need EINSTEINOS_FDDS_SAZ_REPO "the capture repository, git@github.com:<owner>/<name>.git"
 need CLAUDE_WEB_ACCOUNTS "the accounts file"
 if [ -n "${EINSTEINOS_FDDS_SAMPLE:-}" ]; then
-  [ -s "$EINSTEINOS_FDDS_SAMPLE" ] && ok "sample: $EINSTEINOS_FDDS_SAMPLE ($(stat -c %s "$EINSTEINOS_FDDS_SAMPLE") bytes)" || bad "EINSTEINOS_FDDS_SAMPLE=$EINSTEINOS_FDDS_SAMPLE is not a file"
+  if [ -s "$EINSTEINOS_FDDS_SAMPLE" ]; then
+    SZ=$(stat -c %s "$EINSTEINOS_FDDS_SAMPLE")
+    ok "sample: $EINSTEINOS_FDDS_SAMPLE ($SZ bytes)"
+    [ "$SZ" -gt 204800 ] && warn "the sample is over 200 kB: it is meant to be the decoder's lines for a recorded game (cmd/fddsgame/testdata/1215_decisions.txt, 1.7 kB), not a capture"
+  else
+    bad "EINSTEINOS_FDDS_SAMPLE=$EINSTEINOS_FDDS_SAMPLE is not a file"
+  fi
 else
-  bad "EINSTEINOS_FDDS_SAMPLE is not set: with no sample there is no pool and no conversation is started before the hand"
+  bad "EINSTEINOS_FDDS_SAMPLE is not set: with no sample there is no pool and no conversation is started before the hand — export EINSTEINOS_FDDS_SAMPLE=$EOS_DIR/cmd/fddsgame/testdata/1215_decisions.txt (in the checkout already)"
 fi
 echo "      pool: ${EINSTEINOS_FDDS_POOL_N:-3} conversations; effort: ${EINSTEINOS_FDDS_EFFORT:-?}; decoder: ${EINSTEINOS_FDDS_DECODER:-(the pinned one)}"
 [ -n "${CLAUDE_WEB_ACCOUNTS:-}" ] && [ -f "$CLAUDE_WEB_ACCOUNTS" ] && ok "accounts file: $(grep -c . "$CLAUDE_WEB_ACCOUNTS") lines" || bad "accounts file not there"
