@@ -37,8 +37,18 @@ func main() {
 	events := flag.Bool("events", false, "print each event's line before the state")
 	choice := flag.String("choice", "", "push this choice (a tile, pong or pass) for the pending decision (a repository URL only)")
 	deadline := flag.Duration("deadline", 10*time.Second, "an answer is pushed only while its commit is younger than this (LIFESPAN)")
+	replay := flag.String("replay", "", "a game socket file (fiddler_tap's): write each decision of it — the state line, and what the player played — as a conversation's sample; no REPOSITORY")
 	watch := flag.Duration("watch", 0, "read the newest commit every second for this long, writing a line for each decision as it comes (no answer is pushed)")
 	flag.Parse()
+	if *replay != "" {
+		recs, err := ReadTap(*replay)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fddsgame:", err)
+			os.Exit(1)
+		}
+		fmt.Print(FormatReplay(Replay(strings.TrimSuffix(filepath.Base(*replay), filepath.Ext(*replay)), recs)))
+		return
+	}
 	if flag.NArg() != 1 {
 		fmt.Fprintln(os.Stderr, "usage: fddsgame [-capture NAME] [-events] [-choice <a tile|pong|pass>] [-deadline 10s] REPOSITORY")
 		os.Exit(2)
