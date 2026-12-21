@@ -36,18 +36,26 @@ type LiveStream struct {
 	mu      sync.Mutex
 	live    int // conversations started and not ended
 	forks   int
-	last    string         // the newest pointer dispatched
-	prev    string         // the one before it
-	pending *livePointer   // the newest pointer no conversation was waiting for: KEEP_LAST(1)
-	waiters []chan liveMsg // the conversations whose round is over, longest waiting first
-	stopped bool           // Stop was called: no message is sent, no conversation started
-	sent    int            // messages sent
-	dropped int            // pointers no one was sent: an older one while a newer came, or past its deadline
+	last    string        // the newest pointer dispatched
+	prev    string        // the one before it
+	pending *livePointer  // the newest pointer no conversation was waiting for: KEEP_LAST(1)
+	waiters []*liveWaiter // the conversations whose round is over, longest waiting first
+	stopped bool          // Stop was called: no message is sent, no conversation started
+	asked   int           // conversations that asked for a message: the next waiter\'s id
+	sent    int           // messages sent
+	dropped int           // pointers no one was sent: an older one while a newer came, or past its deadline
 }
 
 type livePointer struct {
 	id, prev string
 	at       time.Time
+}
+
+// liveWaiter is a conversation whose round is over, in the line for its next message; id numbers it
+// in the log, from 1, as the stream saw it ask
+type liveWaiter struct {
+	id int
+	ch chan liveMsg
 }
 
 type liveMsg struct {
@@ -127,7 +135,13 @@ func (s *LiveStream) Ensure() {
 		missing = 0
 	}
 	s.live += missing
+	live, stopped := s.live, s.stopped
 	s.mu.Unlock()
+	if missing > 0 {
+		log.Printf("[live %s] Ensure: %d conversations to start (%d of %d alive after)", s.Name, missing, live, s.N)
+	} else if stopped {
+		log.Printf("[live %s] Ensure: stopped, none started", s.Name)
+	}
 	for i := 0; i < missing; i++ {
 		go s.run()
 	}
@@ -185,11 +199,15 @@ func (s *LiveStream) Dispatch(pointer string) {
 	if len(s.waiters) > 0 {
 		w := s.waiters[0]
 		s.waiters = s.waiters[1:]
-		w <- liveMsg{text: s.message(p), ok: true}
+		w.ch <- liveMsg{text: s.message(p), ok: true}
+		log.Printf("[live %s] pointer %s (prev %s) -> waiter #%d, round %d; %d still waiting", s.Name, short7(pointer), short7(p.prev), w.id, s.sent, len(s.waiters))
 		return
 	}
 	if s.pending != nil {
 		s.dropped++
+		log.Printf("[live %s] pointer %s dropped: %s came with every conversation at work (%d dropped)", s.Name, short7(s.pending.id), short7(pointer), s.dropped)
+	} else {
+		log.Printf("[live %s] pointer %s (prev %s) kept: every conversation is at work", s.Name, short7(pointer), short7(p.prev))
 	}
 	s.pending = p
 }
@@ -198,10 +216,14 @@ func (s *LiveStream) Dispatch(pointer string) {
 // it is the prev of the first one dispatched.  A stream that has dispatched one is not seeded.
 func (s *LiveStream) Seed(pointer string) {
 	s.mu.Lock()
-	if s.last == "" {
+	seeded := s.last == ""
+	if seeded {
 		s.last = pointer
 	}
 	s.mu.Unlock()
+	if seeded {
+		log.Printf("[live %s] seed %s: what was there before, sent to no one", s.Name, short7(pointer))
+	}
 }
 
 // Next is a conversation's next message, asked when its round is over: the pointer kept for it, if
@@ -218,32 +240,39 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 		s.mu.Unlock()
 		return "", false
 	}
+	s.asked++
+	id := s.asked
 	if p := s.pending; p != nil {
 		s.pending = nil
-		if s.Deadline <= 0 || liveNow().Sub(p.at) <= s.Deadline {
+		age := liveNow().Sub(p.at)
+		if s.Deadline <= 0 || age <= s.Deadline {
 			msg := s.message(p)
+			log.Printf("[live %s] waiter #%d takes the pointer %s kept for it (%.1fs old), round %d", s.Name, id, short7(p.id), age.Seconds(), s.sent)
 			s.mu.Unlock()
 			return msg, true
 		}
 		s.dropped++
+		log.Printf("[live %s] pointer %s dropped: %.1fs old when waiter #%d asked, past %s (%d dropped)", s.Name, short7(p.id), age.Seconds(), id, s.Deadline, s.dropped)
 	}
-	ch := make(chan liveMsg, 1)
-	s.waiters = append(s.waiters, ch)
+	w := &liveWaiter{id: id, ch: make(chan liveMsg, 1)}
+	s.waiters = append(s.waiters, w)
+	log.Printf("[live %s] waiter #%d waits for the next pointer (%d waiting)", s.Name, id, len(s.waiters))
 	s.mu.Unlock()
 	select {
-	case m := <-ch:
+	case m := <-w.ch:
 		return m.text, m.ok
 	case <-ctx.Done():
 		s.mu.Lock()
-		for i, w := range s.waiters {
-			if w == ch {
+		for i, x := range s.waiters {
+			if x == w {
 				s.waiters = append(s.waiters[:i], s.waiters[i+1:]...)
 				s.mu.Unlock()
+				log.Printf("[live %s] waiter #%d gave up its place: its conversation was ended", s.Name, id)
 				return "", false
 			}
 		}
 		s.mu.Unlock()
-		m := <-ch // a pointer was sent in the same moment: it is not lost
+		m := <-w.ch // a pointer was sent in the same moment: it is not lost
 		return m.text, m.ok
 	}
 }
@@ -256,7 +285,8 @@ func (s *LiveStream) Stop() {
 	ws := s.waiters
 	s.waiters = nil
 	s.mu.Unlock()
+	log.Printf("[live %s] Stop: %d waiting conversations told there is no next message", s.Name, len(ws))
 	for _, w := range ws {
-		w <- liveMsg{}
+		w.ch <- liveMsg{}
 	}
 }
