@@ -9,6 +9,7 @@ package kernel
 // (apollo cyber's channels, say) is a new sample and new templates, and no new kernel code.
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"sync"
@@ -39,6 +40,7 @@ type LiveStream struct {
 	prev    string         // the one before it
 	pending *livePointer   // the newest pointer no conversation was waiting for: KEEP_LAST(1)
 	waiters []chan liveMsg // the conversations whose round is over, longest waiting first
+	stopped bool           // Stop was called: no message is sent, no conversation started
 	sent    int            // messages sent
 	dropped int            // pointers no one was sent: an older one while a newer came, or past its deadline
 }
@@ -121,7 +123,7 @@ func (s *LiveStream) format(tmpl string, extra map[string]string) string {
 func (s *LiveStream) Ensure() {
 	s.mu.Lock()
 	missing := s.N - s.live
-	if missing < 0 {
+	if missing < 0 || s.stopped {
 		missing = 0
 	}
 	s.live += missing
@@ -175,7 +177,7 @@ func (s *LiveStream) message(p *livePointer) string {
 func (s *LiveStream) Dispatch(pointer string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if pointer == "" || pointer == s.last {
+	if pointer == "" || pointer == s.last || s.stopped {
 		return
 	}
 	s.prev, s.last = s.last, pointer
@@ -193,9 +195,19 @@ func (s *LiveStream) Dispatch(pointer string) {
 }
 
 // Next is a conversation's next message, asked when its round is over: the pointer kept for it, if
-// it is not past the deadline, else the next one dispatched, waited for.
-func (s *LiveStream) Next() (string, bool) {
+// it is not past the deadline, else the next one dispatched, waited for; false when the stream is
+// stopped.
+func (s *LiveStream) Next() (string, bool) { return s.NextCtx(context.Background()) }
+
+// NextCtx is Next for a conversation that can be ended while it waits (a hand over, a kill): its
+// place in the line is given up when ctx is done, so that the next pointer goes to one that is there
+// and is not lost on one that is not.
+func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return "", false
+	}
 	if p := s.pending; p != nil {
 		s.pending = nil
 		if s.Deadline <= 0 || liveNow().Sub(p.at) <= s.Deadline {
@@ -208,6 +220,33 @@ func (s *LiveStream) Next() (string, bool) {
 	ch := make(chan liveMsg, 1)
 	s.waiters = append(s.waiters, ch)
 	s.mu.Unlock()
-	m := <-ch
-	return m.text, m.ok
+	select {
+	case m := <-ch:
+		return m.text, m.ok
+	case <-ctx.Done():
+		s.mu.Lock()
+		for i, w := range s.waiters {
+			if w == ch {
+				s.waiters = append(s.waiters[:i], s.waiters[i+1:]...)
+				s.mu.Unlock()
+				return "", false
+			}
+		}
+		s.mu.Unlock()
+		m := <-ch // a pointer was sent in the same moment: it is not lost
+		return m.text, m.ok
+	}
+}
+
+// Stop ends the stream: the conversations waiting are told there is no next message, none is
+// sent after and none is started.
+func (s *LiveStream) Stop() {
+	s.mu.Lock()
+	s.stopped, s.pending = true, nil
+	ws := s.waiters
+	s.waiters = nil
+	s.mu.Unlock()
+	for _, w := range ws {
+		w <- liveMsg{}
+	}
 }

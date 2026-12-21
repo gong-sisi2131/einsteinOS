@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -153,4 +154,47 @@ func TestALiveStreamGivesAPointerToOneConversation(t *testing.T) {
 	if !strings.Contains(s.Stat(), "3 pointers dropped") {
 		t.Fatalf("stat: %s", s.Stat())
 	}
+}
+
+// A conversation ended while it waits gives up its place: the next pointer goes to one that is there.
+// Stop tells the ones waiting there is no next message; after it nothing is sent and none started.
+func TestALiveStreamGivesUpTheDeadsPlaceAndStops(t *testing.T) {
+	s := &LiveStream{Name: "bus", Role: "live_test3", N: 1, Message: "ptr={pointer}",
+		ForkFn: func(string, []ForkFile) (int64, error) { t.Errorf("forked after Stop"); return 0, nil }}
+	type got struct {
+		msg string
+		ok  bool
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	dead, live := make(chan got, 1), make(chan got, 1)
+	go func() { m, ok := s.NextCtx(ctx); dead <- got{m, ok} }()
+	time.Sleep(30 * time.Millisecond)
+	go func() { m, ok := s.Next(); live <- got{m, ok} }()
+	time.Sleep(30 * time.Millisecond)
+	cancel() // the first waiter is killed
+	if g := <-dead; g.ok {
+		t.Fatalf("the ended one was sent %+v", g)
+	}
+	s.Dispatch("p1") // the first in line was the dead: the live one is sent it
+	select {
+	case g := <-live:
+		if !g.ok || g.msg != "ptr=p1" {
+			t.Fatalf("the live one: %+v", g)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("the pointer was lost on the dead one")
+	}
+	stopped := make(chan got, 1)
+	go func() { m, ok := s.Next(); stopped <- got{m, ok} }()
+	time.Sleep(30 * time.Millisecond)
+	s.Stop()
+	if g := <-stopped; g.ok {
+		t.Fatalf("sent after Stop: %+v", g)
+	}
+	s.Dispatch("p2")
+	if m, ok := s.Next(); ok {
+		t.Fatalf("a message after Stop: %q", m)
+	}
+	s.Ensure()
+	time.Sleep(30 * time.Millisecond)
 }
