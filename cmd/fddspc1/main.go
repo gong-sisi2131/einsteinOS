@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"image/jpeg"
 	"image/png"
 	"log"
 	"os"
@@ -27,6 +29,7 @@ func main() {
 	marker := flag.Duration("marker", 3*time.Second, "how long the Tiffany-blue disc stays on the advised card or button (0: none)")
 	every := flag.Duration("every", 500*time.Millisecond, "between two reads of the answers branch")
 	logFile := flag.String("log", "fddspc1.log", "every line shown, appended here too")
+	jsonl := flag.String("jsonl", "", "one JSON line an answer with everything its marker's place was computed from and where it went (default: the -log file's name with .jsonl)")
 	fast := flag.Bool("fast", true, "read the answers branch over one kept connection to api.github.com (net/ghfast): 0.5 s a read with an answer in it where git's ls-remote and fetch were 3.5 s through SSR; git when it fails")
 	proxy := flag.String("proxy", "", "-fast's proxy to GitHub (default: the clone's http.proxy, else the environment's)")
 	flag.Parse()
@@ -47,6 +50,19 @@ func main() {
 		fmt.Println(line)
 		if f, err := os.OpenFile(*logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			f.WriteString(line + "\n")
+			f.Close()
+		}
+	}
+	if *jsonl == "" {
+		*jsonl = strings.TrimSuffix(*logFile, ".log") + ".jsonl"
+	}
+	record := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return
+		}
+		if f, err := os.OpenFile(*jsonl, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+			f.Write(append(b, '\n'))
 			f.Close()
 		}
 	}
@@ -89,14 +105,41 @@ func main() {
 		os.MkdirAll(*calibrate, 0o755)
 	}
 	w.Each = func(a fddsanswers.Answer) {
-
-		if *marker > 0 {
-			if x, y, r, ok := target(a, live()); ok {
-				if ox, oy, ok := clientOrigin(*window); ok {
-					showMarker(ox+int(x), oy+int(y), int(r), *marker)
-				}
-			}
+		// the advised action marked where it is in the window as it is now: a disc over the card to
+		// discard, or over 碰 or 过 — shown, not clicked.  Each answer leaves one line in -jsonl with
+		// what its place was computed from (the canvas as measured, the client area and its place on
+		// the screen, the slot's bounds) and where the disc went, and with -calibrate a picture of the
+		// window and 150 px around it a moment after the disc is up, the disc in it
+		rec := placeRecord{T: time.Now().Format("15:04:05.000"), Seq: a.Seq, Kind: a.Kind, Choice: a.Choice, Pending: a.Pending, Drawn: a.Drawn, Hand: a.Hand, Marker: *marker > 0}
+		rec.Canvas = live()
+		cw, ch, haveSize := clientSize(*window)
+		ox, oy, haveOrigin := clientOrigin(*window)
+		rec.Client = clientRec{W: cw, H: ch, OX: ox, OY: oy, Found: haveSize && haveOrigin}
+		rec.Titlebar = *titlebar
+		vx, vy, vw, vh := virtualScreen()
+		rec.Screen = [4]int{vx, vy, vw, vh}
+		l, ok := locate(a, rec.Canvas)
+		rec.Located = ok
+		if ok {
+			rec.Loc = &l
+			rec.Screen2 = [3]int{ox + int(l.X), oy + int(l.Y), int(l.R)}
+			rec.InClient = l.X >= 0 && l.X <= float64(cw) && l.Y >= 0 && l.Y <= float64(ch)
 		}
+		if *marker > 0 && ok && haveOrigin {
+			showMarker(ox+int(l.X), oy+int(l.Y), int(l.R), *marker)
+			rec.Shown = true
+		}
+		if *calibrate != "" && ok && haveOrigin && haveSize {
+			name := fmt.Sprintf("%s_seq%s_marker.jpg", strings.ReplaceAll(rec.T[:8], ":", ""), a.Seq)
+			rec.Shot = &shotRec{File: name, X: ox - 150, Y: oy - 150, W: cw + 300, H: ch + 300}
+			go func(sr shotRec) {
+				time.Sleep(350 * time.Millisecond) // the disc is up
+				if err := markerShot(sr, vx, vy, vw, vh, filepath.Join(*calibrate, sr.File)); err != nil {
+					say("marker shot: " + err.Error())
+				}
+			}(*rec.Shot)
+		}
+		record(rec)
 		if *calibrate != "" && a.Pending == "discard" {
 			if err := calibrateShot(*window, *titlebar, a, *calibrate); err != nil {
 				say("calibrate: " + err.Error())
@@ -119,10 +162,59 @@ func calibrateShot(window string, titlebar float64, a fddsanswers.Answer, dir st
 	}
 	n := len(a.Hand)
 	ov := mjlayout.Overlay(img, n, mjlayout.MeldsOf(n), mjlayout.MeldWidthGuess, titlebar, nil, nil)
-	f, err := os.Create(filepath.Join(dir, fmt.Sprintf("seq%s_overlay.png", a.Seq)))
+	f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s_seq%s_overlay.png", time.Now().Format("150405"), a.Seq)))
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	return png.Encode(f, ov)
+}
+
+// placeRecord is one -jsonl line: an answer, what its marker's place was computed from, and where the
+// disc went.  Loc is in client pixels (the titlebar in them); Screen2 is x, y, radius on the screen.
+type placeRecord struct {
+	T        string    `json:"t"`
+	Seq      string    `json:"seq"`
+	Kind     string    `json:"kind"`
+	Choice   string    `json:"choice"`
+	Pending  string    `json:"pending"`
+	Drawn    string    `json:"drawn"`
+	Hand     []string  `json:"hand"`
+	Canvas   string    `json:"canvas"` // as measured now: WxH+titlebar; empty: no window
+	Titlebar float64   `json:"titlebar"`
+	Client   clientRec `json:"client"`
+	Screen   [4]int    `json:"virtual_screen"` // x, y, w, h of the whole desktop
+	Located  bool      `json:"located"`
+	Loc      *loc      `json:"loc,omitempty"`
+	Screen2  [3]int    `json:"disc_screen,omitempty"`
+	InClient bool      `json:"in_client"`
+	Marker   bool      `json:"marker_on"`
+	Shown    bool      `json:"shown"`
+	Shot     *shotRec  `json:"shot,omitempty"`
+}
+
+type clientRec struct {
+	W, H, OX, OY int
+	Found        bool
+}
+
+// shotRec: the picture's file and the screen rectangle it shows
+type shotRec struct {
+	File       string
+	X, Y, W, H int
+}
+
+// markerShot saves the screen region of sr, as much of it as the desktop has, as a JPEG
+func markerShot(sr shotRec, vx, vy, vw, vh int, path string) error {
+	x0, y0, x1, y1 := max(sr.X, vx), max(sr.Y, vy), min(sr.X+sr.W, vx+vw), min(sr.Y+sr.H, vy+vh)
+	img, err := screenRegion(x0, y0, x1-x0, y1-y0, true)
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return jpeg.Encode(f, img, &jpeg.Options{Quality: 80})
 }

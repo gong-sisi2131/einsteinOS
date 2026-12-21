@@ -29,6 +29,7 @@ var (
 	procGetDIBits          = gdi32.NewProc("GetDIBits")
 	procDeleteObject       = gdi32.NewProc("DeleteObject")
 	procDeleteDC           = gdi32.NewProc("DeleteDC")
+	procGetSystemMetrics   = user32.NewProc("GetSystemMetrics")
 )
 
 func init() { procSetProcessDPIAware.Call() }
@@ -92,9 +93,14 @@ func screenshot(pattern string) (image.Image, error) {
 	if !ok {
 		return nil, errors.New("no game window")
 	}
-	w, h := int(r.Right-r.Left), int(r.Bottom-r.Top)
+	return screenRegion(int(p.X), int(p.Y), int(r.Right-r.Left), int(r.Bottom-r.Top), false)
+}
+
+// screenRegion: w x h screen pixels from (x, y); with layered the layered windows too (the marker's disc
+// is one: without CAPTUREBLT a BitBlt leaves it out)
+func screenRegion(x, y, w, h int, layered bool) (image.Image, error) {
 	if w <= 0 || h <= 0 {
-		return nil, errors.New("an empty game window")
+		return nil, errors.New("an empty region")
 	}
 	sdc, _, _ := procGetDC.Call(0)
 	defer procReleaseDC.Call(0, sdc)
@@ -103,8 +109,11 @@ func screenshot(pattern string) (image.Image, error) {
 	bm, _, _ := procCreateCompatibleBM.Call(sdc, uintptr(w), uintptr(h))
 	defer procDeleteObject.Call(bm)
 	old, _, _ := procSelectObject.Call(mdc, bm)
-	const srccopy = 0x00CC0020
-	procBitBlt.Call(mdc, 0, 0, uintptr(w), uintptr(h), sdc, uintptr(p.X), uintptr(p.Y), srccopy)
+	rop := uintptr(0x00CC0020) // SRCCOPY
+	if layered {
+		rop |= 0x40000000 // CAPTUREBLT
+	}
+	procBitBlt.Call(mdc, 0, 0, uintptr(w), uintptr(h), sdc, uintptr(int32(x)), uintptr(int32(y)), rop)
 	procSelectObject.Call(mdc, old)
 	bi := bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	buf := make([]byte, w*h*4)
@@ -116,4 +125,10 @@ func screenshot(pattern string) (image.Image, error) {
 		img.Pix[4*i], img.Pix[4*i+1], img.Pix[4*i+2], img.Pix[4*i+3] = buf[4*i+2], buf[4*i+1], buf[4*i], 255
 	}
 	return img, nil
+}
+
+// virtualScreen: the whole desktop, screen pixels (DPI-aware)
+func virtualScreen() (x, y, w, h int) {
+	m := func(i uintptr) int { v, _, _ := procGetSystemMetrics.Call(i); return int(int32(v)) }
+	return m(76), m(77), m(78), m(79)
 }

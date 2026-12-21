@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"google.golang.org/adk/v2/net/fddsanswers"
@@ -32,5 +34,50 @@ func TestTheMarkerIsOnTheAdvisedAction(t *testing.T) {
 	}
 	if _, _, _, ok := target(fddsanswers.Answer{Kind: "discard", Choice: "9s", Hand: hand}, ""); ok {
 		t.Fatalf("marked with no canvas")
+	}
+}
+
+// locate says what target says, and what it was computed from
+func TestLocateIsTargetWithItsInputs(t *testing.T) {
+	hand := []string{"1m", "6m", "9m", "9s", "1p", "2p", "5p", "9p", "E", "W", "C", "F", "P", "8s"}
+	a := fddsanswers.Answer{Kind: "discard", Choice: "9s", Drawn: "8s", Hand: hand}
+	x, y, r, ok := target(a, "1726x971+85")
+	l, ok2 := locate(a, "1726x971+85")
+	if !ok || !ok2 || l.X != x || l.Y != y || l.R != r {
+		t.Fatalf("target %v %v %v %v, locate %+v", x, y, r, ok, l)
+	}
+	if l.Name != "slot" || l.Index < 1 || l.Index > len(hand) || l.CanvasW != 1726 || l.CanvasH != 971 || l.Bar != 85 {
+		t.Errorf("inputs not kept: %+v", l)
+	}
+	if !(l.Left < l.X && l.X < l.Right && l.Top < l.Y && l.Y < l.Bottom) {
+		t.Errorf("the centre is not inside the slot: %+v", l)
+	}
+	if _, ok := locate(a, ""); ok {
+		t.Error("placed on no canvas")
+	}
+	c, ok := locate(fddsanswers.Answer{Kind: "claim", Choice: "pong"}, "1726x971+85")
+	if !ok || c.Name != "peng" || c.Right <= c.Left {
+		t.Errorf("the pong button: %+v %v", c, ok)
+	}
+}
+
+// a -jsonl line carries the inputs and the result
+func TestPlaceRecordIsOneReadableLine(t *testing.T) {
+	hand := []string{"1m", "6m", "9m", "9s", "1p", "2p", "5p", "9p", "E", "W", "C", "F", "P", "8s"}
+	a := fddsanswers.Answer{Seq: "17", Kind: "discard", Choice: "9s", Drawn: "8s", Hand: hand}
+	l, _ := locate(a, "1726x971+85")
+	b, err := json.Marshal(placeRecord{T: "20:46:47.000", Seq: a.Seq, Kind: a.Kind, Choice: a.Choice, Hand: hand, Canvas: "1726x971+85", Titlebar: 85,
+		Client: clientRec{W: 1726, H: 1056, OX: 100, OY: 50, Found: true}, Located: true, Loc: &l, Screen2: [3]int{100 + int(l.X), 50 + int(l.Y), int(l.R)}})
+	if err != nil || strings.Contains(string(b), "\n") {
+		t.Fatal(err, string(b))
+	}
+	var back map[string]any
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"canvas", "client", "loc", "disc_screen", "hand", "virtual_screen"} {
+		if _, ok := back[k]; !ok {
+			t.Errorf("no %q in %s", k, b)
+		}
 	}
 }
