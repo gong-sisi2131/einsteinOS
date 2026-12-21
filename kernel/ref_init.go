@@ -292,7 +292,7 @@ func ref_discover(task string) []RefRepo {
 		log.Printf("ref_discover: attempt %d raw (%d bytes): %s",
 			tried, len(raw), truncDiff(raw, 500))
 
-		candidates := parseRefRepos(raw)
+		candidates := withoutDevRepos(parseRefRepos(raw))
 		if len(candidates) > MAX_REFS {
 			candidates = candidates[:MAX_REFS]
 		}
@@ -328,6 +328,23 @@ func ref_discover(task string) []RefRepo {
 		prompt = refNotFoundPrompt(notfound, MAX_REFS-len(good), refDiscoverKeepFact)
 	}
 	return good
+}
+
+// withoutDevRepos: the names the discovery conversation answers, without the dev repos
+// registered (/sync, detect_dev) — the check the task's direct mentions are given above.
+// 12/16 03:56-04:05 moonds: the task's two references failed to clone, the discovery ran,
+// answered chen-daqi312/moonds, the dev repo, and the kernel cloned and theorized it as a
+// reference (einsteinOS/dev-6629514aed, its commits 0 and 1 unfolded).
+func withoutDevRepos(candidates []RefRepo) []RefRepo {
+	var kept []RefRepo
+	for _, r := range candidates {
+		if is_dev_repo(r.Owner, r.Name) {
+			log.Printf("ref_discover: skip dev repo %s/%s (a name the discovery answered)", r.Owner, r.Name)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept
 }
 
 func extractRepoMentions(text string) []RefRepo {
