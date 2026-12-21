@@ -447,16 +447,23 @@ func ref_theorize(parent int64, owner, name, sha, diff string, nfiles int, msg s
 	// and, when there are enough files to need it, groups the heavy ones into
 	// chunks (ref_survey_plan.go). The directory-level pre-survey is gone: it
 	// only existed to shrink the input of the file survey, and cost a call.
-	heavy, light, planned := surveyAndPlan(parent, owner, name, sha, heavy, light, task)
-
-	// step 3: heavy files get full LAYER 1a+1b+2
 	var result string
-	if len(heavy) > SPLIT_CHUNK {
-		log.Printf("ref_theorize: %s/%s %s: %d heavy files -> split (skipped %d light)",
-			owner, name, sha[:12], len(heavy), len(light))
-		result = ref_split_with(parent, owner, name, sha, heavy, task, 0, planned)
-	} else if len(heavy) > 0 {
-		result = ref_theorize_leaf(parent, owner, name, sha, heavy, task)
+	// a commit whose modules' reference files are all what they were at the nearest earlier
+	// stored theory has that theory (theory_carry.go)
+	if carried, ok := theoryCarriedWhole(owner, name, sha, heavy); ok {
+		result = carried
+	} else {
+		var planned [][]string
+		heavy, light, planned = surveyAndPlan(parent, owner, name, sha, heavy, light, task)
+
+		// step 3: heavy files get full LAYER 1a+1b+2
+		if len(heavy) > SPLIT_CHUNK {
+			log.Printf("ref_theorize: %s/%s %s: %d heavy files -> split (skipped %d light)",
+				owner, name, sha[:12], len(heavy), len(light))
+			result = ref_split_with(parent, owner, name, sha, heavy, task, 0, planned)
+		} else if len(heavy) > 0 {
+			result = ref_theorize_leaf(parent, owner, name, sha, heavy, task)
+		}
 	}
 
 	// step 4: light files → kernel appends listing, no child needed
