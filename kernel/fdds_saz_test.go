@@ -423,3 +423,46 @@ func TestFddsSazStartPoolMakesTheStreamOfTheConfig(t *testing.T) {
 		t.Fatalf("a field left in the priming message:\n%s", prime)
 	}
 }
+
+// The pool is made ready by the stream's activity: the first read of the capture's branch is what was
+// there before and starts nothing; a commit that moves it after that — the game's socket up, no hand
+// yet — starts the three conversations, and the same commit read again starts no more.
+func TestFddsSazMainMovingStartsThePool(t *testing.T) {
+	oldPool := fddsSazPool
+	defer func() {
+		fddsSazPool = oldPool
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	var mu sync.Mutex
+	var prompts []string
+	end := make(chan struct{})
+	defer close(end)
+	fddsSazPool = &LiveStream{Name: "t", Role: "live_test4", N: 3, Prime: "prime {name}",
+		ForkFn: func(p string, f []ForkFile) (int64, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			prompts = append(prompts, p)
+			return int64(len(prompts)), nil
+		},
+		WaitFn: func(int64) { <-end }}
+	forks := func() int { mu.Lock(); defer mu.Unlock(); return len(prompts) }
+	waitFor := func(f func() bool) {
+		for i := 0; i < 200 && !f(); i++ {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	fddsSazMain("m1") // what was there before
+	time.Sleep(30 * time.Millisecond)
+	if forks() != 0 {
+		t.Fatalf("started %d on the first read", forks())
+	}
+	fddsSazMain("m2") // the lobby's commit
+	waitFor(func() bool { return forks() == 3 })
+	fddsSazMain("m2")
+	fddsSazMain("m3")
+	time.Sleep(30 * time.Millisecond)
+	if forks() != 3 || prompts[0] != "prime t" {
+		t.Fatalf("started %d: %q", forks(), prompts)
+	}
+}

@@ -75,3 +75,30 @@ func FddsSazStartPool() error {
 	fddsSaz.mu.Unlock()
 	return nil
 }
+
+// fddsSazMain takes the newest commit read of the capture's branch.  The first read is what was
+// there before; one that moves after it is the stream's activity — the game's socket is up, a hand
+// not yet dealt — and the pool is made ready: Ensure starts the conversations missing, so that they
+// are primed with the sample when the first decision comes, not forked by it.
+func fddsSazMain(sha string) {
+	s := &fddsSaz
+	s.mu.Lock()
+	p, moved := fddsSazPool, sha != "" && s.mainSha != "" && sha != s.mainSha
+	if sha != "" {
+		s.mainSha = sha
+	}
+	s.mu.Unlock()
+	if p != nil && moved {
+		p.Ensure()
+	}
+}
+
+// fddsSazStopPool ends the pool: its conversations waiting are told there is no next message.
+func fddsSazStopPool() {
+	fddsSaz.mu.Lock()
+	p := fddsSazPool
+	fddsSaz.mu.Unlock()
+	if p != nil {
+		p.Stop()
+	}
+}

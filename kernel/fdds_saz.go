@@ -147,6 +147,7 @@ type fddsSazState struct {
 	newAt       time.Time                 // when the newest commit was first read
 	reaped      bool                      // the live conversation was ended for the hand being over
 	told        string                    // the newest commit the live conversation was told of: in its prompt, or by FddsSazContinue
+	mainSha     string                    // the capture branch\'s newest commit read: the lobby\'s, with no hand yet
 	rounds      int                       // the messages it was sent after its prompt
 }
 
@@ -197,6 +198,7 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 			refs[f[1]] = f[0]
 		}
 	}
+	fddsSazMain(refs["refs/heads/"+FddsSazBranch]) // the stream is up when the branch moves, hand or none
 	// the hand's ref alone: it moves only with a commit carrying the hand, so the lobby's heartbeats
 	// start and keep no conversation (12/18 08:10-08:36); with no hand dealt yet there is none, and
 	// nothing is read — main is no stand-in: 08:41:42 the hand ref not made yet, main's lobby commits
@@ -219,6 +221,10 @@ func FddsSazWatch(ctx context.Context) {
 	}
 	log.Printf("[fdds_saz] the newest commit of %s (%s) read over SSH every %s; one conversation (%s) on them, its answers due %s after their commit is read",
 		FddsSazRepo, FddsSazBranch, FddsSazEvery, RoleFddsLive, FddsShadowDeadline)
+	if err := FddsSazStartPool(); err != nil {
+		log.Printf("[fdds_saz] %v: no pool, one conversation a hand as before", err)
+	}
+	defer fddsSazStopPool()
 	// no mail from here: the answers are mailed, with their time, by the repository's Action on
 	// each push to {answer_branch} (answer-mail.yml), and this machine no longer sees them — 12/18
 	// 04:3x it mailed "N 个提交到期无答案（超时）" every 5 s, a mailbox of failures, for commits whose
