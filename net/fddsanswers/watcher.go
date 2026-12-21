@@ -5,6 +5,7 @@
 package fddsanswers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/adk/v2/net/ghfast"
 	"google.golang.org/adk/v2/net/mjlayout"
 )
 
@@ -30,7 +32,14 @@ type Watcher struct {
 	Live        func() string  // the window's canvas measured now (PC1); nil or "": the segment's, then Canvas
 	Each        func(a Answer) // each answer as it is read, before the lines are sent (PC1's marker)
 	NoTiming    bool           // no time against the segment commit (PC1: the line at once, no fetch for it)
-	fetches     int            // the fetches made, for the tests
+	// API reads the branch over one kept connection (net/ghfast) in place of git's ls-remote and
+	// fetch, each a process with its own handshakes: a read with nothing new is one conditional
+	// request (304), one with an answer returns it.  12/18 PC1 through SSR: ls-remote 1.75 s and a
+	// fetch 1.75 s against 0.52 s, on a link of 300 ms.  When it fails the step is git's, and
+	// it is tried again after apiPause.
+	API         *ghfast.Client
+	apiOffUntil time.Time
+	fetches     int // the fetches made, for the tests
 	Send        func(subject, body string) error
 	last        string
 	started     bool
@@ -54,6 +63,14 @@ func (w *Watcher) git(a ...string) (string, error) {
 
 // Step reads the branch's newest commit and mails the answers that came since the last.
 func (w *Watcher) Step() error {
+	if w.API != nil && time.Now().After(w.apiOffUntil) {
+		err := w.stepAPI()
+		if err == nil {
+			return nil
+		}
+		w.apiOffUntil = time.Now().Add(apiPause)
+		log.Printf("fddsanswers: the API read failed (%v); git reads for %s", err, apiPause)
+	}
 	if _, err := os.Stat(w.Cache); err != nil {
 		if out, err := exec.Command("git", "init", "-q", "--bare", w.Cache).CombinedOutput(); err != nil {
 			return fmt.Errorf("git init: %v: %s", err, out)
@@ -86,6 +103,55 @@ func (w *Watcher) Step() error {
 	if !w.NoTiming { // the answered segment commits in one fetch, not one fetch an answer
 		w.prefetch(log)
 	}
+	return w.mail(log)
+}
+
+// apiPause is how long git reads in place of a failed API.
+const apiPause = 10 * time.Second
+
+// stepAPI is Step's read over the API: the branch's newest commits, conditional on the last read.
+func (w *Watcher) stepAPI() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const n = 30
+	cs, changed, err := w.API.Commits(ctx, Branch, n)
+	if err != nil {
+		return err
+	}
+	if !changed || len(cs) == 0 {
+		return nil // nothing new, or no answers branch yet
+	}
+	head := cs[0].SHA
+	if !w.started { // what is there when it starts is not mailed
+		w.started, w.last = true, head
+		return nil
+	}
+	if head == w.last {
+		return nil
+	}
+	var fresh []ghfast.Commit // newest first, up to the last one read
+	found := false
+	for _, c := range cs {
+		if c.SHA == w.last {
+			found = true
+			break
+		}
+		fresh = append(fresh, c)
+	}
+	if !found && len(cs) < n { // the branch no longer holds what was read: it was rewritten
+		w.last = head
+		return nil
+	}
+	var b strings.Builder
+	for i := len(fresh) - 1; i >= 0; i-- { // git log --reverse: the oldest first
+		b.WriteString(fresh[i].Time.Format(time.RFC3339) + "\x1f" + fresh[i].Message + "\x1e")
+	}
+	w.last = head
+	return w.mail(b.String())
+}
+
+// mail sends the answers in log (git log's format: time, 0x1f, message, 0x1e each) as one mail.
+func (w *Watcher) mail(log string) error {
 	var lines []string
 	first := ""
 	for _, c := range strings.Split(log, "\x1e") {
@@ -224,6 +290,12 @@ func canvasOf(s string) (string, string, string, bool) {
 
 // commitTime: the segment commit's time, its commit object alone fetched (no tree, no file)
 func (w *Watcher) commitTime(sha string) (time.Time, error) {
+	if w.API != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		ci, err := w.API.CommitInfo(ctx, sha)
+		return ci.Time, err
+	}
 	s, err := w.git("log", "-1", "--format=%cI", sha)
 	if err != nil {
 		if _, err := w.git("fetch", "-q", "--filter=tree:0", "--depth=1", w.Repo, sha); err != nil {
@@ -259,9 +331,20 @@ func Redact(repo string) string {
 // segCanvas: the game window's canvas PC1's sender put in the segment commit's message (canvas=…);
 // the commit was fetched for its time
 func (w *Watcher) segCanvas(sha string) string {
-	subj, err := w.git("log", "-1", "--format=%s", sha)
-	if err != nil {
-		return ""
+	var subj string
+	if w.API != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		ci, err := w.API.CommitInfo(ctx, sha)
+		if err != nil {
+			return ""
+		}
+		subj, _, _ = strings.Cut(ci.Message, "\n")
+	} else {
+		var err error
+		if subj, err = w.git("log", "-1", "--format=%s", sha); err != nil {
+			return ""
+		}
 	}
 	for _, f := range strings.Fields(subj) {
 		if v, ok := strings.CutPrefix(f, "canvas="); ok {
@@ -319,6 +402,9 @@ func stateHand(body string) []string {
 
 // prefetch: the segment commits the answers in log answer, the ones not in the cache, in one fetch
 func (w *Watcher) prefetch(log string) {
+	if w.API != nil { // the API reads a commit's time and message alone, when it is wanted
+		return
+	}
 	var want []string
 	for _, c := range strings.Split(log, "\x1e") {
 		_, msg, ok := strings.Cut(strings.TrimSpace(c), "\x1f")
