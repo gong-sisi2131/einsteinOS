@@ -13,6 +13,7 @@ package kernel
 import (
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ const (
 	// errors, %[5]s the file
 	theoryFixFileFmt = "### %[1]s\nfailing: %[2]s\naxle errors (%[3]s):\n%[4]s\nthe file:\n```lean\n%[5]s\n```\n\n"
 	// how the kernel reads the answer
-	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition.\n"
+	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; a name written «name» is that name.\n"
 	// %[1]d the round, %[2]d declarations, %[3]d files
 	theoryFixWhatFmt = "第 %[1]d 轮，Axle 拒绝了 %[3]d 个文件里的 %[2]d 个声明"
 	theoryFixWhere   = "理论里 Axle 拒绝的 .lean 文件"
@@ -77,6 +78,20 @@ var (
 	theoryFixFilesFn = chunkFilesFor
 )
 
+// leanEscapedIdentRe: an identifier written between « and », which Lean reads as the identifier
+var leanEscapedIdentRe = regexp.MustCompile(`«([^«»\n]+)»`)
+
+// leanUnescapeIdents: the text with every «name» written name — the same identifier to Lean, so
+// a repair that only escapes a name a definition uses changes no definition. 12/21
+// AgentInvocationContext.lean's "| transfer (to : String)" does not parse where Axle runs it
+// ("to" is a keyword there), StepEnd is not defined and seven theorems after it fail; both
+// repairs wrote "| transfer («to» : String)" and checked every proof under it unchanged —
+// 74305e2c left it as the file, 676b7154 as AgentInvocationContext.proposed.lean "so that the
+// kernel does not reject it for a changed definition".
+func leanUnescapeIdents(text string) string {
+	return leanEscapedIdentRe.ReplaceAllString(text, "$1")
+}
+
 // leanSkeleton: the file's lines with each named declaration's proof taken out — the
 // declaration's lines up to its first ":=" kept, whitespace made one — so two files with the
 // same skeleton differ only in those proofs.
@@ -85,7 +100,7 @@ func leanSkeleton(text string, names []string) []string {
 	for _, n := range names {
 		want[n] = true
 	}
-	lines := strings.Split(strings.TrimRight(text, "\n \t"), "\n")
+	lines := strings.Split(strings.TrimRight(leanUnescapeIdents(text), "\n \t"), "\n")
 	var out []string
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimRight(lines[i], " \t")

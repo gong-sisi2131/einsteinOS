@@ -211,3 +211,21 @@ func TestTheRepairsFilesAreReadByTheIdItHasWhenItEnds(t *testing.T) {
 		t.Fatalf("files %v", got)
 	}
 }
+
+// A repair that escapes a name a definition uses, «to» for to, changes no definition. 12/21
+// AgentInvocationContext.lean's "| transfer (to : String)" did not parse in Axle, and both
+// repairs escaped the name.
+func TestARepairThatEscapesANameChangesNoDefinition(t *testing.T) {
+	was := "inductive StepEnd where\n  | final\n  | transfer (to : String)\n\ntheorem transfer_stops (a : String) : (StepEnd.transfer a).stops = true := rfl\n"
+	now := strings.Replace(was, "(to : String)", "(«to» : String)", 1)
+	if why := theoryFixOutside(was, now, TheoremNames(was)); why != "" {
+		t.Fatalf("the escaped name is a changed definition: %s", why)
+	}
+	other := strings.Replace(was, "(to : String)", "(target : String)", 1)
+	if why := theoryFixOutside(was, other, TheoremNames(was)); why == "" {
+		t.Fatal("a renamed parameter is taken as no change")
+	}
+	if !strings.Contains(theoryFixAnswerFact, "«name» is that name") {
+		t.Fatal("the repair is not told an escaped name is the name")
+	}
+}
