@@ -10,7 +10,8 @@
 // <capture>/seg*.saz in order (the newest capture when none is named), follows
 // the hand (nnmj.Hand) and prints one line: the capture, the segments and events read, this player's
 // seat, the decision pending and what it follows (seq, drawn, offer), the hand, the last discards on
-// the table, an answer made at once (nnmj.Greedy) and whether the hand is settled.
+// the table, a hint (nnmj.Greedy) the conversation may take or leave and this program never pushes,
+// and whether the hand is settled.
 package main
 
 import (
@@ -34,8 +35,7 @@ import (
 func main() {
 	capture := flag.String("capture", "", "the capture's directory in the repository (default: the newest)")
 	events := flag.Bool("events", false, "print each event's line before the state")
-	answer := flag.Bool("answer", true, "push the greedy answer of a pending decision to the answers branch (a repository URL only)")
-	choice := flag.String("choice", "", "push this choice (a tile, pong or pass) for the pending decision instead of the greedy one")
+	choice := flag.String("choice", "", "push this choice (a tile, pong or pass) for the pending decision (a repository URL only)")
 	deadline := flag.Duration("deadline", 10*time.Second, "an answer is pushed only while its commit is younger than this (LIFESPAN)")
 	watch := flag.Duration("watch", 0, "read the newest commit every second for this long, writing a line for each decision as it comes (no answer is pushed)")
 	flag.Parse()
@@ -47,7 +47,7 @@ func main() {
 		fmt.Println(Watch(os.Stdout, flag.Arg(0), *capture, *watch, *deadline, time.Second))
 		return
 	}
-	line, evs, err := Once(flag.Arg(0), *capture, *choice, *answer, *deadline)
+	line, evs, err := Once(flag.Arg(0), *capture, *choice, *deadline)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fddsgame:", err)
 		os.Exit(1)
@@ -60,9 +60,9 @@ func main() {
 	fmt.Println(line)
 }
 
-// Once reads the repository at its newest commit and answers its pending decision: the state line
-// (sha=… age=… … answered=…) and the events.
-func Once(arg, capture, choice string, answer bool, deadline time.Duration) (string, []nnmj.Event, error) {
+// Once reads the repository at its newest commit and, given a choice, answers its pending decision
+// with it: the state line (sha=… age=… …, and answered=… with a choice) and the events.
+func Once(arg, capture, choice string, deadline time.Duration) (string, []nnmj.Event, error) {
 	repo, head, err := Checkout(arg)
 	if err != nil {
 		return "", nil, err
@@ -82,7 +82,7 @@ func Once(arg, capture, choice string, answer bool, deadline time.Duration) (str
 	line, evs := State(capture, segs, recs)
 	age := time.Since(commitTime(repo))
 	line = fmt.Sprintf("sha=%s age=%.1fs %s", head, age.Seconds(), line)
-	if arg == repo || (choice == "" && !answer) {
+	if arg == repo || choice == "" {
 		return line, evs, nil
 	}
 	return line + " answered=" + Respond(repo, line, choice, age, deadline), evs, nil
@@ -102,9 +102,6 @@ func Respond(repo, line, choice string, age, deadline time.Duration) string {
 	if age > deadline {
 		return fmt.Sprintf("- expired %.1fs", age.Seconds())
 	}
-	if choice == "" {
-		return "- no choice"
-	}
 	return Choose(repo, line, choice)
 }
 
@@ -119,7 +116,7 @@ func Watch(w io.Writer, arg, capture string, d, deadline, every time.Duration) s
 	reads, seen, expired, failed := 0, 0, 0, 0
 	last := ""
 	for time.Now().Before(end) {
-		line, _, err := Once(arg, capture, "", false, deadline)
+		line, _, err := Once(arg, capture, "", deadline)
 		reads++
 		switch {
 		case err != nil:

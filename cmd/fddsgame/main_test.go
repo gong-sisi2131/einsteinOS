@@ -202,9 +202,9 @@ func TestTheRepositorysURLIsReadAtItsNewestCommit(t *testing.T) {
 	}
 }
 
-// fddsgame's run on the repository's URL answers a pending decision at once: "<sha> <greedy>" on
-// the answers branch, made in its own checkout (no second clone), the branch's commits before kept.
-func TestAPendingDecisionIsAnsweredInTheSameRun(t *testing.T) {
+// fddsgame's run on the repository's URL with a -choice answers a pending decision at once: "<sha> <choice>"
+// on the answers branch, made in its own checkout (no second clone), the branch's commits before kept.
+func TestAPendingDecisionIsAnsweredByAChoiceInTheSameRun(t *testing.T) {
 	git := func(dir string, a ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
@@ -265,19 +265,20 @@ func TestAPendingDecisionIsAnsweredInTheSameRun(t *testing.T) {
 		}
 	}
 	defer func() { beforePush = func() {} }()
-	got := Answer(dir, line)
-	want := field(line, "sha") + " " + field(line, "greedy")
-	if got != "pushed "+field(line, "greedy") {
+	g := field(line, "greedy") // a tile of the hand, chosen here as the conversation would
+	got := Choose(dir, line, g)
+	want := field(line, "sha") + " " + g
+	if got != "pushed "+g {
 		t.Fatalf("answered: %q", got)
 	}
 	log := git(origin, "log", "--format=%s", "answers")
 	if !strings.HasPrefix(log, want+"\n0000000aaaa pass\n") || !strings.HasSuffix(log, "answers") {
 		t.Fatalf("answers branch: %q, want %q on the branch as it was", log, want)
 	}
-	if again := Answer(dir, line); again != "already "+field(line, "greedy") || git(origin, "rev-list", "--count", "answers") != "3" {
+	if again := Choose(dir, line, g); again != "already "+g || git(origin, "rev-list", "--count", "answers") != "3" {
 		t.Fatalf("answered again: %q, %s commits", again, git(origin, "rev-list", "--count", "answers"))
 	}
-	if Answer(dir, strings.Replace(line, "greedy="+field(line, "greedy"), "greedy=-", 1)) != "-" {
+	if Choose(dir, strings.Replace(line, "pending=discard", "pending=none", 1), g) != "- nothing pending" {
 		t.Fatalf("answered with nothing pending")
 	}
 }
@@ -408,7 +409,7 @@ func pendingRepo(t *testing.T, backdate string) (url, work string, rest []string
 		git(work, "add", ".")
 		git(work, "commit", "-q", "-m", "seg")
 		git(work, "push", "-q", "origin", "HEAD:main")
-		l, _, err := Once(url, "", "", false, time.Hour)
+		l, _, err := Once(url, "", "", time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +427,7 @@ func pendingRepo(t *testing.T, backdate string) (url, work string, rest []string
 // hint reads the repository as it is and gives the hand's greedy= tile, a tile of the hand to choose
 func hint(t *testing.T, url string) string {
 	t.Helper()
-	l, _, err := Once(url, "", "", false, time.Hour)
+	l, _, err := Once(url, "", "", time.Hour)
 	if err != nil || field(l, "greedy") == "-" {
 		t.Fatalf("no tile to choose: %v %s", err, l)
 	}
@@ -437,22 +438,22 @@ func hint(t *testing.T, url string) string {
 // younger is, by the choice given.
 func TestADecisionOlderThanTheDeadlineIsNotAnswered(t *testing.T) {
 	url, _, _ := pendingRepo(t, "2026-12-18T07:00:00Z") // committed long before now
-	if l, _, err := Once(url, "", hint(t, url), true, 10*time.Second); err != nil || !strings.Contains(l, "answered=- expired") {
+	if l, _, err := Once(url, "", hint(t, url), 10*time.Second); err != nil || !strings.Contains(l, "answered=- expired") {
 		t.Fatalf("an old decision: %v %s", err, l)
 	}
 	url, _, _ = pendingRepo(t, "")
 	g := hint(t, url)
-	if l, _, err := Once(url, "", g, true, 10*time.Second); err != nil || !strings.Contains(l, "answered=pushed "+g) {
+	if l, _, err := Once(url, "", g, 10*time.Second); err != nil || !strings.Contains(l, "answered=pushed "+g) {
 		t.Fatalf("a young decision: %v %s", err, l)
 	}
 }
 
-// A run with no -choice pushes nothing, whatever greedy= says: the answers branch is as it was
-// (12/21 nine answers on it, every one nnmj.Greedy's).
+// A run with no -choice pushes nothing, whatever greedy= says: the line has no answered= and the
+// answers branch is as it was (12/21 nine answers on it, every one nnmj.Greedy's).
 func TestARunWithNoChoicePushesNothing(t *testing.T) {
 	url, _, _ := pendingRepo(t, "")
-	l, _, err := Once(url, "", "", true, time.Hour)
-	if err != nil || !strings.Contains(l, "answered=- no choice") {
+	l, _, err := Once(url, "", "", time.Hour)
+	if err != nil || strings.Contains(l, "answered=") || field(l, "greedy") == "-" {
 		t.Fatalf("no choice: %v %s", err, l)
 	}
 	if c, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "rev-list", "--count", "answers").Output(); strings.TrimSpace(string(c)) != "1" {
@@ -500,7 +501,7 @@ func TestWatchSeesTheDecisionsAsTheyComeAndPushesNone(t *testing.T) {
 func TestOneChoiceADecisionAcrossCommits(t *testing.T) {
 	url, work, _ := pendingRepo(t, "")
 	g := hint(t, url)
-	l1, _, err := Once(url, "", g, true, time.Hour)
+	l1, _, err := Once(url, "", g, time.Hour)
 	if err != nil || !strings.Contains(l1, "answered=pushed "+g) {
 		t.Fatalf("first: %v %s", err, l1)
 	}
@@ -512,7 +513,7 @@ func TestOneChoiceADecisionAcrossCommits(t *testing.T) {
 	// a commit that changes nothing of the decision: the same segments, a new commit
 	git("commit", "-q", "--allow-empty", "-m", "seg")
 	git("push", "-q", "origin", "HEAD:main")
-	l2, _, err := Once(url, "", g, true, time.Hour)
+	l2, _, err := Once(url, "", g, time.Hour)
 	if err != nil || field(l2, "sha") == field(l1, "sha") || !strings.Contains(l2, "answered=already "+g) {
 		t.Fatalf("the same decision, a new commit: %v %s", err, l2)
 	}
@@ -523,16 +524,16 @@ func TestOneChoiceADecisionAcrossCommits(t *testing.T) {
 // again by -choice).
 func TestAChoiceIsPushedOnceAndAnotherChoiceOnce(t *testing.T) {
 	url, _, _ := pendingRepo(t, "")
-	l, _, _ := Once(url, "", "", false, time.Hour)
+	l, _, _ := Once(url, "", "", time.Hour)
 	g := field(l, "greedy")
-	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=pushed "+g) {
+	if c, _, _ := Once(url, "", g, time.Hour); !strings.Contains(c, "answered=pushed "+g) {
 		t.Fatalf("a choice: %s", c)
 	}
 	body, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%b", "answers").Output()
 	if !strings.Contains(string(body), "建议 打 "+FullName(g)) || !strings.Contains(string(body), "\nstate pending=discard drawn=") || !strings.Contains(string(body), " hand=[") {
 		t.Fatalf("the answer's advice: %q", body)
 	}
-	if c, _, _ := Once(url, "", g, false, time.Hour); !strings.Contains(c, "answered=already "+g) {
+	if c, _, _ := Once(url, "", g, time.Hour); !strings.Contains(c, "answered=already "+g) {
 		t.Fatalf("the choice again: %s", c)
 	}
 	other := ""
@@ -542,10 +543,10 @@ func TestAChoiceIsPushedOnceAndAnotherChoiceOnce(t *testing.T) {
 			break
 		}
 	}
-	if c, _, _ := Once(url, "", other, false, time.Hour); !strings.Contains(c, "answered=pushed "+other) {
+	if c, _, _ := Once(url, "", other, time.Hour); !strings.Contains(c, "answered=pushed "+other) {
 		t.Fatalf("another choice: %s", c)
 	}
-	if c, _, _ := Once(url, "", other, false, time.Hour); !strings.Contains(c, "answered=already "+other) {
+	if c, _, _ := Once(url, "", other, time.Hour); !strings.Contains(c, "answered=already "+other) {
 		t.Fatalf("the other choice again: %s", c)
 	}
 }

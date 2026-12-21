@@ -18,20 +18,6 @@ func field(line, name string) string {
 	return ""
 }
 
-// Answer puts the greedy answer of the state line for its commit on the answers branch at once —
-// "<sha> <greedy>", a commit made with commit-tree in the checkout fddsgame already holds, pushed to
-// the origin — so a decision is answered in the same tool call that reads it: 12/18 05:53:31-55
-// c0b49e2b read greedy=9m at its second call and pushed it at its third, after 6-8 s of thinking
-// and a second clone of the repository.  It says what it did: "<choice> pushed", or "-" when
-// nothing is pending, "already" when the branch holds an answer for that commit.
-func Answer(dir, line string) string {
-	sha, greedy := field(line, "sha"), field(line, "greedy")
-	if sha == "" || sha == "-" || greedy == "" || greedy == "-" || field(line, "settled") == "true" {
-		return "-"
-	}
-	return answerPush(dir, sha+" "+greedy+"\n\n"+decisionKey(line)+"\n"+Advice(line, greedy)+"\n"+stateOf(line)) + " " + greedy
-}
-
 // decisionKey: the decision a commit's state is pending — capture, seq and kind — written in the
 // answer's message body, so that a decision still pending in the next commits (other players'
 // frames come between) is answered greedily once: 12/18 07:41:46-07:42:04 four commits with the
@@ -69,14 +55,7 @@ func answerOnce(dir, msg string) string {
 		parent, _ = git("rev-parse", "refs/remotes/origin/"+answerBranch)
 		tree, _ = git("rev-parse", parent+"^{tree}")
 	}
-	if parent != "" { // one answer a commit, one greedy answer a decision
-		sha := strings.Fields(msg)[0]
-		_, key, _ := strings.Cut(msg, "\n\n")
-		key, _, _ = strings.Cut(key, "\n")
-		greedy := len(strings.Fields(key)) != 5 // a choice is judged by its decision and choice below
-		if log, _ := git("log", "--format=%s", "-500", parent); greedy && answered(log, sha) {
-			return "already"
-		}
+	if parent != "" { // one answer a decision and choice
 		if _, key, ok := strings.Cut(msg, "\n\n"); ok {
 			key, _, _ = strings.Cut(key, "\n") // the decision line; the advice follows it
 			log, _ := git("log", "--format=%s%x1f%b%x1e", "-500", parent)
@@ -103,18 +82,8 @@ func answerOnce(dir, msg string) string {
 	return "pushed"
 }
 
-// answered: whether the answers branch's log holds an answer for sha
-func answered(log, sha string) bool {
-	for _, l := range strings.Split(log, "\n") {
-		if f := strings.Fields(l); len(f) > 1 && (strings.HasPrefix(f[0], sha) || strings.HasPrefix(sha, f[0]) && len(f[0]) >= 7) {
-			return true
-		}
-	}
-	return false
-}
-
 // Choose puts the conversation's own choice for the state line's commit on the answers branch, by
-// the same commit-tree and push as the greedy answer — so the conversation neither clones the
+// commit-tree and push in the checkout fddsgame already holds — so the conversation neither clones the
 // repository nor makes the branch itself: 12/18 06:29 88beca71 cloned main, made answers from it
 // with checkout -b, was refused and rebased main's segments onto answers, and the branch carried
 // thousands of them.  A commit with no decision pending is not answered ("- nothing pending"):
