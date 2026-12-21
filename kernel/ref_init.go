@@ -781,6 +781,19 @@ func theorem_get(repo, sha string) string {
 // return, in place. Used when the kernel patches a spec proof after Axle has
 // verified the replacement; appending a new entry instead would skew
 // theorem_count() and the ref_bind bookkeeping that reads it.
+// theorem_last_sha: the commit of the repo's last stored theory ("" when none)
+func theorem_last_sha(repo string) string {
+	theorem_mu.Lock()
+	defer theorem_mu.Unlock()
+	sha := ""
+	for i := 0; i < nr_theorems; i++ {
+		if theorem_table[i].repo == repo {
+			sha = theorem_table[i].sha
+		}
+	}
+	return sha
+}
+
 func theorem_replace_last(repo, theory string) bool {
 	theorem_mu.Lock()
 	defer theorem_mu.Unlock()

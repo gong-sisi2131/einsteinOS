@@ -179,6 +179,14 @@ func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) 
 		if patched != theory {
 			theory = patched
 			theorem_replace_last(repo, theory)
+			// the repaired files are the commit's theory on einsteinOS/theory too: a later
+			// commit carries its modules from there (theory_carry.go), and would carry the
+			// failing proof again and repair it again
+			if sha := theorem_last_sha(repo); sha != "" {
+				if owner, name, ok := strings.Cut(repo, "/"); ok {
+					storeComposedTheoryFn(owner, name, sha, sha, theory)
+				}
+			}
 			if serr := dev_store_theory(theory, repo, branch); serr != nil {
 				log.Printf("dev_proof_preflight: %v", serr)
 			}

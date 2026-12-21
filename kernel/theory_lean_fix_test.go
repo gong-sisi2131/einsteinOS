@@ -154,3 +154,33 @@ func TestARepairOfAProofTheErrorWasNotPutToIsTaken(t *testing.T) {
 		t.Fatalf("a repair touching another theorem's proof is refused: %v", err)
 	}
 }
+
+// The repaired theory is stored as the commit's theory: a later commit carries its modules
+// from the store (theory_carry.go). 12/21 the fix of objA_plain reached only the dev branch's
+// .einsteinOS/theory.md, and commit 9's carry of commit 8's stored theory would hold the failing
+// proof again.
+func TestTheRepairedTheoryIsStoredForTheCommit(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	oldS := storeComposedTheoryFn
+	var shas, theories []string
+	storeComposedTheoryFn = func(owner, name, sha, prevSHA, theory string) {
+		shas = append(shas, owner+"/"+name+"@"+sha)
+		theories = append(theories, theory)
+	}
+	defer func() { storeComposedTheoryFn = oldS }()
+	theorem_store("gong-sisi2131/einsteinOS", carryNext, schemaValidationSection, 0)
+	fixed := strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all", 1)
+	withFixRunner(t, func(string) map[string]string { return map[string]string{"SchemaValidation.lean": fixed} })
+	if _, err := theoryLeanPreflight(1, "gong-sisi2131/einsteinOS", "b", schemaValidationSection, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(shas) != 1 || shas[0] != "gong-sisi2131/einsteinOS@"+carryNext || !strings.Contains(theories[0], "· simp_all") {
+		t.Fatalf("stored %v", shas)
+	}
+}
