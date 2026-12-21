@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/adk/v2/cmd/internal/console"
 	"google.golang.org/adk/v2/net/ghfast"
 )
 
@@ -51,12 +52,24 @@ func main() {
 	if *proxy == "" && *gitRepo != "" {
 		*proxy = ghfast.GitProxy(*gitRepo)
 	}
+	console.DisableQuickEdit()
+	// the line goes to the file at once and to the console from another goroutine: a console that
+	// waits (a selection in its window, a full buffer) must not hold a push
+	screen := make(chan string, 512)
+	go func() {
+		for line := range screen {
+			fmt.Println(line)
+		}
+	}()
 	say := func(s string) {
 		line := time.Now().Format("15:04:05.000") + " " + s
-		fmt.Println(line)
 		if f, err := os.OpenFile(*logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			f.WriteString(line + "\n")
 			f.Close()
+		}
+		select {
+		case screen <- line:
+		default:
 		}
 	}
 	r, err := ghfast.NewRelay(*repo, ghfast.Options{Proxy: *proxy, RelayTrace: func(op string, first, total time.Duration, st int) {
@@ -79,19 +92,33 @@ func main() {
 	say(fmt.Sprintf("fddsrelay: %s/%s via %s; git is to push to %s", r.Owner, r.Repo, px, r.URL("http://"+ln.Addr().String())))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if d, err := r.Warm(ctx); err != nil {
-		say("fddsrelay: GitHub not reached yet (" + strings.TrimSpace(err.Error()) + "); the first push will open the connection")
-	} else {
-		say(fmt.Sprintf("fddsrelay: the connection to GitHub is open (%.1f s)", d.Seconds()))
-	}
-	if *keep > 0 {
-		go r.Keepalive(ctx, *keep)
-	}
-	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
-	go func() { <-ctx.Done(); srv.Close() }()
-	if err := srv.Serve(ln); err != nil && ctx.Err() == nil {
-		log.Fatalf("fddsrelay: %v", err)
-	}
+	srv := start(ctx, r, ln, *keep, say)
+	<-ctx.Done()
+	srv.Close()
 	n, f := r.Stats()
 	say(fmt.Sprintf("fddsrelay: %d requests forwarded, %d failed", n, f))
+}
+
+// start serves r on ln at once and opens the connection to GitHub after, so that /healthz answers
+// while the first connection is being made (12/21 PC1: the sender asked it during the 15 s
+// the connection took, got nothing, and pushed to origin); the connection is then kept open every
+// keepalive.  It returns the server.
+func start(ctx context.Context, r *ghfast.Relay, ln net.Listener, keepalive time.Duration, say func(string)) *http.Server {
+	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && ctx.Err() == nil && err != http.ErrServerClosed {
+			log.Fatalf("fddsrelay: %v", err)
+		}
+	}()
+	go func() {
+		if d, err := r.Warm(ctx); err != nil {
+			say("fddsrelay: GitHub not reached yet (" + strings.TrimSpace(err.Error()) + "); the first push will open the connection")
+		} else {
+			say(fmt.Sprintf("fddsrelay: the connection to GitHub is open (%.1f s)", d.Seconds()))
+		}
+		if keepalive > 0 {
+			r.Keepalive(ctx, keepalive)
+		}
+	}()
+	return srv
 }
