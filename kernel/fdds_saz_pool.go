@@ -102,3 +102,21 @@ func fddsSazStopPool() {
 		p.Stop()
 	}
 }
+
+// fddsSazStatusLine is the state of fdds_saz in one line, written every ten reads: the newest commits
+// of the hand's ref and of the capture's branch, the last ls-remote's time and the longest since the
+// last line, the answers in time, late and refused, the commits past their deadline with none, and
+// the pool's — so that a run's log has the clock of every stage of it on the machine.
+func fddsSazStatusLine() string {
+	s := &fddsSaz
+	s.mu.Lock()
+	p := fddsSazPool
+	line := fmt.Sprintf("[fdds_saz] status: hand-ref %s main %s; %d reads, %d failed, last %.2fs, longest %.2fs; answers %d in time, %d late, %d refused, %d with none",
+		short7(s.head), short7(s.mainSha), s.reads, s.fails, s.readLast.Seconds(), s.readMax.Seconds(), s.inTime, s.late, s.refused, s.missed)
+	s.readMax = 0
+	s.mu.Unlock()
+	if p != nil {
+		line += "; " + p.Stat()
+	}
+	return line
+}

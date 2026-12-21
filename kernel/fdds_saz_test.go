@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -506,5 +508,44 @@ func TestFddsSazACommitIsDispatchedToThePoolNotForked(t *testing.T) {
 	fddsSaz.mu.Unlock()
 	if live {
 		t.Fatalf("the one conversation of old was marked running")
+	}
+}
+
+// A run's log says every commit read, with its spacing, and a status line with the last and the
+// longest ls-remote and the pool's state.
+func TestFddsSazLogsTheCommitsReadAndItsStatus(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	oldNow, oldPool := fddsSazNow, fddsSazPool
+	defer func() {
+		fddsSazNow, fddsSazPool = oldNow, oldPool
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	fddsSazPool = &LiveStream{Name: "t", Role: "live_test7", N: 0} // none to start: Ensure forks nothing here
+	now := time.Unix(1000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSazSaw("aaaaaaa1111")
+	fddsSazSaw("bbbbbbb2222")
+	now = now.Add(2500 * time.Millisecond)
+	fddsSazSaw("ccccccc3333")
+	fddsSaz.mu.Lock()
+	fddsSaz.readLast, fddsSaz.readMax, fddsSaz.reads = 400*time.Millisecond, 1800*time.Millisecond, 12
+	fddsSaz.mu.Unlock()
+	line := fddsSazStatusLine()
+	out := buf.String()
+	for _, want := range []string{"commit bbbbbbb read (prev aaaaaaa, 0.0s after it)", "commit ccccccc read (prev bbbbbbb, 2.5s after it)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the log lacks %q:\n%s", want, out)
+		}
+	}
+	for _, want := range []string{"hand-ref ccccccc", "12 reads", "last 0.40s, longest 1.80s", "live t: 0 of 0 conversations"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("the status lacks %q: %s", want, line)
+		}
+	}
+	if fddsSaz.readMax != 0 {
+		t.Fatalf("the longest read not reset by the status line")
 	}
 }

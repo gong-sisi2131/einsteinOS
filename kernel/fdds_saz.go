@@ -148,6 +148,8 @@ type fddsSazState struct {
 	reaped      bool                      // the live conversation was ended for the hand being over
 	told        string                    // the newest commit the live conversation was told of: in its prompt, or by FddsSazContinue
 	mainSha     string                    // the capture branch\'s newest commit read: the lobby\'s, with no hand yet
+	readLast    time.Duration             // the last ls-remote\'s time
+	readMax     time.Duration             // the longest since the last status line
 	rounds      int                       // the messages it was sent after its prompt
 }
 
@@ -229,11 +231,17 @@ func FddsSazWatch(ctx context.Context) {
 	// each push to {answer_branch} (answer-mail.yml), and this machine no longer sees them — 12/18
 	// 04:3x it mailed "N 个提交到期无答案（超时）" every 5 s, a mailbox of failures, for commits whose
 	// answers it was never to see
-	for {
+	for tick := 1; ; tick++ {
+		t0 := time.Now()
 		h, err := fddsSazLsRemoteFn(ctx)
+		took := time.Since(t0)
 		s := &fddsSaz
 		s.mu.Lock()
 		s.reads++
+		s.readLast = took
+		if took > s.readMax {
+			s.readMax = took
+		}
 		if err != nil {
 			s.fails++
 			if e := err.Error(); e != s.lastErr {
@@ -249,6 +257,9 @@ func FddsSazWatch(ctx context.Context) {
 		}
 		fddsSazSweep()
 		fddsSazReap()
+		if tick%10 == 0 {
+			log.Print(fddsSazStatusLine())
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -273,8 +284,13 @@ func fddsSazSaw(h string) {
 	if h == s.head {
 		return
 	}
+	gap := time.Duration(0)
+	if !s.newAt.IsZero() {
+		gap = fddsSazNow().Sub(s.newAt)
+	}
 	s.prev, s.head = s.head, h
 	s.newAt = fddsSazNow()
+	log.Printf("[fdds_saz] commit %s read (prev %s, %.1fs after it)", short7(h), short7(s.prev), gap.Seconds())
 	if _, ok := s.seenAt[h]; !ok {
 		s.seenAt[h] = fddsSazNow()
 		s.order = append(s.order, h)
