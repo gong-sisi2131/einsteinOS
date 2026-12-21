@@ -1,0 +1,28 @@
+# decision 1 of 7
+capture=1215_game segments=59 events=14 deal=1 seat=1 pending=discard seq=3 drawn=8s offer=- hand=[1m 1p 2p 5p 6m 8s 9m 9p 9s C E F P W] seen=[0:S] greedy=W settled=false
+played: 12:33:55.164    我出 5p
+
+# decision 2 of 7
+capture=1215_game segments=71 events=24 deal=1 seat=1 pending=discard seq=11 drawn=2p offer=- hand=[1m 1p 2p 2p 6m 8s 9m 9p 9s C E F P W] seen=[0:S 1:5p 2:7s 3:W 0:N] greedy=W settled=false
+played: 12:34:00.388    我出 1p
+
+# decision 3 of 7
+capture=1215_game segments=87 events=34 deal=1 seat=1 pending=discard seq=19 drawn=1m offer=- hand=[1m 1m 2p 2p 6m 8s 9m 9p 9s C E F P W] seen=[1:5p 2:7s 3:W 0:N 1:1p 2:5s 3:N 0:2m] greedy=W settled=false
+played: 12:34:09.606    我出 8s
+
+# decision 4 of 7
+capture=1215_game segments=100 events=44 deal=1 seat=1 pending=discard seq=27 drawn=5p offer=- hand=[1m 1m 2p 2p 5p 6m 9m 9p 9s C E F P W] seen=[1:1p 2:5s 3:N 0:2m 1:8s 2:7s 3:7s 0:8s] greedy=W settled=false
+played: 12:34:16.078    我出 9m
+
+# decision 5 of 7
+capture=1215_game segments=114 events=55 deal=1 seat=1 pending=discard seq=35 drawn=6s offer=- hand=[1m 1m 2p 2p 5p 6m 6s 9p 9s C E F P W] seen=[1:8s 2:7s 3:7s 0:8s 1:9m 2:1s 3:S 0:9p] greedy=W settled=false
+played: 12:34:22.619    我出 6m
+
+# decision 6 of 7
+capture=1215_game segments=123 events=62 deal=1 seat=1 pending=claim seq=38 drawn=- offer=1m hand=[1m 1m 2p 2p 5p 6s 9p 9s C E F P W] seen=[3:7s 0:8s 1:9m 2:1s 3:S 0:9p 1:6m 3:1m] greedy=pong settled=false
+played: 12:34:29.546    我选 pong
+
+# decision 7 of 7
+capture=1215_game segments=125 events=64 deal=1 seat=1 pending=discard seq=39 drawn=- offer=- hand=[2p 2p 5p 6s 9p 9s C E F P W] seen=[3:7s 0:8s 1:9m 2:1s 3:S 0:9p 1:6m 3:1m] greedy=W settled=false
+played: 12:34:31.191    我出 9s
+

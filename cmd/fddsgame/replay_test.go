@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -46,5 +47,29 @@ func TestReplayOf1215IsTheSevenDecisionsWithTheirMoves(t *testing.T) {
 	}
 	if got := strings.Count(FormatReplay(ds), "# decision "); got != 7 {
 		t.Fatalf("the text has %d decisions", got)
+	}
+}
+
+// The sample given to the conversations before a game, testdata/1215_decisions.txt, is what -replay
+// writes of 1215's game, as the decoder is now: it is the decoder's, and a change to the state line
+// that is not followed by a new sample fails here.  UPDATE_GOLDEN=1 writes it.
+func TestTheSampleIsWhatReplayWritesOf1215(t *testing.T) {
+	recs, err := ReadTap(tap1215)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := FormatReplay(Replay("1215_game", recs))
+	const golden = "testdata/1215_decisions.txt"
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != got {
+		t.Fatalf("%s is not what -replay writes now (UPDATE_GOLDEN=1 go test ./cmd/fddsgame -run TheSample):\n--- file\n%s\n--- replay\n%s", golden, want, got)
 	}
 }
