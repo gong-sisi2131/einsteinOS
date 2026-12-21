@@ -469,8 +469,7 @@ func dev_proof_preflight(pid int64, repo, branch, theory string) (string, error)
 			log.Printf("dev_proof_preflight: %s kernel has no Axle verifier — the theory's .lean files stay UNVERIFIED", repo)
 			return theory, nil
 		}
-		checkTheoryLean(repo, theory)
-		return theory, nil
+		return theoryLeanPreflight(pid, repo, branch, theory, maxRepair)
 	}
 	if !AxleAvailable() {
 		log.Printf("dev_proof_preflight: %s kernel has no Axle verifier — proofs stay UNVERIFIED", repo)

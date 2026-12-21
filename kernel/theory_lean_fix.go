@@ -1,0 +1,187 @@
+package kernel
+
+// theory_lean_fix.go — a theory .lean file the kernel's check rejects is repaired before any
+// unit runs, as dev_proof_preflight (51945f22) repairs a marked proof: a proof_fix conversation
+// is given the failing declarations with Axle's errors and the file, and the kernel takes what
+// it answers only after checking the file whole through Axle itself and finding every line
+// outside the failing declarations' proofs as it was — their statements included, and every
+// definition the statements stand on. The budget spent, the pipeline stops naming them.
+// 12/21 SchemaValidation.lean's objA_plain failed in Axle, and the fix was made by unit
+// u47cf55cfbe's reviews in the dev branch's .einsteinOS/theory.md (01:40-03:45), which turned
+// the unit's PASS into a FAIL and started a fix attempt for it.
+
+import (
+	"fmt"
+	"log"
+	"strings"
+)
+
+const (
+	// %[1]s the file, %[2]s its failing declarations, %[3]s the environment, %[4]s Axle's
+	// errors, %[5]s the file
+	theoryFixFileFmt = "### %[1]s\nfailing: %[2]s\naxle errors (%[3]s):\n%[4]s\nthe file:\n```lean\n%[5]s\n```\n\n"
+	// how the kernel reads the answer
+	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the failing declarations' proofs is the file's above, unchanged.\n"
+	// %[1]d the round, %[2]d declarations, %[3]d files
+	theoryFixWhatFmt = "第 %[1]d 轮，Axle 拒绝了 %[3]d 个文件里的 %[2]d 个声明"
+	theoryFixWhere   = "理论里 Axle 拒绝的 .lean 文件"
+	// %[1]s repo, %[2]s file, %[3]d round, %[4]s why
+	theoryFixRejectedLogFmt = "dev_repair_proofs: %[1]s %[2]s from round %[3]d not taken: %[4]s"
+	theoryFixPatchedLogFmt  = "dev_repair_proofs: %[1]s %[2]s from round %[3]d taken into the theory (the kernel checked it whole through Axle; nothing outside the proofs of %[4]s changed)"
+	theoryFixNoFileWhy      = "no file of that name was left at /mnt/user-data/outputs"
+	// %[1]s the line where the two differ first: was, now
+	theoryFixOutsideWhyFmt = "a line outside the proofs of %[1]s changed: %[2]q became %[3]q"
+	theoryFixStillWhyFmt   = "it does not check whole through Axle: %[1]s"
+	// %[1]s repo, %[2]d rounds, %[3]s the failing declarations by file
+	theoryLeanBlockedFmt = "dev_from_theorems: proof gate BLOCKED for %[1]s after %[2]d repair rounds — the theory's .lean files do not check in Lean: %[3]s"
+)
+
+// theoryFileFixRunner runs one proof_fix conversation to its end and gives the files it left in
+// /mnt/user-data/outputs, by name. A var so tests can stand in for the conversation.
+var theoryFileFixRunner = func(pid int64, repo, role string, attempt int, prompt string) map[string]string {
+	child, err := ForkWithRole(prompt, ".", role)
+	if err != nil {
+		log.Printf("dev_repair_proofs: proof_fix child failed: %v", err)
+		return nil
+	}
+	var convID string
+	if m := getMeta(child); m != nil && m.ConvID != "" {
+		convID = m.ConvID
+		RegisterConv(pid, convID, repo, role, attempt)
+	}
+	Wait(child)
+	if convID == "" {
+		return nil
+	}
+	ConvDone(convID, "done")
+	out := map[string]string{}
+	for _, f := range chunkFilesFor(convID) {
+		out[f.Name] = string(f.Content)
+	}
+	return out
+}
+
+// leanSkeleton: the file's lines with each named declaration's proof taken out — the
+// declaration's lines up to its first ":=" kept, whitespace made one — so two files with the
+// same skeleton differ only in those proofs.
+func leanSkeleton(text string, names []string) []string {
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	lines := strings.Split(strings.TrimRight(text, "\n \t"), "\n")
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		l := strings.TrimRight(lines[i], " \t")
+		m := leanDeclStartRe.FindStringSubmatch(l)
+		if m == nil || !want[m[1]] {
+			out = append(out, l)
+			continue
+		}
+		j := i + 1
+		for j < len(lines) && (strings.TrimSpace(lines[j]) == "" || lines[j][0] == ' ' || lines[j][0] == '\t') {
+			j++
+		}
+		decl := strings.Join(lines[i:j], "\n")
+		if k := strings.Index(decl, ":="); k >= 0 {
+			decl = decl[:k]
+		}
+		out = append(out, "<"+m[1]+": "+strings.Join(strings.Fields(decl), " ")+">")
+		// the blank lines a declaration ends with are not its proof
+		for j > i+1 && strings.TrimSpace(lines[j-1]) == "" {
+			j--
+		}
+		i = j - 1
+	}
+	return out
+}
+
+// theoryFixOutside: why the answer changes more than the proofs of the failing declarations
+// ("" when it does not).
+func theoryFixOutside(was, now string, failing []string) string {
+	a, b := leanSkeleton(was, failing), leanSkeleton(now, failing)
+	for i := 0; i < len(a) || i < len(b); i++ {
+		var x, y string
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			return fmt.Sprintf(theoryFixOutsideWhyFmt, strings.Join(failing, ", "), proofTrunc(x, 160), proofTrunc(y, 160))
+		}
+	}
+	return ""
+}
+
+// dev_repair_theory_files: one round of repair of the failing files; it gives the theory with
+// every answer the kernel took.
+func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLeanCheck, attempt int) string {
+	secs := map[string]string{}
+	for _, s := range theoryLeanSections(theory) {
+		secs[s.path] = s.content
+	}
+	var p strings.Builder
+	decls := 0
+	for _, c := range failed {
+		decls += len(c.Failed)
+		p.WriteString(fmt.Sprintf(theoryFixFileFmt, c.File, strings.Join(c.Failed, ", "), leanCheckEnvironment,
+			strings.Join(c.Errors, "\n"), secs[c.File]))
+	}
+	p.WriteString(theoryFixAnswerFact + axleFacts())
+	prompt := BaguFor(WorkProof, theoryFixWhere, fmt.Sprintf(theoryFixWhatFmt, attempt, decls, len(failed)), p.String(), fmt.Sprint(decls), theoryTo())
+	role := fmt.Sprintf("proof_fix_%d", attempt)
+	log.Printf("dev_repair_proofs: %s round %d, %d file(s): %v (%d bytes prompt)", repo, attempt, len(failed), theoryLeanFailedNames(failed), len(prompt))
+	answers := theoryFileFixRunner(pid, repo, role, attempt, prompt)
+	for _, c := range failed {
+		now, ok := answers[c.File]
+		if !ok {
+			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt, theoryFixNoFileWhy)
+			continue
+		}
+		was := secs[c.File]
+		if why := theoryFixOutside(was, now, c.Failed); why != "" {
+			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt, why)
+			continue
+		}
+		if chk := checkTheoryLeanFile(c.File, strings.TrimSpace(now)); !chk.OK {
+			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt,
+				fmt.Sprintf(theoryFixStillWhyFmt, proofTrunc(strings.Join(chk.Errors, " | "), 600)))
+			continue
+		}
+		if i := strings.LastIndex(theory, was); i >= 0 && was != "" {
+			theory = theory[:i] + strings.TrimSpace(now) + theory[i+len(was):]
+			log.Printf(theoryFixPatchedLogFmt, repo, c.File, attempt, strings.Join(c.Failed, ", "))
+		}
+	}
+	return theory
+}
+
+// theoryLeanPreflight: the theory's .lean files checked, the failing ones repaired up to
+// maxRepair rounds; an error names what still fails. A file Axle gave no answer on does not
+// block: an outage is not evidence that a proof is wrong.
+func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) (string, error) {
+	for attempt := 0; ; attempt++ {
+		var failed []theoryLeanCheck
+		for _, c := range checkTheoryLean(repo, theory) {
+			if c.Usable && !c.OK {
+				failed = append(failed, c)
+			}
+		}
+		if len(failed) == 0 {
+			return theory, nil
+		}
+		if attempt >= maxRepair {
+			return theory, fmt.Errorf(theoryLeanBlockedFmt, repo, maxRepair, strings.Join(theoryLeanFailedNames(failed), "; "))
+		}
+		patched := dev_repair_theory_files(pid, repo, theory, failed, attempt+1)
+		if patched != theory {
+			theory = patched
+			theorem_replace_last(repo, theory)
+			if serr := dev_store_theory(theory, repo, branch); serr != nil {
+				log.Printf("dev_proof_preflight: %v", serr)
+			}
+		}
+	}
+}

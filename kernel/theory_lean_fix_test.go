@@ -1,0 +1,133 @@
+package kernel
+
+import (
+	"strings"
+	"testing"
+)
+
+// failsWhileHolding: Axle failing the file as long as it holds the 12/21 objA_plain proof
+func failsWhileHolding(t *testing.T, mark string) func(string) string {
+	bad := fakeAxleAt(t, mark, "`simp` failed: maximum number of steps exceeded")
+	good := fakeAxleAt(t, "", "")
+	return func(p string) string {
+		if strings.Contains(p, mark) {
+			return bad(p)
+		}
+		return good(p)
+	}
+}
+
+const objAPlainSimp = "  · simp [propChecks, patChecks, depFold, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]"
+
+func withFixRunner(t *testing.T, f func(prompt string) map[string]string) *[]string {
+	old := theoryFileFixRunner
+	var prompts []string
+	theoryFileFixRunner = func(pid int64, repo, role string, attempt int, prompt string) map[string]string {
+		prompts = append(prompts, prompt)
+		return f(prompt)
+	}
+	t.Cleanup(func() { theoryFileFixRunner = old })
+	return &prompts
+}
+
+// A theory file that fails is repaired before any unit runs, and the repair the kernel checked
+// is the theory's. 12/21 objA_plain was repaired by unit u47cf55cfbe's reviews in the dev
+// branch's theory.md, which made the unit's PASS a FAIL.
+func TestAFailingTheoryFileIsRepairedBeforeAnyUnit(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	fixed := strings.Replace(schemaValidationLean, objAPlainSimp,
+		"  · simp (config := { maxSteps := 400000 }) [propChecks, patChecks, depFold, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]", 1)
+	prompts := withFixRunner(t, func(string) map[string]string {
+		return map[string]string{"SchemaValidation.lean": fixed}
+	})
+	theory := "intro\n\n" + schemaValidationSection + "\n## FILE: /mnt/user-data/outputs/Other.lean\n" + strings.Repeat("-- other\n", 10)
+	got, err := dev_proof_preflight(1, "gong-sisi2131/einsteinOS", "b", theory)
+	if err != nil {
+		t.Fatalf("the repaired theory is blocked: %v", err)
+	}
+	if len(*prompts) != 1 || !strings.Contains((*prompts)[0], "failing: objA_plain") ||
+		!strings.Contains((*prompts)[0], "maximum number of steps exceeded") || !strings.Contains((*prompts)[0], "/mnt/user-data/outputs/<name>") {
+		t.Fatalf("the repair is not given the failing declaration, Axle's error and where its answer is read: %v", *prompts)
+	}
+	if !strings.Contains(got, "maxSteps := 400000") || strings.Contains(got, objAPlainSimp) || !strings.Contains(got, "-- other") {
+		t.Fatalf("the theory does not hold the checked repair, and only it:\n%s", got)
+	}
+	if r, _ := Proofs.Get("objA_plain"); r.Status != ProofVerified {
+		t.Errorf("objA_plain is %q after the repair", r.Status)
+	}
+}
+
+// What the repair changes outside the failing proofs — a statement, a definition, another
+// proof — is not taken, nor a file that still fails; the budget spent, the pipeline stops
+// naming the declaration.
+func TestARepairThatChangesMoreThanTheFailingProofIsNotTaken(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	answers := []string{
+		// the statement made trivial
+		strings.Replace(strings.Replace(schemaValidationLean, "(objA rec s v a).isSome = true := by", "True := by", 1), objAPlainSimp, "  · trivial", 1),
+		// another theorem's proof changed with it
+		strings.Replace(strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all", 1), ":= rfl", ":= by rfl", 1),
+		// the failing proof alone changed, and it still fails
+		strings.Replace(schemaValidationLean, objAPlainSimp, objAPlainSimp+"\n  · rfl", 1),
+	}
+	n := 0
+	withFixRunner(t, func(string) map[string]string {
+		a := answers[n%len(answers)]
+		n++
+		return map[string]string{"SchemaValidation.lean": a}
+	})
+	var got string
+	var err error
+	for _, rounds := range []int{2, 1} { // the three answers, each in a round
+		got, err = theoryLeanPreflight(1, "r", "b", schemaValidationSection, rounds)
+	}
+	if n != 3 {
+		t.Fatalf("%d repair round(s), want 3", n)
+	}
+	if err == nil || !strings.Contains(err.Error(), "BLOCKED") || !strings.Contains(err.Error(), "SchemaValidation.lean: objA_plain") {
+		t.Fatalf("not blocked, or the declaration not named: %v", err)
+	}
+	if !strings.Contains(got, objAPlainSimp) {
+		t.Fatalf("a repair that changed more than the proof was taken:\n%s", got)
+	}
+	if strings.Contains(got, objAPlainSimp+"\n  · rfl") {
+		t.Fatalf("a repair that still fails in Axle was taken:\n%s", got)
+	}
+	if why := theoryFixOutside(schemaValidationLean, answers[0], []string{"objA_plain"}); !strings.Contains(why, "isSome") {
+		t.Errorf("the changed statement is not what is named: %q", why)
+	}
+	if why := theoryFixOutside(schemaValidationLean, answers[1], []string{"objA_plain"}); !strings.Contains(why, "validate_zero") {
+		t.Errorf("the other theorem's change is not what is named: %q", why)
+	}
+	// the proof alone changed passes the comparison
+	if why := theoryFixOutside(schemaValidationLean, strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all\n  · rfl", 1), []string{"objA_plain"}); why != "" {
+		t.Errorf("a change of the failing proof alone is refused: %s", why)
+	}
+}
+
+// A file Axle gives no answer on does not stop the pipeline (an outage is not a wrong proof).
+func TestNoAnswerFromAxleDoesNotBlockTheTheory(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = func(string) string { return "" }
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	prompts := withFixRunner(t, func(string) map[string]string { return nil })
+	if _, err := dev_proof_preflight(1, "r", "b", schemaValidationSection); err != nil || len(*prompts) != 0 {
+		t.Fatalf("no answer blocked the theory or started a repair: %v, %d repair(s)", err, len(*prompts))
+	}
+}
