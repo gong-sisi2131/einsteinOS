@@ -436,9 +436,10 @@ func TestADecisionOlderThanTheDeadlineIsNotAnswered(t *testing.T) {
 	}
 }
 
-// -watch stays: commits pushed while it watches are read and each decision pending in them answered,
-// with no tool call between (12/18 07:11-07:14 two answers of a hand, between the runs of fddsgame)
-func TestWatchAnswersTheDecisionsAsTheyCome(t *testing.T) {
+// -watch stays: commits pushed while it watches are read and each decision pending in them is
+// written as a line, with no tool call between (12/18 07:11-07:14 two decisions of a hand seen,
+// between the runs of fddsgame) — and nothing is pushed: the answers branch is as it was.
+func TestWatchSeesTheDecisionsAsTheyComeAndPushesNone(t *testing.T) {
 	url, work, rest := pendingRepo(t, "")
 	git := func(a ...string) {
 		if out, err := exec.Command("git", append([]string{"-C", work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
@@ -458,9 +459,15 @@ func TestWatchAnswersTheDecisionsAsTheyCome(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 	}
 	sum := <-done
-	n := strings.Count(out.String(), "answered=pushed")
-	if n < 2 || !strings.Contains(sum, fmt.Sprintf("%d answered", n)) {
-		t.Fatalf("answered %d in the watch: %s\n%s", n, sum, out.String())
+	n := strings.Count(out.String(), "sha=")
+	if n < 2 || !strings.Contains(sum, fmt.Sprintf("%d decisions seen", n)) {
+		t.Fatalf("seen %d in the watch: %s\n%s", n, sum, out.String())
+	}
+	if strings.Contains(out.String(), "answered=") {
+		t.Fatalf("the watch answered: %s", out.String())
+	}
+	if c, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "rev-list", "--count", "answers").Output(); strings.TrimSpace(string(c)) != "1" {
+		t.Fatalf("answers branch has %s commits, want the one it began with", c)
 	}
 }
 
