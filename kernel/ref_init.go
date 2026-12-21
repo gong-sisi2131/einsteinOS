@@ -439,6 +439,7 @@ func ref_theorize(parent int64, owner, name, sha, diff string, nfiles int, msg s
 	heavy, light := fileSurvey(owner, name, sha, files)
 
 	if stored, _, ok := storedTheoryFn(owner+"/"+name, sha); ok {
+		stored = theoryWithKept(owner, name, sha, heavy, stored)
 		theorem_store(owner+"/"+name, sha, stored, 0)
 		return stored
 	}
@@ -452,6 +453,9 @@ func ref_theorize(parent int64, owner, name, sha, diff string, nfiles int, msg s
 	// stored theory has that theory (theory_carry.go)
 	if carried, ok := theoryCarriedWhole(owner, name, sha, heavy); ok {
 		result = carried
+	} else if part, ok := theoryCarriedPart(parent, owner, name, sha, heavy, task); ok {
+		// only the files whose theory changed are theorized
+		result = part
 	} else {
 		var planned [][]string
 		heavy, light, planned = surveyAndPlan(parent, owner, name, sha, heavy, light, task)

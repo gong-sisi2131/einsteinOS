@@ -92,3 +92,75 @@ func TestRefTheorizeCarriesTheEarlierTheory(t *testing.T) {
 		t.Fatal("the carried theory is not stored as the commit's")
 	}
 }
+
+const carryNewAgent = "\n## FILE: /mnt/user-data/outputs/AgentInvocation.lean\n/-!\n# MODULE: agent_invocation\nSOURCES: agent/agent.go, agent/invoke.go\n-/\ntheorem invoke_retries : True := trivial\n\n"
+
+func withPartStubs(t *testing.T) (*[][]string, *[]string) {
+	oldT, oldS, oldST := theorizeFilesFn, storeComposedTheoryFn, storedTheoryFn
+	var theorized [][]string
+	var stored []string
+	theorizeFilesFn = func(parent int64, owner, name, sha string, files []string, task string) string {
+		theorized = append(theorized, append([]string{}, files...))
+		return carryNewAgent
+	}
+	storeComposedTheoryFn = func(owner, name, sha, prevSHA, theory string) { stored = append(stored, theory) }
+	storedTheoryFn = func(repo, sha string) (string, string, bool) { return "", "", false }
+	t.Cleanup(func() { theorizeFilesFn, storeComposedTheoryFn, storedTheoryFn = oldT, oldS, oldST })
+	return &theorized, &stored
+}
+
+// Only the files whose module changed are theorized; the commit's theory is the kept modules
+// with the new ones, stored whole. Of einsteinOS' commits 8 to 59, 23 change one to three
+// source files, and each was theorized over its 45 or so heavy files.
+func TestOnlyTheChangedFilesAreTheorized(t *testing.T) {
+	prev := map[string]string{"agent/agent.go": "a1", "agent/invoke.go": "i1", "internal/jsonschema/validate.go": "v1", "runner/runner.go": "r1"}
+	next := map[string]string{"agent/agent.go": "a1", "agent/invoke.go": "i2", "internal/jsonschema/validate.go": "v1", "runner/runner.go": "r1"}
+	withCarry(t, prev, next)
+	theorized, stored := withPartStubs(t)
+	got, ok := theoryCarriedPart(1, "gong-sisi2131", "einsteinOS", carryNext, carryHeavy, "task")
+	if !ok || len(*theorized) != 1 || strings.Join((*theorized)[0], ",") != "agent/agent.go,agent/invoke.go" {
+		t.Fatalf("theorized %v (ok %v)", *theorized, ok)
+	}
+	if !strings.Contains(got, "theorem objA_plain") || !strings.Contains(got, "theorem invoke_retries") || strings.Contains(got, "theorem invoke_ok") {
+		t.Fatalf("the theory is not the kept module with the new one:\n%s", got)
+	}
+	if len(*stored) != 1 || (*stored)[0] != got {
+		t.Fatalf("the whole theory is not stored: %d", len(*stored))
+	}
+	// through ref_theorize
+	*theorized, *stored = nil, nil
+	if got := ref_theorize(1, "gong-sisi2131", "einsteinOS", carryNext, "", 0, "invoke"); !strings.Contains(got, "theorem objA_plain") || len(*theorized) != 1 {
+		t.Fatalf("ref_theorize: %d theorized\n%s", len(*theorized), got)
+	}
+}
+
+// A restart reads the commit's stored theory; one that holds only the theorized files gets the
+// kept modules back, and a stored theory of every file is read as it is.
+func TestARestartKeepsTheKeptModules(t *testing.T) {
+	prev := map[string]string{"agent/agent.go": "a1", "agent/invoke.go": "i1", "internal/jsonschema/validate.go": "v1"}
+	next := map[string]string{"agent/agent.go": "a1", "agent/invoke.go": "i2", "internal/jsonschema/validate.go": "v1"}
+	withCarry(t, prev, next)
+	_, stored := withPartStubs(t)
+	got := theoryWithKept("r", "p", carryNext, carryHeavy, carryNewAgent)
+	if !strings.Contains(got, "theorem objA_plain") || !strings.Contains(got, "theorem invoke_retries") || len(*stored) != 1 {
+		t.Fatalf("the kept module is not put back (%d stored):\n%s", len(*stored), got)
+	}
+	whole := carryPrevTheory
+	if got := theoryWithKept("r", "p", carryNext, carryHeavy, whole); got != whole {
+		t.Fatalf("a stored theory of every file is changed:\n%s", got)
+	}
+}
+
+// ref_theorize, restarted on a commit whose stored theory holds only its theorized files, gives
+// the commit's whole theory.
+func TestRefTheorizeRestartedKeepsTheKeptModules(t *testing.T) {
+	prev := map[string]string{"agent/agent.go": "a1", "agent/invoke.go": "i1", "internal/jsonschema/validate.go": "v1"}
+	next := map[string]string{"agent/agent.go": "a1", "agent/invoke.go": "i2", "internal/jsonschema/validate.go": "v1"}
+	withCarry(t, prev, next)
+	theorized, _ := withPartStubs(t)
+	storedTheoryFn = func(repo, sha string) (string, string, bool) { return carryNewAgent, "d", true }
+	got := ref_theorize(1, "gong-sisi2131", "einsteinOS", carryNext, "", 0, "invoke")
+	if !strings.Contains(got, "theorem objA_plain") || !strings.Contains(got, "theorem invoke_retries") || len(*theorized) != 0 {
+		t.Fatalf("restart: %d theorized\n%s", len(*theorized), got)
+	}
+}

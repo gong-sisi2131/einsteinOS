@@ -16,7 +16,9 @@ package kernel
 import (
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -105,7 +107,7 @@ type theoryCarry struct {
 	Kept    []devFileSection // modules whose SOURCES files are all the same blob, their text
 	Dropped []string         // modules that name a changed or removed file, or none
 	Sources map[string]bool  // the reference files the kept modules name
-	ToDo    []string         // heavy files no kept module covers that changed, or that a dropped module named
+	ToDo    []string         // changed heavy files no kept module covers, and a dropped module's files still there
 }
 
 // carryTheory compares the earlier theory's modules with the blobs of the two commits.
@@ -132,13 +134,21 @@ func carryTheory(prevSHA, prevText string, prevBlobs, blobs map[string]string, h
 			c.Sources[f] = true
 		}
 	}
+	todo := map[string]bool{}
 	for _, f := range heavy {
-		if c.Sources[f] {
-			continue
+		if !c.Sources[f] && blobs[f] != prevBlobs[f] {
+			todo[f] = true
 		}
-		if blobs[f] != prevBlobs[f] || droppedSrc[f] {
-			c.ToDo = append(c.ToDo, f)
+	}
+	// a dropped module's files that are still in the tree are theorized again, heavy by the
+	// static survey or not: the earlier theory had a module of them
+	for f := range droppedSrc {
+		if !c.Sources[f] && blobs[f] != "" {
+			todo[f] = true
 		}
+	}
+	for f := range todo {
+		c.ToDo = append(c.ToDo, f)
 	}
 	sort.Strings(c.ToDo)
 	return c
@@ -178,4 +188,124 @@ func theoryCarriedWhole(owner, name, sha string, heavy []string) (string, bool) 
 	}
 	log.Printf(theoryCarryAllLogFmt, owner+"/"+name, shortSHA12(sha), shortSHA12(c.PrevSHA), len(c.Kept), len(c.Sources))
 	return renderCarried(c.Kept), true
+}
+
+const (
+	// %[1]s repo, %[2]s commit, %[3]s the earlier commit, %[4]d kept, %[5]d dropped, %[6]d to theorize, %[7]s them
+	theoryCarryPartLogFmt = "theory_carry: %[1]s commit %[2]s: %[4]d module(s) of %[3]s's theory kept (their reference files unchanged), %[5]d dropped; %[6]d heavy file(s) theorized: %[7]s"
+	// %[1]s repo, %[2]s commit, %[3]d modules, %[4]s where
+	theoryCarryStoredLogFmt = "theory_carry: %[1]s commit %[2]s: its theory (%[3]d module(s), kept and new) stored at %[4]s"
+	// %[1]s repo, %[2]s commit, %[3]d modules put back
+	theoryCarryRestoredLogFmt = "theory_carry: %[1]s commit %[2]s: its stored theory holds only the theorized files; the %[3]d kept module(s) are put in front of it"
+)
+
+// composeTheory: the kept modules the new theory does not write again, then the new theory
+func composeTheory(kept []devFileSection, newText string) string {
+	have := map[string]bool{}
+	for _, s := range theoryLeanSections(newText) {
+		have[s.path] = true
+	}
+	var keep []devFileSection
+	for _, s := range kept {
+		if !have[s.path] {
+			keep = append(keep, s)
+		}
+	}
+	return renderCarried(keep) + "\n\n" + newText
+}
+
+// storeComposedTheoryFn stores a commit's whole theory as one complete plan on
+// einsteinOS/theory, so a restart and the next commit read the whole of it; a variable for tests.
+// Only the files theorized are stored by their chunks (ref_store_chunk): read back alone, the
+// next commit's carry would keep only them.
+var storeComposedTheoryFn = storeComposedTheory
+
+func storeComposedTheory(owner, name, sha, prevSHA, theory string) {
+	devRepos := GetDevRepos()
+	if len(devRepos) == 0 {
+		return
+	}
+	secs := theoryLeanSections(theory)
+	var files []chunkFile
+	var sources []string
+	for _, s := range secs {
+		files = append(files, chunkFile{RemotePath: TheoryOutputsDir + "/" + s.path, Name: s.path, Content: []byte(s.content)})
+		sources = append(sources, leanSectionSources(s.content)...)
+	}
+	sort.Strings(sources)
+	plan := newTheoryPlanRef(sha, [][]string{sources})
+	rel := plan.ChunkDir(1, "carry"+shortSHA12(prevSHA)[:7])
+	parts := strings.Split(devRepos[0], "/")
+	repoDir := fmt.Sprintf("/tmp/ref_store_%s", parts[len(parts)-1])
+	if err := GitCloneOrReuse(devRepos[0], repoDir); err != nil {
+		log.Printf("theory_carry: store: %v", err)
+		return
+	}
+	if err := gitUseBranchFromRemote(repoDir, theoryBranch, "main"); err != nil {
+		log.Printf("theory_carry: store: checkout %s: %v", theoryBranch, err)
+		return
+	}
+	for p, b := range chunkStoreFiles(plan, rel, files) {
+		dst := repoDir + "/" + p
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		if err := os.WriteFile(dst, b, 0o644); err != nil {
+			log.Printf("theory_carry: store: write %s: %v", p, err)
+			return
+		}
+	}
+	GitCommit(repoDir, fmt.Sprintf("theory: %s/%s %s — kept from %s and theorized, %d module(s) → %s", owner, name, shortSHA12(sha), shortSHA12(prevSHA), len(files), rel))
+	if err := GitPushRetry(repoDir, devRepos[0], theoryBranch, 20); err != nil {
+		log.Printf("theory_carry: store: push %s: %v", theoryBranch, err)
+		return
+	}
+	log.Printf(theoryCarryStoredLogFmt, owner+"/"+name, shortSHA12(sha), len(files), rel)
+}
+
+// theorizeFilesFn theorizes some heavy files of a commit (a leaf, or a split when they are
+// many); a variable for tests.
+var theorizeFilesFn = func(parent int64, owner, name, sha string, files []string, task string) string {
+	if len(files) > SPLIT_CHUNK {
+		return ref_split_with(parent, owner, name, sha, files, task, 0, nil)
+	}
+	return ref_theorize_leaf(parent, owner, name, sha, files, task)
+}
+
+// theoryCarriedPart: the earlier theory's kept modules with the files left to theorize
+// theorized, stored whole — when some module is kept and something is left (false otherwise).
+// Of einsteinOS' commits 8 to 59, 23 change one to three source files; each was theorized over
+// its 45 or so heavy files.
+func theoryCarriedPart(parent int64, owner, name, sha string, heavy []string, task string) (string, bool) {
+	c, ok := theoryCarryFor(owner, name, sha, heavy)
+	if !ok || len(c.Kept) == 0 || (len(c.ToDo) == 0 && len(c.Dropped) == 0) {
+		return "", false
+	}
+	log.Printf(theoryCarryPartLogFmt, owner+"/"+name, shortSHA12(sha), shortSHA12(c.PrevSHA), len(c.Kept), len(c.Dropped), len(c.ToDo), shortList(c.ToDo, 10))
+	var fresh string
+	if len(c.ToDo) > 0 {
+		fresh = theorizeFilesFn(parent, owner, name, sha, c.ToDo, task)
+	}
+	theory := composeTheory(c.Kept, fresh)
+	storeComposedTheoryFn(owner, name, sha, c.PrevSHA, theory)
+	return theory, true
+}
+
+// theoryWithKept: a stored theory of this commit that holds only its theorized files (its kept
+// modules' reference files are not covered by it) with the kept modules put in front — the
+// commit's theory as theoryCarriedPart made it, when storing that failed.
+func theoryWithKept(owner, name, sha string, heavy []string, stored string) string {
+	c, ok := theoryCarryFor(owner, name, sha, heavy)
+	if !ok || len(c.Kept) == 0 {
+		return stored
+	}
+	var srcs []string
+	for f := range c.Sources {
+		srcs = append(srcs, f)
+	}
+	if len(ChunkCoverage(srcs, stored).Missing) == 0 {
+		return stored
+	}
+	theory := composeTheory(c.Kept, stored)
+	log.Printf(theoryCarryRestoredLogFmt, owner+"/"+name, shortSHA12(sha), len(theoryLeanSections(theory))-len(theoryLeanSections(stored)))
+	storeComposedTheoryFn(owner, name, sha, c.PrevSHA, theory)
+	return theory
 }
