@@ -2,11 +2,16 @@ package nnmj
 
 import "strconv"
 
-// Greedy is an answer for the decision pending, made at once, for a conversation to give first and
-// better within its deadline ("10 秒内给出个贪心时间内最优解"): for a claim, pong when the hand holds
-// the pair; for a discard, the tile with the fewest tiles of the hand beside it — the same tile
-// three, a neighbour two, one apart one — honours before terminals before the middle on a tie.
-// "" when nothing is pending.
+// Greedy is a hint for the decision pending, made at once, for a conversation to read in its state
+// line and decide from within its deadline ("10 秒内给出个贪心时间内最优解": the greedy is the best
+// found in the time, the conversation's — each better choice it finds replaces the one before until
+// the deadline, as DDS keeps the newest sample).  It is not an answer and nothing pushes it: 12/21
+// nine answers PC1 showed were this function's tile and no conversation's, and a rule of the
+// hand's neighbours that picks the last of three honours by their letters (W over E, F and P) is
+// worse than a tile drawn at random.  For a claim, pong when the hand holds the pair; for a
+// discard, the tile with the fewest tiles of the hand beside it — the same tile three, a
+// neighbour two, one apart one — honours before terminals before the middle on a tie.  "" when
+// nothing is pending.
 func Greedy(h *Hand) string {
 	switch h.Pending {
 	case "claim":
