@@ -309,3 +309,18 @@ func theoryWithKept(owner, name, sha string, heavy []string, stored string) stri
 	storeComposedTheoryFn(owner, name, sha, c.PrevSHA, theory)
 	return theory
 }
+
+// theorizeLeafStored: the theory of a commit with few heavy files, made by one conversation
+// (ref_theorize_leaf, through theorizeFilesFn), stored on einsteinOS/theory as the commit's
+// theory — ref_split stores its chunks (2efe2041); a leaf's theory was kept in the theorem
+// table only, so a restart theorized the commit again and the next commit had no stored theory
+// to carry from. 12/21 Fast-DDS' commit 6 (aabf2bc686da): 2159957a wrote its 8 files in 11
+// minutes (12:31-12:43), and einsteinOS/theory holds nothing of it; of Fast-DDS' commits 0 to 7
+// only commit 5 (0983523d4ebe) is stored.
+func theorizeLeafStored(parent int64, owner, name, sha string, heavy []string, task string) string {
+	theory := theorizeFilesFn(parent, owner, name, sha, heavy, task)
+	if len(theoryLeanSections(theory)) > 0 {
+		storeComposedTheoryFn(owner, name, sha, sha, theory)
+	}
+	return theory
+}

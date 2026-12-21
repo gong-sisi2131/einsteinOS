@@ -164,3 +164,19 @@ func TestRefTheorizeRestartedKeepsTheKeptModules(t *testing.T) {
 		t.Fatalf("restart: %d theorized\n%s", len(*theorized), got)
 	}
 }
+
+// A theory one conversation made is stored as the commit's theory. 12/21 Fast-DDS' commit 6
+// theory (2159957a, 8 files) was not stored, and a restart would theorize the commit again.
+func TestALeafTheoryIsStored(t *testing.T) {
+	theorized, stored := withPartStubs(t)
+	got := theorizeLeafStored(1, "eProsima", "Fast-DDS", carryNext, []string{"src/cpp/CDRMessage.cpp"}, "task")
+	if len(*theorized) != 1 || len(*stored) != 1 || (*stored)[0] != got {
+		t.Fatalf("theorized %d, stored %d", len(*theorized), len(*stored))
+	}
+	theorizeFilesFn = func(parent int64, owner, name, sha string, files []string, task string) string { return "no files" }
+	*stored = nil
+	theorizeLeafStored(1, "eProsima", "Fast-DDS", carryNext, []string{"a.cpp"}, "task")
+	if len(*stored) != 0 {
+		t.Fatal("a theory with no .lean file is stored")
+	}
+}

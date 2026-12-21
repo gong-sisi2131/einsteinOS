@@ -469,7 +469,7 @@ func ref_theorize(parent int64, owner, name, sha, diff string, nfiles int, msg s
 				owner, name, sha[:12], len(heavy), len(light))
 			result = ref_split_with(parent, owner, name, sha, heavy, task, 0, planned)
 		} else if len(heavy) > 0 {
-			result = ref_theorize_leaf(parent, owner, name, sha, heavy, task)
+			result = theorizeLeafStored(parent, owner, name, sha, heavy, task)
 		}
 	}
 
