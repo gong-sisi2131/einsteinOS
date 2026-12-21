@@ -21,16 +21,16 @@ const (
 	// errors, %[5]s the file
 	theoryFixFileFmt = "### %[1]s\nfailing: %[2]s\naxle errors (%[3]s):\n%[4]s\nthe file:\n```lean\n%[5]s\n```\n\n"
 	// how the kernel reads the answer
-	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the failing declarations' proofs is the file's above, unchanged.\n"
+	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition.\n"
 	// %[1]d the round, %[2]d declarations, %[3]d files
 	theoryFixWhatFmt = "第 %[1]d 轮，Axle 拒绝了 %[3]d 个文件里的 %[2]d 个声明"
 	theoryFixWhere   = "理论里 Axle 拒绝的 .lean 文件"
 	// %[1]s repo, %[2]s file, %[3]d round, %[4]s why
 	theoryFixRejectedLogFmt = "dev_repair_proofs: %[1]s %[2]s from round %[3]d not taken: %[4]s"
-	theoryFixPatchedLogFmt  = "dev_repair_proofs: %[1]s %[2]s from round %[3]d taken into the theory (the kernel checked it whole through Axle; nothing outside the proofs of %[4]s changed)"
+	theoryFixPatchedLogFmt  = "dev_repair_proofs: %[1]s %[2]s from round %[3]d taken into the theory (the kernel checked it whole through Axle; nothing outside the theorems' proofs changed; failing were %[4]s)"
 	theoryFixNoFileWhy      = "no file of that name was left at /mnt/user-data/outputs"
 	// %[1]s the line where the two differ first: was, now
-	theoryFixOutsideWhyFmt = "a line outside the proofs of %[1]s changed: %[2]q became %[3]q"
+	theoryFixOutsideWhyFmt = "a line outside the proofs of the theorems (%[1]s) changed: %[2]q became %[3]q"
 	theoryFixStillWhyFmt   = "it does not check whole through Axle: %[1]s"
 	// %[1]s repo, %[2]d rounds, %[3]s the failing declarations by file
 	theoryLeanBlockedFmt = "dev_from_theorems: proof gate BLOCKED for %[1]s after %[2]d repair rounds — the theory's .lean files do not check in Lean: %[3]s"
@@ -109,7 +109,7 @@ func theoryFixOutside(was, now string, failing []string) string {
 			y = b[i]
 		}
 		if x != y {
-			return fmt.Sprintf(theoryFixOutsideWhyFmt, strings.Join(failing, ", "), proofTrunc(x, 160), proofTrunc(y, 160))
+			return fmt.Sprintf(theoryFixOutsideWhyFmt, proofTrunc(strings.Join(failing, ", "), 200), proofTrunc(x, 160), proofTrunc(y, 160))
 		}
 	}
 	return ""
@@ -141,7 +141,7 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 			continue
 		}
 		was := secs[c.File]
-		if why := theoryFixOutside(was, now, c.Failed); why != "" {
+		if why := theoryFixOutside(was, now, TheoremNames(was)); why != "" {
 			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt, why)
 			continue
 		}

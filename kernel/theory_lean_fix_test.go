@@ -77,8 +77,8 @@ func TestARepairThatChangesMoreThanTheFailingProofIsNotTaken(t *testing.T) {
 	answers := []string{
 		// the statement made trivial
 		strings.Replace(strings.Replace(schemaValidationLean, "(objA rec s v a).isSome = true := by", "True := by", 1), objAPlainSimp, "  · trivial", 1),
-		// another theorem's proof changed with it
-		strings.Replace(strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all", 1), ":= rfl", ":= by rfl", 1),
+		// an axiom put in beside the repaired proof
+		strings.Replace(strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all", 1), "theorem validate_zero", "axiom cheat : False\n\ntheorem validate_zero", 1),
 		// the failing proof alone changed, and it still fails
 		strings.Replace(schemaValidationLean, objAPlainSimp, objAPlainSimp+"\n  · rfl", 1),
 	}
@@ -108,8 +108,11 @@ func TestARepairThatChangesMoreThanTheFailingProofIsNotTaken(t *testing.T) {
 	if why := theoryFixOutside(schemaValidationLean, answers[0], []string{"objA_plain"}); !strings.Contains(why, "isSome") {
 		t.Errorf("the changed statement is not what is named: %q", why)
 	}
-	if why := theoryFixOutside(schemaValidationLean, answers[1], []string{"objA_plain"}); !strings.Contains(why, "validate_zero") {
-		t.Errorf("the other theorem's change is not what is named: %q", why)
+	if why := theoryFixOutside(schemaValidationLean, answers[1], TheoremNames(schemaValidationLean)); !strings.Contains(why, "axiom cheat") {
+		t.Errorf("the axiom is not what is named: %q", why)
+	}
+	if why := theoryFixOutside(schemaValidationLean, answers[0], TheoremNames(schemaValidationLean)); !strings.Contains(why, "isSome") {
+		t.Errorf("the changed statement is not what is named over every theorem: %q", why)
 	}
 	// the proof alone changed passes the comparison
 	if why := theoryFixOutside(schemaValidationLean, strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all\n  · rfl", 1), []string{"objA_plain"}); why != "" {
@@ -129,5 +132,25 @@ func TestNoAnswerFromAxleDoesNotBlockTheTheory(t *testing.T) {
 	prompts := withFixRunner(t, func(string) map[string]string { return nil })
 	if _, err := dev_proof_preflight(1, "r", "b", schemaValidationSection); err != nil || len(*prompts) != 0 {
 		t.Fatalf("no answer blocked the theory or started a repair: %v, %d repair(s)", err, len(*prompts))
+	}
+}
+
+// Any theorem's proof may change in a repair, not only the ones the error positions were put
+// to: a position read against the wrong lines names a neighbour, and a right repair refused
+// twice stops the pipeline.
+func TestARepairOfAProofTheErrorWasNotPutToIsTaken(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	// the repair rewrites objA_plain's proof and, with it, validate_zero's
+	fixed := strings.Replace(strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all", 1), ":= rfl", ":= by rfl", 1)
+	withFixRunner(t, func(string) map[string]string { return map[string]string{"SchemaValidation.lean": fixed} })
+	got, err := theoryLeanPreflight(1, "r", "b", schemaValidationSection, 2)
+	if err != nil || !strings.Contains(got, "validate 0 s v = false := by rfl") {
+		t.Fatalf("a repair touching another theorem's proof is refused: %v", err)
 	}
 }
