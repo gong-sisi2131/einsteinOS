@@ -248,3 +248,20 @@ func TestARepairIsToldItsWorkGoesWhereTheKernelReadsIt(t *testing.T) {
 		t.Fatalf("where the work goes: %q", (*prompts)[0][strings.LastIndex((*prompts)[0], "推到")-20:])
 	}
 }
+
+// The repair is given the done line a theory conversation is given, so it can end when its
+// files are in place. 12/21 74305e2c ran to max_rounds=15 with its files in place from round 1.
+func TestARepairIsToldHowToEnd(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	leanVerifyFn = failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	prompts := withFixRunner(t, func(string) map[string]string { return nil })
+	theoryLeanPreflight(1, "r", "b", schemaValidationSection, 1)
+	if len(*prompts) == 0 || !strings.Contains((*prompts)[0], DoneMarker) {
+		t.Fatal("the repair is not told how to end")
+	}
+}

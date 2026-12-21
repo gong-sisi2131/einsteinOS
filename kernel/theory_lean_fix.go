@@ -160,7 +160,10 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 		p.WriteString(fmt.Sprintf(theoryFixFileFmt, c.File, strings.Join(c.Failed, ", "), leanCheckEnvironment,
 			strings.Join(c.Errors, "\n"), secs[c.File]))
 	}
-	p.WriteString(theoryFixAnswerFact + axleFacts())
+	// the done line every theory conversation is given (theorizeFacts): 12/21 74305e2c had its
+	// files in place at round 1 and ran to max_rounds=15 (10:31-12:06), 676b7154 and the two
+	// Fast-DDS repairs to three idle rounds, none of them told how to end
+	p.WriteString(theoryFixAnswerFact + axleFacts() + DoneInstruction())
 	// the work goes where the kernel reads it, the sandbox's outputs, not einsteinOS/theory:
 	// 12/21 74305e2c, told its proofs go to "chen-daqi312/moonds 的 einsteinOS/theory",
 	// committed them at /tmp/moonds_push (46688a2) and spent rounds 9-15 on git push and
