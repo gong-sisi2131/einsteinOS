@@ -140,6 +140,9 @@ func TestPS1SendsThroughTheRelayAndFallsBack(t *testing.T) {
 	if originReceives.Load() != before+1 || strings.Contains(out, "the relay failed") {
 		t.Fatalf("with no relay: origin received %d, output:\n%s", originReceives.Load()-before, out)
 	}
+	if !strings.Contains(out, "send_segments: pushing to origin") {
+		t.Errorf("the destination was not said:\n%s", out)
+	}
 	if !strings.Contains(run(t, bare, "log", "-1", "--format=%s", "main"), "seg000002.saz") {
 		t.Error("segment 2 not on main")
 	}
