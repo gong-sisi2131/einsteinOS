@@ -297,3 +297,86 @@ func TestFddsSazSharesItsSSHConnection(t *testing.T) {
 		}
 	}
 }
+
+// The live conversation's round over with the hand not over is sent the next commit, not ended:
+// FddsSazContinue waits until a commit newer than the one it was last told of is read, and says it
+// by FddsSazContinueTemplate; with no new commit for three deadlines the hand is over and it
+// returns false, the conversation ending as before (12/21 16:37-16:40 three conversations each ended
+// after one round, "round 1 of fdds_live over", and a decision came to no one between).
+func TestFddsSazContinueTellsTheLiveConversationTheNextCommit(t *testing.T) {
+	oldF, oldW, oldD, oldNow, oldPoll := fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, fddsSazNow, fddsSazContinuePoll
+	oldRepo, oldURL := FddsSazRepo, FddsSazURL
+	defer func() {
+		fddsSazForkFn, fddsWaitFn, FddsShadowDeadline, fddsSazNow, fddsSazContinuePoll = oldF, oldW, oldD, oldNow, oldPoll
+		FddsSazRepo, FddsSazURL = oldRepo, oldURL
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	FddsSazRepo, FddsSazURL = "git@github.com:gong-sisi2131/dds_einsteinOS.git", "https://github.com/gong-sisi2131/dds_einsteinOS.git"
+	FddsShadowDeadline, fddsSazContinuePoll = 10*time.Second, 2*time.Millisecond
+	var mu sync.Mutex
+	nowv := time.Unix(1000, 0)
+	fddsSazNow = func() time.Time { mu.Lock(); defer mu.Unlock(); return nowv }
+	advance := func(d time.Duration) { mu.Lock(); nowv = nowv.Add(d); mu.Unlock() }
+	end := make(chan struct{})
+	fddsSazForkFn = func(string) (int64, error) { return 1, nil }
+	fddsWaitFn = func(int64) { <-end }
+	defer func() { // the conversation's run() ends before the state it writes is put back
+		close(end)
+		for i := 0; i < 400; i++ {
+			fddsSaz.mu.Lock()
+			live := fddsSaz.live
+			fddsSaz.mu.Unlock()
+			if !live {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+
+	fddsSazSaw("aaaaaaa1111") // what was there before
+	fddsSazSaw("bbbbbbb2222") // forks: the prompt tells of bbbbbbb
+	type told struct {
+		m  string
+		ok bool
+	}
+	ask := func() chan told { // one asker at a time: a round of the conversation
+		c := make(chan told, 1)
+		go func() { m, ok := FddsSazContinue(); c <- told{m, ok} }()
+		return c
+	}
+	got := func(c chan told) told {
+		select {
+		case x := <-c:
+			return x
+		case <-time.After(2 * time.Second):
+			t.Fatalf("FddsSazContinue did not return")
+			return told{}
+		}
+	}
+	c := ask()
+	select { // no commit newer than the prompt's: it waits
+	case x := <-c:
+		t.Fatalf("told with no new commit: %q", x.m)
+	case <-time.After(100 * time.Millisecond):
+	}
+	advance(2 * time.Second)
+	fddsSazSaw("ccccccc3333")
+	x := got(c)
+	if !x.ok || !strings.Contains(x.m, "sha=ccccccc3333 prev=bbbbbbb2222") || !strings.Contains(x.m, "round=2 deadline=10s") ||
+		!strings.Contains(x.m, "repo=https://github.com/gong-sisi2131/dds_einsteinOS.git branch=main") {
+		t.Fatalf("the next commit: %v %q", x.ok, x.m)
+	}
+	// two commits come while it works: it is told of the newest alone, the one between is not its decision
+	fddsSazSaw("ddddddd4444")
+	fddsSazSaw("eeeeeee5555")
+	if x := got(ask()); !x.ok || !strings.Contains(x.m, "sha=eeeeeee5555 prev=ddddddd4444") || !strings.Contains(x.m, "round=3") {
+		t.Fatalf("the newest of two: %v %q", x.ok, x.m)
+	}
+	// nothing new for three deadlines: the hand is over
+	c = ask()
+	advance(31 * time.Second)
+	if x := got(c); x.ok || x.m != "" {
+		t.Fatalf("the hand over: %v %q", x.ok, x.m)
+	}
+}

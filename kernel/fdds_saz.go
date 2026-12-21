@@ -55,6 +55,51 @@ var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-watch <duration>] [-choice <a tile|pong|pass>] [-deadline {deadline}] REPOSITORY\n" +
 	"answer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch {answer_branch})\n"
 
+// FddsSazContinueTemplate is the message the live conversation is sent when its round is over and
+// the hand is not: the newest commit and the one before it, the deadline and whether the last
+// answer came in time, each {field} put in by .format as the prompt's are.  The conversation goes on
+// from the commit it is told of, the older ones' decisions past their deadline being no answer
+// (fddsgame's " expired") — 12/21 16:37-16:40 three conversations each ended after one round
+// (round 1 of fdds_live over) and a decision came to no one between the end of one and the fork of
+// the next, nine of some sixteen answered.
+var FddsSazContinueTemplate = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
+	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n"
+
+// fddsSazContinuePoll is the time between two looks at the newest commit while a round waits.
+var fddsSazContinuePoll = 100 * time.Millisecond
+
+// FddsSazContinue is the live conversation's next message: it waits until a commit newer than the
+// one the conversation was last told of has been read, and returns the message that tells it —
+// FddsSazContinueTemplate with that commit and the one before.  It returns false when the hand is
+// over — no new commit for three deadlines, as fddsSazReap takes it, or no live conversation — and
+// the conversation ends as before: the next new commit forks the next.
+func FddsSazContinue() (string, bool) {
+	s := &fddsSaz
+	for {
+		s.mu.Lock()
+		if s.live && s.head != "" && s.head != s.told {
+			s.told = s.head
+			s.rounds++
+			url := FddsSazURL
+			if url == "" {
+				url = FddsSazRepo
+			}
+			msg := fddsFormat(FddsSazContinueTemplate, map[string]string{
+				"round": fmt.Sprint(s.rounds + 1), "deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
+				"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": s.head, "saz_prev": s.prev,
+			})
+			s.mu.Unlock()
+			return msg, true
+		}
+		over := !s.live || s.reaped || (!s.newAt.IsZero() && fddsSazNow().Sub(s.newAt) >= 3*FddsShadowDeadline)
+		s.mu.Unlock()
+		if over {
+			return "", false
+		}
+		time.Sleep(fddsSazContinuePoll)
+	}
+}
+
 // FddsSazDecoder and FddsSazDecoderSHA256: the capture's reader — cmd/fddsgame, Go as the kernel,
 // built static for linux/amd64 and pinned by its commit on the branch fdds-bin — which reads the
 // repository's incremental segments in their order and says the hand at the newest one, the decision
@@ -101,6 +146,8 @@ type fddsSazState struct {
 	livePid     int64                     // the live conversation
 	newAt       time.Time                 // when the newest commit was first read
 	reaped      bool                      // the live conversation was ended for the hand being over
+	told        string                    // the newest commit the live conversation was told of: in its prompt, or by FddsSazContinue
+	rounds      int                       // the messages it was sent after its prompt
 }
 
 var fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}, settled: map[string]bool{}}
@@ -231,6 +278,7 @@ func fddsSazSaw(h string) {
 	if !s.live { // no writer alive: the next takes over at this commit (the request window is api_throttle's)
 		s.live, s.forkedAt = true, fddsSazNow()
 		s.forks++
+		s.told, s.rounds = s.head, 0
 		url := FddsSazURL
 		if url == "" {
 			url = FddsSazRepo
