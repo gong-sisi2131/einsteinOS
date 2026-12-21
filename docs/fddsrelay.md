@@ -55,3 +55,27 @@ move a ref, so the writes go by git, through the relay, and only the reads by th
 
 It uses temporary `fast-test-*` branches and deletes them.  Without `-delay` the link is the
 machine's own; PC1 should be measured without it, as the real thing.
+
+## Sending all the logs at once
+
+Each window writes a file as well as the screen; `fiddler/collect_logs.ps1` (branch fiddler_dds) gathers
+them and pushes one snapshot to the branch `logs` of the capture repository, to be read from there:
+
+    powershell -ExecutionPolicy Bypass -File einsteinOS\fiddler\collect_logs.ps1 -Note "20:51 the disc was left of the card"
+    powershell -ExecutionPolicy Bypass -File einsteinOS\fiddler\collect_logs.ps1 -Every 60     # again every minute
+
+* from `Captures\`: `fdds\send_segments.log`, `fddspc1.log`, `fddspc1.jsonl`, `fddsrelay.log` (also the one in
+  `einsteinOS-pc1\`), the newest `fdds\<capture>\fdds.log`, the newest pictures of `calibrate\`, and `info.txt`
+  (the code each clone is at, the programs running, the screen's and the game window's rectangles).
+* tokens are taken out of every text first; the branch is rewritten each time, one commit.
+* start `fddspc1` with `-log ..\fddspc1.log -calibrate ..\calibrate` so that the files are where it looks.
+
+### Are the coordinates right
+
+`fddspc1` writes one line to `fddspc1.jsonl` for each answer: the hand, the canvas as measured
+(`WxH+titlebar`), the client area's size and its origin on the screen, the slot (its place from the left,
+its bounds, its centre in client pixels, the titlebar in them), where the disc went on the screen
+(`disc_screen`: x, y, radius), and whether that is inside the client area.  With `-calibrate` it also saves
+`<time>_seq<N>_marker.jpg` 350 ms after the disc is up — the game window and 150 px around it, the disc in it
+(layered windows included) — and `<time>_seq<N>_overlay.png`, the slots drawn on the window.  A disc that
+falls off its card can then be told as a wrong canvas, a wrong origin or a wrong slot from the numbers.
