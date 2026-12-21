@@ -1266,26 +1266,36 @@ func (r *devRun) reviewUnit(unit DevPlanNode, idx, total int, convID string, st 
 		}
 	}
 	before, beforeErr := snapshotTree(mirror)
+	shown := func(f string) string {
+		dir, err := devUnitCloneDir(r.devRepo, unit.ID)
+		if err != nil {
+			return ""
+		}
+		out, _ := refGitFn(filepath.Join(dir, ".git"), "show", r.branch+":"+f)
+		return out
+	}
 	var verdict string
 	r.whileWaiting(func() { verdict = dev_review_unit(r.pid, r.repo, r.branch, idx+1, total, du, st) })
 	// a review that ended without a verdict judged nothing: the code is not at fault, so the
-	// review is asked again, in a new conversation, not counted against the unit
+	// review is asked again, in a new conversation, not counted against the unit — and what it
+	// changed in the mirror is put back first, so the new review judges the verified tree and
+	// is not answered for the changes of the one before (review_edits.go)
 	for try := 2; try <= reviewVerdictTries && strings.HasPrefix(verdict, reviewNoVerdict); try++ {
 		log.Printf("dev_from_theorems: %s unit %d/%d id=%s review %d/%d gave no verdict — asking a new review", r.repo, idx+1, total, unit.ID, try-1, reviewVerdictTries)
+		if beforeErr == nil {
+			if put, perr := reviewPutBack(mirror, before, shown); perr != nil {
+				log.Printf("dev_from_theorems: %s unit %s: putting back what review %d changed: %v", r.repo, unit.ID, try-1, perr)
+			} else if len(put) > 0 {
+				log.Printf(reviewPutBackLogFmt, r.repo, unit.ID, try-1, reviewVerdictTries, strings.Join(put, ", "), r.branch)
+			}
+		}
 		r.whileWaiting(func() { verdict = dev_review_unit(r.pid, r.repo, r.branch, idx+1, total, du, st) })
 	}
 	if strings.HasPrefix(verdict, reviewNoVerdict) {
 		verdict = fmt.Sprintf(reviewNoVerdictFailFmt, reviewVerdictTries)
 	}
 	if beforeErr == nil {
-		verdict = reviewEditVerdict(verdict, mirror, before, func(f string) string {
-			dir, err := devUnitCloneDir(r.devRepo, unit.ID)
-			if err != nil {
-				return ""
-			}
-			out, _ := refGitFn(filepath.Join(dir, ".git"), "show", r.branch+":"+f)
-			return out
-		})
+		verdict = reviewEditVerdict(verdict, mirror, before, shown)
 	}
 	log.Printf("dev_from_theorems: %s unit %d/%d id=%s review → %s", r.repo, idx+1, total, unit.ID, verdict)
 	if strings.HasPrefix(verdict, "PASS") {

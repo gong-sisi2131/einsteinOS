@@ -77,3 +77,39 @@ func lineDiff(file, was, now string) string {
 	}
 	return out.String()
 }
+
+// reviewPutBack: what a review changed in the mirror since before (its manifest when the first
+// review started), put back as the verified branch holds it — a file the branch had is written
+// again from shown, one it did not have is taken out — so the next review judges the tree the
+// kernel verified. It gives the files it put back. 12/21 01:40-02:57 unit u47cf55cfbe's review
+// 5d5add1d ended without a verdict after changing objA_plain's proof in .einsteinOS/theory.md
+// ("simp (config := { maxSteps := 400000 })"); review 3d153ced read that line at 02:59:23
+// before changing anything there, gave PASS at 03:45:48, and the PASS was made a FAIL for the
+// change review 5d5add1d had left.
+func reviewPutBack(mirror string, before fileDigest, shown func(file string) string) ([]string, error) {
+	changed, removed, err := treeDelta(mirror, before)
+	if err != nil {
+		return nil, err
+	}
+	var put []string
+	for _, f := range append(append([]string{}, changed...), removed...) {
+		p := filepath.Join(mirror, filepath.FromSlash(f))
+		if _, had := before[f]; !had {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return put, err
+			}
+			put = append(put, f+" (taken out)")
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return put, err
+		}
+		if err := os.WriteFile(p, []byte(shown(f)), 0o644); err != nil {
+			return put, err
+		}
+		put = append(put, f)
+	}
+	return put, nil
+}
+
+const reviewPutBackLogFmt = "dev_from_theorems: %[1]s unit %[2]s: review %[3]d/%[4]d, which gave no verdict, changed %[5]s in its mirror — put back as %[6]s holds them before the next review"

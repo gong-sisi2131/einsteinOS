@@ -43,3 +43,48 @@ func TestAReviewThatChangesTheUnitDoesNotPassIt(t *testing.T) {
 		t.Fatalf("a FAIL keeps its reason and carries the change: %s", v)
 	}
 }
+
+// A review that gave no verdict leaves nothing for the next one to answer for. 12/21 unit
+// u47cf55cfbe: review 5d5add1d changed objA_plain's proof in .einsteinOS/theory.md and gave no
+// verdict; review 3d153ced changed nothing there, passed the unit, and its PASS was made a FAIL
+// for the change of 5d5add1d.
+func TestAReviewIsNotAnsweredForTheChangesOfAReviewThatGaveNoVerdict(t *testing.T) {
+	mirror := t.TempDir()
+	branch := map[string]string{
+		".einsteinOS/theory.md":                            "  · simp [propChecks, patChecks, depFold, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]\n",
+		"tests/jsonschema/schema_validation_props_test.cc": "int main() { return 0; }\n",
+	}
+	put := func(f, body string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(mirror, f)), 0o755)
+		os.WriteFile(filepath.Join(mirror, f), []byte(body), 0o644)
+	}
+	for f, b := range branch {
+		put(f, b)
+	}
+	shown := func(f string) string { return branch[f] }
+	before, err := snapshotTree(mirror)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// review 5d5add1d: the proof changed, a scratch file written, the test taken out
+	put(".einsteinOS/theory.md", "  · simp (config := { maxSteps := 400000 }) [propChecks, patChecks, depFold, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10]\n")
+	put("SchemaValidation.lean", "theorem objA_plain : True := trivial\n")
+	os.Remove(filepath.Join(mirror, "tests/jsonschema/schema_validation_props_test.cc"))
+	if v := reviewEditVerdict("PASS", mirror, before, shown); !strings.HasPrefix(v, "FAIL: the review changed") {
+		t.Fatalf("the left change is not measured at all: %s", v)
+	}
+	got, err := reviewPutBack(mirror, before, shown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ", ") != ".einsteinOS/theory.md, SchemaValidation.lean (taken out), tests/jsonschema/schema_validation_props_test.cc" {
+		t.Errorf("put back %v", got)
+	}
+	if changed, removed, _ := treeDelta(mirror, before); len(changed)+len(removed) != 0 {
+		t.Fatalf("the mirror is not the verified tree again: changed %v removed %v", changed, removed)
+	}
+	// review 3d153ced changes nothing and passes
+	if v := reviewEditVerdict("PASS", mirror, before, shown); v != "PASS" {
+		t.Fatalf("the next review's PASS: %s", v)
+	}
+}

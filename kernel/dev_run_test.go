@@ -656,3 +656,37 @@ func TestAUnitNoReviewJudgedIsNotPassed(t *testing.T) {
 		t.Fatal("the next attempt is told that no review reached a verdict")
 	}
 }
+
+// What a review that gave no verdict changed in the mirror is put back before the next review,
+// whose PASS then decides. 12/21 unit u47cf55cfbe: review 5d5add1d changed .einsteinOS/theory.md
+// and gave no verdict; review 3d153ced passed the unit and its PASS was made a FAIL for that change.
+func TestTheNextReviewIsNotAnsweredForWhatAReviewWithoutAVerdictChanged(t *testing.T) {
+	env := newDevEnv(t, theory2("Alpha"))
+	env.model.unitWork = func(prompt, unit string, n int) {
+		mustWrite(env.mirror, "src/impl.cu", "// implementation\n")
+		env.model.writeScripts(unit, 0, 0, "built")
+	}
+	env.model.review = func(n int) string {
+		if n == 1 {
+			mustWrite(env.mirror, "src/impl.cu", "// implementation, a proof's simp given more steps\n")
+			return "awaiting Axle results"
+		}
+		return "looked at it.\nPASS"
+	}
+	if _, err := dev_from_theorems(9103, &Step{Owner: "ref", Repo: "proj"}); err != nil {
+		t.Fatalf("dev_from_theorems: %v", err)
+	}
+	works := 0
+	for _, p := range env.model.prompts {
+		if strings.Contains(p, "[THEORY — unit ") {
+			works++
+		}
+	}
+	if env.model.reviews != 2 || works != 1 {
+		t.Fatalf("reviews=%d works=%d: the second review's PASS decides, and no fix conversation is started for the first one's change", env.model.reviews, works)
+	}
+	branch := devBranchFor("ref/proj", "refsha1", 9103)
+	if plan := bareShow(env.bare, devStateBranch+":"+devStatePlanPath(branch)); !strings.Contains(plan, `"pass": true`) {
+		t.Fatalf("the unit passed on its second review:\n%s", plan)
+	}
+}
