@@ -1568,17 +1568,35 @@ rounds:
 		// or the tool calls it left for here: its tools ran in its sandbox, its written answers are
 		// taken (fdds_text.go); it is sent nothing — the writer has lost its liveliness, and the next
 		// new commit forks the next (kernel/fdds_saz.go)
+		// a conversation of a live stream's role (kernel.LiveStream, registered by its owner) is
+		// sent the stream's next message when its round is over — a pointer dispatched to it, put in
+		// the stream's template by .format — and goes on; the pool keeps it primed and waiting, and
+		// it ends only when the stream stops or the conversation is ended (ctx): 12/21 16:37-16:40
+		// three conversations each ended after one round, and a decision that came between the end
+		// of one and the fork of the next was no one's
+		if stream, ok := kernel.LiveStreamOf(childRole); ok {
+			if msg, ok := stream.NextCtx(ctx); ok {
+				log.Printf("claudeweb: %s: round %d of %s over — its stream's next message", truncate(convID, 8), st.rounds, childRole)
+				st.consecutiveContinues = 0
+				kernel.TouchByConv(convID)
+				for _, tb := range collectedTools {
+					st.ledger.markDelivered(tb.id) // its tools ran in its sandbox: nothing of ours to send back
+				}
+				webReq = m.newCompletionRequest(msg)
+				continue rounds
+			}
+			log.Printf("claudeweb: %s: round %d of %s over, its stream has no next message — ending", truncate(convID, 8), st.rounds, childRole)
+			doExit(exitNormal, textBuf.String())
+			return
+		}
 		if childRole == kernel.RoleFddsLive {
-			// the hand not over: the next commit is its next message (kernel.FddsSazContinue puts its
-			// fields in by .format) and the conversation goes on — 12/21 16:37-16:40 three
-			// conversations each ended after one round, and a decision that came between the end of
-			// one and the fork of the next was no one's
+			// not yet a stream's: the hand not over, the next commit is its next message
 			if msg, ok := kernel.FddsSazContinue(); ok {
 				log.Printf("claudeweb: %s: round %d of %s over — the next commit is its next message", truncate(convID, 8), st.rounds, childRole)
 				st.consecutiveContinues = 0
 				kernel.TouchByConv(convID)
 				for _, tb := range collectedTools {
-					st.ledger.markDelivered(tb.id) // its tools ran in its sandbox: nothing of ours to send back
+					st.ledger.markDelivered(tb.id)
 				}
 				webReq = m.newCompletionRequest(msg)
 				continue rounds
