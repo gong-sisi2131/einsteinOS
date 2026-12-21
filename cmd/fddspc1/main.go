@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/adk/v2/cmd/internal/console"
 	"google.golang.org/adk/v2/net/fddsanswers"
 	"google.golang.org/adk/v2/net/ghfast"
 	"google.golang.org/adk/v2/net/mjlayout"
@@ -39,6 +40,7 @@ func main() {
 	fast := flag.Bool("fast", true, "read the answers branch over one kept connection to api.github.com (net/ghfast): 0.5 s a read with an answer in it where git's ls-remote and fetch were 3.5 s through SSR; git when it fails")
 	proxy := flag.String("proxy", "", "-fast's proxy to GitHub (default: the clone's http.proxy, else the environment's)")
 	flag.Parse()
+	console.DisableQuickEdit() // a click in this window must not hold the next answer
 	if *repo == "" && *gitRepo != "" {
 		out, err := exec.Command("git", "-C", *gitRepo, "remote", "get-url", "origin").Output()
 		if err != nil {
