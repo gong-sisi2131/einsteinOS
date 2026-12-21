@@ -79,3 +79,78 @@ func TestALiveStreamIsFoundByItsRole(t *testing.T) {
 		t.Fatalf("found a stream of no role")
 	}
 }
+
+// A pointer goes to one conversation, the one that has waited longest; with all at work the newest is
+// kept for the first free and an older one dropped; one past the deadline is not sent; a pointer
+// dispatched again is not a new one.
+func TestALiveStreamGivesAPointerToOneConversation(t *testing.T) {
+	oldNow := liveNow
+	defer func() { liveNow = oldNow }()
+	now := time.Unix(1000, 0)
+	var nmu sync.Mutex
+	liveNow = func() time.Time { nmu.Lock(); defer nmu.Unlock(); return now }
+	advance := func(d time.Duration) { nmu.Lock(); now = now.Add(d); nmu.Unlock() }
+	s := &LiveStream{Name: "bus", Role: "live_test2", N: 2, Deadline: 10 * time.Second,
+		Message: "round={round} ptr={pointer} prev={prev} src={source}",
+		Fields:  func() map[string]string { return map[string]string{"source": "x://y"} }}
+	type got struct {
+		who int
+		msg string
+		ok  bool
+	}
+	out := make(chan got, 8)
+	ask := func(who int) { go func() { m, ok := s.Next(); out <- got{who, m, ok} }() }
+	recv := func() got {
+		select {
+		case g := <-out:
+			return g
+		case <-time.After(time.Second):
+			t.Fatalf("no message")
+			return got{}
+		}
+	}
+	none := func() {
+		select {
+		case g := <-out:
+			t.Fatalf("a message nobody was due: %+v", g)
+		case <-time.After(60 * time.Millisecond):
+		}
+	}
+	ask(1)
+	time.Sleep(20 * time.Millisecond)
+	ask(2)
+	time.Sleep(20 * time.Millisecond)
+	s.Dispatch("p1")
+	if g := recv(); g.who != 1 || g.msg != "round=1 ptr=p1 prev= src=x://y" {
+		t.Fatalf("first: %+v", g)
+	}
+	s.Dispatch("p1") // again: not a new pointer
+	none()
+	s.Dispatch("p2")
+	if g := recv(); g.who != 2 || g.msg != "round=2 ptr=p2 prev=p1 src=x://y" {
+		t.Fatalf("second: %+v", g)
+	}
+	// both at work: p3, p4, p5 come, the newest is kept, two dropped
+	s.Dispatch("p3")
+	s.Dispatch("p4")
+	s.Dispatch("p5")
+	ask(1)
+	if g := recv(); g.who != 1 || !strings.Contains(g.msg, "ptr=p5 prev=p4") {
+		t.Fatalf("the newest kept: %+v", g)
+	}
+	if !strings.Contains(s.Stat(), "3 messages sent, 2 pointers dropped") {
+		t.Fatalf("stat: %s", s.Stat())
+	}
+	// one kept and left past the deadline is dropped, and the next waited for
+	s.Dispatch("p6")
+	advance(11 * time.Second)
+	ask(2)
+	none()
+	s.Dispatch("p7")
+	if g := recv(); g.who != 2 || !strings.Contains(g.msg, "ptr=p7 prev=p6") {
+		t.Fatalf("after the stale: %+v", g)
+	}
+	if !strings.Contains(s.Stat(), "3 pointers dropped") {
+		t.Fatalf("stat: %s", s.Stat())
+	}
+}

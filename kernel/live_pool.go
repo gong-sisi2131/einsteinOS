@@ -22,6 +22,7 @@ type LiveStream struct {
 	N        int        // conversations kept alive and primed
 	Sample   []ForkFile // given to each conversation: uploaded to its sandbox before its first message
 	Prime    string     // .format template of that first message: {name} {n} {deadline} and the owner's Fields
+	Message  string     // .format template of the message for each pointer: {round} {pointer} {prev} {deadline} and the owner's Fields
 	Deadline time.Duration
 	// Fields are the owner's {fields} for the templates (the stream's address, its branch, …)
 	Fields func() map[string]string
@@ -31,10 +32,29 @@ type LiveStream struct {
 	ForkFn func(prompt string, files []ForkFile) (int64, error)
 	WaitFn func(pid int64)
 
-	mu    sync.Mutex
-	live  int // conversations started and not ended
-	forks int
+	mu      sync.Mutex
+	live    int // conversations started and not ended
+	forks   int
+	last    string         // the newest pointer dispatched
+	prev    string         // the one before it
+	pending *livePointer   // the newest pointer no conversation was waiting for: KEEP_LAST(1)
+	waiters []chan liveMsg // the conversations whose round is over, longest waiting first
+	sent    int            // messages sent
+	dropped int            // pointers no one was sent: an older one while a newer came, or past its deadline
 }
+
+type livePointer struct {
+	id, prev string
+	at       time.Time
+}
+
+type liveMsg struct {
+	text string
+	ok   bool
+}
+
+// liveNow is the clock of the pointers' ages
+var liveNow = time.Now
 
 var liveStreams = struct {
 	mu sync.Mutex
@@ -134,5 +154,60 @@ func (s *LiveStream) run() {
 func (s *LiveStream) Stat() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fmt.Sprintf("live %s: %d of %d conversations, %d started", s.Name, s.live, s.N, s.forks)
+	return fmt.Sprintf("live %s: %d of %d conversations, %d started, %d messages sent, %d pointers dropped", s.Name, s.live, s.N, s.forks, s.sent, s.dropped)
+}
+
+// message is the text for a pointer by the stream's template, .format as the prompts are; the
+// pointer alone when the stream has none.  s.mu held.
+func (s *LiveStream) message(p *livePointer) string {
+	s.sent++
+	if s.Message == "" {
+		return p.id
+	}
+	return s.format(s.Message, map[string]string{"round": fmt.Sprint(s.sent), "pointer": p.id, "prev": p.prev})
+}
+
+// Dispatch is a new pointer of the stream: it goes to one conversation, the one that has waited
+// longest for it; with none waiting — all are at work on an older one — it is kept for the first that
+// is free, and an older one kept is dropped: the pointer's decision is the newest's, as DDS keeps the
+// newest sample (KEEP_LAST(1)), an answer to an older one being past its deadline.  A pointer
+// dispatched again is not a new one.
+func (s *LiveStream) Dispatch(pointer string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pointer == "" || pointer == s.last {
+		return
+	}
+	s.prev, s.last = s.last, pointer
+	p := &livePointer{id: pointer, prev: s.prev, at: liveNow()}
+	if len(s.waiters) > 0 {
+		w := s.waiters[0]
+		s.waiters = s.waiters[1:]
+		w <- liveMsg{text: s.message(p), ok: true}
+		return
+	}
+	if s.pending != nil {
+		s.dropped++
+	}
+	s.pending = p
+}
+
+// Next is a conversation's next message, asked when its round is over: the pointer kept for it, if
+// it is not past the deadline, else the next one dispatched, waited for.
+func (s *LiveStream) Next() (string, bool) {
+	s.mu.Lock()
+	if p := s.pending; p != nil {
+		s.pending = nil
+		if s.Deadline <= 0 || liveNow().Sub(p.at) <= s.Deadline {
+			msg := s.message(p)
+			s.mu.Unlock()
+			return msg, true
+		}
+		s.dropped++
+	}
+	ch := make(chan liveMsg, 1)
+	s.waiters = append(s.waiters, ch)
+	s.mu.Unlock()
+	m := <-ch
+	return m.text, m.ok
 }
