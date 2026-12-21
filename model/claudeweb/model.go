@@ -799,6 +799,9 @@ func (m *Model) completionLoop(ctx context.Context, convID string, webReq *Compl
 		}
 		log.Printf("claudeweb: do_exit(%s) rounds=%d tools=%d continues=%d conv=%s%s%s",
 			exitCodeStr(code), st.rounds, st.totalTools, st.consecutiveContinues, truncate(st.convID, 8), diagSuffix(diag), kernel.RefusedHereSummary(st.convID))
+		if kernel.RoleRunsInSandbox(childRole) {
+			go m.dumpConversation(st.convID, childRole)
+		}
 		yield(&model.LLMResponse{
 			Content: &genai.Content{
 				Role:  "model",
@@ -816,6 +819,7 @@ func (m *Model) completionLoop(ctx context.Context, convID string, webReq *Compl
 rounds:
 	for round := 0; round < roleMaxRounds; round++ {
 		st.rounds = round + 1
+		roundStart := time.Now()
 
 		body, err := m.client.Completion(convID, webReq)
 		if err != nil {
@@ -1462,6 +1466,18 @@ rounds:
 		}
 
 		log.Printf("claudeweb: stop_reason=%q tools=%d text=%d", stopReason, len(collectedTools), textBuf.Len())
+		if kernel.RoleRunsInSandbox(childRole) {
+			// a conversation whose commands run in its sandbox: what it did in this round, and how
+			// long the round took from its request to the end of its stream — the one clock of the
+			// conversation this machine has; its transcript (conv_dump.go) has the sandbox's outputs
+			log.Printf("claudeweb: %s: round %d of %s took %.1fs, tools=%d text=%d", truncate(convID, 8), st.rounds, childRole, time.Since(roundStart).Seconds(), len(collectedTools), textBuf.Len())
+			for i := range collectedTools {
+				log.Printf("claudeweb: %s: round %d tool %d: %s %s", truncate(convID, 8), st.rounds, i+1, collectedTools[i].name, truncate(collectedTools[i].inputJSON.String(), 400))
+			}
+			if st.rounds%3 == 0 {
+				go m.dumpConversation(convID, childRole)
+			}
+		}
 		kernel.TouchByConv(convID)
 
 		// stop_reason="" means the SSE stream broke mid-generation.
