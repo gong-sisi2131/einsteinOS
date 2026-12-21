@@ -68,13 +68,7 @@ func leanGate(ws string, changed []string) (kind, text string) {
 			failed = append(failed, fmt.Sprintf(gateLeanSorryFmt, f))
 			continue
 		}
-		statement := "theorem " + leanCheckName + " : True := sorry"
-		content := text + "\n\ntheorem " + leanCheckName + " : True := trivial\n"
-		payload := axlePayload(statement, content)
-		resp := ""
-		for try := 0; try < 2 && strings.TrimSpace(resp) == ""; try++ {
-			resp = leanVerifyFn(payload)
-		}
+		resp := leanCheckText(text)
 		ok, msg, usable := AxleVerdict(resp)
 		switch {
 		case !usable:
@@ -100,6 +94,21 @@ func leanGate(ws string, changed []string) (kind, text string) {
 		return GateLeanUnchecked, strings.Join(unchecked, "\n")
 	}
 	return "", ""
+}
+
+// leanCheckText: Axle's answer on a whole Lean file — sent as the content of a proof of a
+// trivial statement appended to it, so every definition and proof in it is elaborated — asked
+// twice when the first gives nothing. A unit's changed files (leanGate) and the theory's files
+// (theory_lean_check.go) are checked with it.
+func leanCheckText(text string) string {
+	statement := "theorem " + leanCheckName + " : True := sorry"
+	content := text + "\n\ntheorem " + leanCheckName + " : True := trivial\n"
+	payload := axlePayload(statement, content)
+	resp := ""
+	for try := 0; try < 2 && strings.TrimSpace(resp) == ""; try++ {
+		resp = leanVerifyFn(payload)
+	}
+	return resp
 }
 
 var (

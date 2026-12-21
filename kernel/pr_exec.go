@@ -460,7 +460,16 @@ type devUnit struct {
 func dev_proof_preflight(pid int64, repo, branch, theory string) (string, error) {
 	const maxRepair = 2
 	if len(ParseSpecProofs(theory)) == 0 {
-		log.Printf("dev_proof_preflight: %s no axle_verify pairs in theory, nothing to check", repo)
+		if len(theoryLeanSections(theory)) == 0 {
+			log.Printf("dev_proof_preflight: %s no axle_verify pairs and no .lean file in theory, nothing to check", repo)
+			return theory, nil
+		}
+		// the theory's bare .lean files are checked whole by the kernel (theory_lean_check.go)
+		if !AxleAvailable() {
+			log.Printf("dev_proof_preflight: %s kernel has no Axle verifier — the theory's .lean files stay UNVERIFIED", repo)
+			return theory, nil
+		}
+		checkTheoryLean(repo, theory)
 		return theory, nil
 	}
 	if !AxleAvailable() {

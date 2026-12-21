@@ -420,6 +420,42 @@ func (l *ProofLedger) RecordAxle(payload, response string) {
 	}
 }
 
+// RecordFileCheck folds the kernel's own check of a whole theory file (theory_lean_check.go)
+// into the ledger: when the file checked, each of its theorems is verified; when it did not, the
+// theorems an error falls in are failed with those errors and the others are unverified (they
+// elaborated, beside a declaration that did not); when Axle gave no result, nothing changes.
+func (l *ProofLedger) RecordFileCheck(theorems []string, c theoryLeanCheck) {
+	if !c.Usable {
+		return
+	}
+	failed := map[string]bool{}
+	for _, n := range c.Failed {
+		failed[n] = true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, n := range theorems {
+		r := l.recs[n]
+		if r == nil {
+			r = &ProofRecord{Name: n}
+			l.recs[n] = r
+			l.order = append(l.order, n)
+		}
+		r.Attempts++
+		r.At = time.Now()
+		r.RespSHA = c.SHA
+		r.Degraded = false
+		switch {
+		case c.OK:
+			r.Status, r.Error, r.Note = ProofVerified, "", fmt.Sprintf("%s checked whole by the kernel", c.File)
+		case failed[n]:
+			r.Status, r.Error, r.Note = ProofFailed, proofTrunc(strings.Join(c.Errors, " | "), 400), ""
+		default:
+			r.Status, r.Error, r.Note = ProofUnverified, "", fmt.Sprintf("%s does not check: %s", c.File, strings.Join(c.Failed, ", "))
+		}
+	}
+}
+
 // MarkUnverified records that a theorem was expected but no Axle evidence could
 // be obtained (e.g. no credentials, network down). It never downgrades a
 // verified or failed record.
