@@ -1236,6 +1236,11 @@ func dev_review_unit(pid int64, repo, branch string, unitNum, totalUnits int, un
 			repo, unitNum, g.Failed)
 		return Proofs.FailVerdict(g)
 	}
+	// the unit's bare .lean theory files, as the kernel checked them (theory_lean_check.go)
+	if fv := theoryLeanReviewVerdict(unit.Files); fv != "" {
+		log.Printf("dev_review_unit: %s unit %d reviewer said PASS but the kernel's check of its theory files fails — overriding to FAIL", repo, unitNum)
+		return fv
+	}
 	if len(g.Unverified) > 0 {
 		log.Printf("dev_review_unit: %s unit %d PASS with %d UNVERIFIED theorem(s): %v",
 			repo, unitNum, len(g.Unverified), g.Unverified)
@@ -1296,6 +1301,7 @@ func dev_review_unit_inner(pid int64, repo, branch string, unitNum, totalUnits i
 	if tbl := Proofs.Table(SpecTheorems(unit.Theory)); tbl != "" {
 		c.WriteString("[PROOF STATUS]\n" + tbl)
 	}
+	c.WriteString(theoryLeanStatus(unit.Files))
 	if status["port_map"] != "" {
 		c.WriteString(fmt.Sprintf(reviewPortStepFmt, status["port_map"]))
 	}

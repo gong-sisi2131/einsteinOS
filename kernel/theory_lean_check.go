@@ -32,13 +32,14 @@ import (
 
 // theoryLeanCheck: the kernel's check of one of the theory's .lean files
 type theoryLeanCheck struct {
-	File   string   // the section's file
-	SHA    string   // of its text
-	Usable bool     // Axle gave a verification result
-	OK     bool     // every declaration elaborates, and no sorry
-	Failed []string // the declarations an error falls in, in the file's order
-	Errors []string // every error Axle answered, or the sorry the file holds
-	Stored bool     // an earlier check of the same text, kept on this machine
+	File     string   // the section's file
+	SHA      string   // of its text
+	Usable   bool     // Axle gave a verification result
+	OK       bool     // every declaration elaborates, and no sorry
+	Failed   []string // the declarations an error falls in, in the file's order
+	Errors   []string // every error Axle answered, or the sorry the file holds
+	Stored   bool     // an earlier check of the same text, kept on this machine
+	Theorems int      // the theorems the file declares
 }
 
 const (
@@ -264,6 +265,8 @@ func checkTheoryLean(repo, theory string) []theoryLeanCheck {
 	wg.Wait()
 	for i, c := range out {
 		theorems := TheoremNames(secs[i].content)
+		c.Theorems = len(theorems)
+		out[i] = c
 		theoryLeanChecks.Lock()
 		theoryLeanChecks.m[c.File] = c
 		theoryLeanChecks.Unlock()
@@ -294,4 +297,91 @@ func theoryLeanFailedNames(checks []theoryLeanCheck) []string {
 		}
 	}
 	return out
+}
+
+const (
+	// %[1]s the environment
+	theoryLeanStatusHead = "[PROOF STATUS] the unit's theory files, each checked whole by the kernel through Axle (%[1]s) before any unit ran:\n"
+	// %[1]s the file, %[2]d its theorems
+	theoryLeanStatusOKFmt = "  %[1]s CHECKED: every declaration elaborates (%[2]d theorem(s))\n"
+	// %[3]s the declarations, %[4]s Axle's errors
+	theoryLeanStatusFailedFmt = "  %[1]s FAILED: %[3]s — %[4]s\n"
+	// %[2]s why
+	theoryLeanStatusUncheckedFmt = "  %[1]s UNCHECKED: %[2]s\n"
+	// %[1]s the failing declarations by file; "proof_failed:" is what classify_dev_failure reads
+	theoryLeanReviewFailFmt = "FAIL: proof_failed: the kernel's Axle check of the unit's theory files: %[1]s"
+)
+
+// unitLeanFiles: the .lean files of a unit's modules ("SchemaValidation.lean#items: …" is the
+// file SchemaValidation.lean), each once.
+func unitLeanFiles(modules []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range modules {
+		f := strings.TrimSpace(m)
+		if i := strings.Index(f, "#"); i >= 0 {
+			f = strings.TrimSpace(f[:i])
+		}
+		if strings.HasSuffix(f, ".lean") && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// unitLeanChecks: the kernel's checks of the unit's files ("" files it has none of are left out)
+func unitLeanChecks(modules []string) []theoryLeanCheck {
+	theoryLeanChecks.Lock()
+	defer theoryLeanChecks.Unlock()
+	var out []theoryLeanCheck
+	for _, f := range unitLeanFiles(modules) {
+		if c, ok := theoryLeanChecks.m[f]; ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// theoryLeanStatus: what the kernel measured of the unit's theory files, as a prompt block
+// ("" when it checked none of them). A unit's conversation and its review are given it with the
+// proof ledger's table (51945f22), which holds only the marked proofs and so was empty for a
+// theory of bare .lean files: 12/21 unit u47cf55cfbe's two reviews (5d5add1d, 3d153ced) were
+// told nothing of SchemaValidation.lean's proofs and spent 244 tool calls and two hours checking
+// them through Axle themselves.
+func theoryLeanStatus(modules []string) string {
+	cs := unitLeanChecks(modules)
+	if len(cs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf(theoryLeanStatusHead, leanCheckEnvironment))
+	for _, c := range cs {
+		switch {
+		case !c.Usable:
+			b.WriteString(fmt.Sprintf(theoryLeanStatusUncheckedFmt, c.File, proofTrunc(strings.Join(c.Errors, "; "), 200)))
+		case c.OK:
+			b.WriteString(fmt.Sprintf(theoryLeanStatusOKFmt, c.File, c.Theorems))
+		default:
+			b.WriteString(fmt.Sprintf(theoryLeanStatusFailedFmt, c.File, c.Theorems, strings.Join(c.Failed, ", "),
+				proofTrunc(strings.Join(c.Errors, " | "), 400)))
+		}
+	}
+	return b.String()
+}
+
+// theoryLeanReviewVerdict: a review's PASS made a FAIL when the kernel's own check found one of
+// the unit's theory files failing — what the review wrote about Lean is not an input (51945f22)
+// ("" when none fails).
+func theoryLeanReviewVerdict(modules []string) string {
+	var failed []theoryLeanCheck
+	for _, c := range unitLeanChecks(modules) {
+		if c.Usable && !c.OK {
+			failed = append(failed, c)
+		}
+	}
+	if len(failed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(theoryLeanReviewFailFmt, strings.Join(theoryLeanFailedNames(failed), "; "))
 }

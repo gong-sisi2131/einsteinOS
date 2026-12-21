@@ -1408,6 +1408,7 @@ func (r *devRun) unitPrompt(unit DevPlanNode, idx, total, attempt int, fail DevF
 	if tbl := Proofs.Table(SpecTheorems(devUnitFromNode(unit, r.sections).Theory)); tbl != "" {
 		c.WriteString("[PROOF STATUS]\n" + tbl)
 	}
+	c.WriteString(theoryLeanStatus(unit.Modules))
 	c.WriteString(fmt.Sprintf("[TASK]\n%s\n\n", r.task))
 	c.WriteString(newDevRepoFacts(r.devRepo, baseRef, devUnitMirrorDir(r.devRepo, unit.ID)).Block())
 	build, test := devVerifyScripts(unit.ID)
