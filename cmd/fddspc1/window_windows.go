@@ -31,13 +31,11 @@ var (
 	procDeleteDC           = gdi32.NewProc("DeleteDC")
 )
 
-// screen pixels, as the screenshots and the sender's canvas are
 func init() { procSetProcessDPIAware.Call() }
 
 type rect struct{ Left, Top, Right, Bottom int32 }
 type point struct{ X, Y int32 }
 
-// findWindow: the first visible, not minimized top-level window whose title matches pattern
 func findWindow(pattern string) uintptr {
 	var found uintptr
 	cb := syscall.NewCallback(func(h uintptr, _ uintptr) uintptr {
@@ -75,7 +73,6 @@ func clientRect(pattern string) (uintptr, rect, point, bool) {
 	return h, r, p, true
 }
 
-// clientSize: the game window's client area, screen pixels
 func clientSize(pattern string) (int, int, bool) {
 	_, r, _, ok := clientRect(pattern)
 	return int(r.Right - r.Left), int(r.Bottom - r.Top), ok
@@ -90,7 +87,6 @@ type bitmapInfoHeader struct {
 	ClrUsed, ClrImportant        uint32
 }
 
-// screenshot: the game window's client area from the screen (GDI BitBlt, 32-bit top-down DIB)
 func screenshot(pattern string) (image.Image, error) {
 	_, r, p, ok := clientRect(pattern)
 	if !ok {

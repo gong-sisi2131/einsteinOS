@@ -35,10 +35,10 @@ var (
 const (
 	wsPopup          = 0x80000000
 	wsExLayered      = 0x00080000
-	wsExTransparent  = 0x00000020 // the mouse goes through to the game
+	wsExTransparent  = 0x00000020
 	wsExTopmost      = 0x00000008
-	wsExToolwindow   = 0x00000080 // no taskbar button
-	wsExNoactivate   = 0x08000000 // the game keeps the focus
+	wsExToolwindow   = 0x00000080
+	wsExNoactivate   = 0x08000000
 	swShowNoActivate = 4
 	lwaColorkey      = 0x1
 	lwaAlpha         = 0x2
@@ -47,7 +47,7 @@ const (
 	wmDestroy        = 0x0002
 	blackBrush       = 4
 	nullPen          = 8
-	markerAlpha      = 130 // of 255: the card stays visible under the disc
+	markerAlpha      = 130
 )
 
 type wndClassEx struct {
@@ -83,8 +83,6 @@ var (
 	hinst     uintptr
 )
 
-// wndProc: the disc painted in Tiffany blue on black (black the colour key: transparent), the window
-// gone at its timer
 func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	switch m {
 	case wmPaint:
@@ -115,8 +113,6 @@ func wndProc(h uintptr, m uint32, wp, lp uintptr) uintptr {
 	return r
 }
 
-// showMarker: a semi-transparent Tiffany-blue disc of radius r at (x, y) on the screen, on top, the
-// mouse passing through it and the focus left to the game, gone after d — it marks, it does not click
 func showMarker(x, y, r int, d time.Duration) {
 	go func() {
 		runtime.LockOSThread()
@@ -148,7 +144,6 @@ func showMarker(x, y, r int, d time.Duration) {
 	}()
 }
 
-// clientOrigin: the game window's client area's top left on the screen
 func clientOrigin(pattern string) (int, int, bool) {
 	_, _, p, ok := clientRect(pattern)
 	return int(p.X), int(p.Y), ok

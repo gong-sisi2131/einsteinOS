@@ -7,7 +7,6 @@ import (
 	"google.golang.org/adk/v2/net/mjlayout"
 )
 
-// A discard is marked on its card's slot, a pong on 碰 and a pass on 过, as net/mjlayout places them.
 func TestTheMarkerIsOnTheAdvisedAction(t *testing.T) {
 	hand := []string{"1m", "6m", "9m", "9s", "1p", "2p", "5p", "9p", "E", "W", "C", "F", "P", "8s"}
 	x, y, r, ok := target(fddsanswers.Answer{Kind: "discard", Choice: "9s", Drawn: "8s", Hand: hand}, "1726x971+85")
