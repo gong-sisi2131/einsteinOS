@@ -37,29 +37,45 @@ const (
 )
 
 // theoryFileFixRunner runs one proof_fix conversation to its end and gives the files it left in
-// /mnt/user-data/outputs, by name. A var so tests can stand in for the conversation.
+// /mnt/user-data/outputs, by name. A var so tests can stand in for the conversation. The
+// conversation's id is read after it ended, as ref_theorize_leaf reads it: 12/21 10:31-13:13
+// the four repair conversations (74305e2c, 676b7154, e4955e02, 23b363d3) were registered with no
+// role and no file of theirs was looked for (no chunk_files line), their id read right after
+// the fork, before the conversation had one, and every file was "not taken: no file of that
+// name was left at /mnt/user-data/outputs" — both pipelines blocked at 12:24:00 and 13:13:33.
 var theoryFileFixRunner = func(pid int64, repo, role string, attempt int, prompt string) map[string]string {
-	child, err := ForkWithRole(prompt, ".", role)
+	child, err := theoryFixForkFn(prompt, role)
 	if err != nil {
 		log.Printf("dev_repair_proofs: proof_fix child failed: %v", err)
 		return nil
 	}
-	var convID string
-	if m := getMeta(child); m != nil && m.ConvID != "" {
-		convID = m.ConvID
-		RegisterConv(pid, convID, repo, role, attempt)
-	}
-	Wait(child)
+	theoryFixWaitFn(child)
+	convID := theoryFixConvIDFn(child)
 	if convID == "" {
+		log.Printf("dev_repair_proofs: %s %s: the conversation has no id after it ended — its files cannot be read", repo, role)
 		return nil
 	}
+	RegisterConv(pid, convID, repo, role, attempt)
 	ConvDone(convID, "done")
 	out := map[string]string{}
-	for _, f := range chunkFilesFor(convID) {
+	for _, f := range theoryFixFilesFn(convID) {
 		out[f.Name] = string(f.Content)
 	}
 	return out
 }
+
+// the conversation's fork, wait, id and files, as theoryFileFixRunner uses them; vars for tests
+var (
+	theoryFixForkFn   = func(prompt, role string) (int64, error) { return ForkWithRole(prompt, ".", role) }
+	theoryFixWaitFn   = Wait
+	theoryFixConvIDFn = func(pid int64) string {
+		if m := getMeta(pid); m != nil {
+			return m.ConvID
+		}
+		return ""
+	}
+	theoryFixFilesFn = chunkFilesFor
+)
 
 // leanSkeleton: the file's lines with each named declaration's proof taken out — the
 // declaration's lines up to its first ":=" kept, whitespace made one — so two files with the

@@ -184,3 +184,30 @@ func TestTheRepairedTheoryIsStoredForTheCommit(t *testing.T) {
 		t.Fatalf("stored %v", shas)
 	}
 }
+
+// The repair conversation's files are read by the id it has once it ended. 12/21 the id was
+// read right after the fork, before the conversation had one, and no file of the four repair
+// conversations was looked for.
+func TestTheRepairsFilesAreReadByTheIdItHasWhenItEnds(t *testing.T) {
+	oldF, oldW, oldI, oldD := theoryFixForkFn, theoryFixWaitFn, theoryFixConvIDFn, theoryFixFilesFn
+	defer func() { theoryFixForkFn, theoryFixWaitFn, theoryFixConvIDFn, theoryFixFilesFn = oldF, oldW, oldI, oldD }()
+	ended := false
+	theoryFixForkFn = func(prompt, role string) (int64, error) { return 77, nil }
+	theoryFixWaitFn = func(pid int64) (int64, int, error) { ended = true; return 0, 0, nil }
+	theoryFixConvIDFn = func(pid int64) string {
+		if !ended {
+			return ""
+		}
+		return "74305e2c-2c5a-41b7-88d4-a1825b875727"
+	}
+	theoryFixFilesFn = func(convID string) []chunkFile {
+		if convID != "74305e2c-2c5a-41b7-88d4-a1825b875727" {
+			return nil
+		}
+		return []chunkFile{{Name: "SchemaValidation.lean", Content: []byte(schemaValidationLean)}}
+	}
+	got := theoryFileFixRunner(1, "gong-sisi2131/einsteinOS", "proof_fix_1", 1, "p")
+	if got["SchemaValidation.lean"] != schemaValidationLean {
+		t.Fatalf("files %v", got)
+	}
+}
