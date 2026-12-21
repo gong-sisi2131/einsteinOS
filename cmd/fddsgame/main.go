@@ -178,6 +178,12 @@ func State(capture string, segs int, recs []any) (string, []nnmj.Event) {
 			evs = append(evs, e)
 		}
 	}
+	return line(capture, segs, len(evs), h), evs
+}
+
+// line is the hand as the state line: what the conversation reads, whichever way the hand was
+// followed to where it is (State, Replay).
+func line(capture string, segs, events int, h *nnmj.Hand) string {
 	seen := h.Seen
 	if len(seen) > 8 {
 		seen = seen[len(seen)-8:]
@@ -187,7 +193,7 @@ func State(capture string, segs int, recs []any) (string, []nnmj.Event) {
 		pending = "none"
 	}
 	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] greedy=%s settled=%v",
-		capture, segs, len(evs), h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), h.Settled), evs
+		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), h.Settled)
 }
 
 func dash(s string) string {
