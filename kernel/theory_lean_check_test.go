@@ -256,3 +256,18 @@ func TestAReviewsPassIsNotTakenOverTheKernelsFailedCheck(t *testing.T) {
 		t.Fatalf("verdict %q", v)
 	}
 }
+
+// The theory's last file is what is sent to Axle, not the listing of light files after it.
+// 12/21 the last file of both theories failed on the listing's first line ("unexpected token '['").
+func TestTheLastTheoryFileIsSentWithoutTheLightFilesListing(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	var sent string
+	leanVerifyFn = func(p string) string { sent = p; return fakeAxleAt(t, "", "")(p) }
+	theory := schemaValidationSection + "\n\n" + theoryLightFilesHeader + "\n  go.mod (12 lines)\n  internal/gen.go (40 lines)\n"
+	c := checkTheoryLean("r", theory)[0]
+	if strings.Contains(sent, "LIGHT FILES") || strings.Contains(sent, "go.mod (12 lines)") || !strings.Contains(sent, "end EinsteinOS.Validate") || !c.OK {
+		t.Fatalf("sent %.300s", sent[strings.Index(sent, "end EinsteinOS"):])
+	}
+}

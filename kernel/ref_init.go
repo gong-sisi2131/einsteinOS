@@ -25,6 +25,9 @@ type theorem_entry struct {
 // prompts and the local mirror both use it).
 const TheoryOutputsDir = "/mnt/user-data/outputs"
 
+// theoryLightFilesHeader: the line in front of the listing of light files a theory ends with
+const theoryLightFilesHeader = "[LIGHT FILES — structure only, no LAYER 1a/1b]"
+
 // theorizeFacts: the kernel's contracts with a theory conversation, as facts —
 // %[1]s TheoryOutputsDir, %[2]s/%[3]s the proof reference's URL and clone dir,
 // %[4]s the proofs under it, %[5]s the Axle facts (axleFacts), %[6]s the done line.
@@ -473,7 +476,7 @@ func ref_theorize(parent int64, owner, name, sha, diff string, nfiles int, msg s
 	// step 4: light files → kernel appends listing, no child needed
 	if len(light) > 0 {
 		var sb strings.Builder
-		sb.WriteString("\n\n[LIGHT FILES — structure only, no LAYER 1a/1b]\n")
+		sb.WriteString("\n\n" + theoryLightFilesHeader + "\n")
 		for _, lf := range light {
 			sb.WriteString(fmt.Sprintf("  %s (%d lines)\n", lf.path, lf.lines))
 		}

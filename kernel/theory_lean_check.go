@@ -56,13 +56,22 @@ const (
 
 // theoryLeanSections: the theory's .lean files, one section each (the last one per file, as
 // the planner takes them), by name — each one's content the file's text, without the section's
-// "## FILE:" (or "## MODULE:") line, which dev_extract_file_sections keeps and Lean cannot read.
+// "## FILE:" (or "## MODULE:") line, which dev_extract_file_sections keeps and Lean cannot read,
+// and without the light files' listing the theory ends with.
 func theoryLeanSections(theory string) []devFileSection {
 	last := map[string]devFileSection{}
 	for _, s := range dev_extract_file_sections(theory) {
 		if strings.HasSuffix(s.path, ".lean") {
 			if first, rest, ok := strings.Cut(s.content, "\n"); ok && (strings.Contains(first, "## FILE") || strings.Contains(first, "## MODULE")) {
 				s.content = strings.TrimSpace(rest)
+			}
+			// the theory's last section runs on into the listing of light files ref_theorize
+			// appends (step 4), which is no Lean: 12/21 10:31:20 ValidationVocabularyMetaSchema.lean
+			// (einsteinOS, the carried theory's last module) and 12:43:32 GapSubmessageEncoding.lean
+			// (Fast-DDS, the last file theorized) failed "-:913:0 / -:318:0: unexpected token '[';
+			// expected command" on that line, and their repairs were asked for a file that is right
+			if i := strings.Index(s.content, theoryLightFilesHeader); i >= 0 {
+				s.content = strings.TrimSpace(s.content[:i])
 			}
 			last[s.path] = s
 		}
