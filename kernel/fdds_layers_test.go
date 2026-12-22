@@ -514,3 +514,49 @@ func TestALockAKilledFetchLeftIsRemoved(t *testing.T) {
 		}
 	}
 }
+
+// A conversation that commits its layer in the layers' repository itself: kept when its infer runs
+// (the kernel's commit on top of it), and taken back with it — HEAD where it was before — when not:
+// the newest is read from HEAD, and a layer that failed is not one.
+func TestALayerItsConversationCommittedIsKeptOrTakenBack(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
+	dir, prompts := fddsLayerTest(t, repo)
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	commits := func(script string) {
+		var mu sync.Mutex
+		fddsLayerForkFn = func(p string) (int64, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			*prompts = append(*prompts, p)
+			i := strings.Index(p, "write the layer in ")
+			d := strings.TrimSuffix(strings.Fields(p[i+len("write the layer in "):])[0], ",")
+			os.WriteFile(filepath.Join(d, "infer"), []byte(script), 0o755)
+			gitT(t, dir, "add", "-A")
+			gitT(t, dir, "commit", "-qm", "the conversation's own")
+			return int64(len(*prompts)), nil
+		}
+	}
+	h1 := fddsLayerMore(t, repo, 1)
+	fddsSaz = fddsSazState{head: h1, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	commits("#!/bin/sh\necho one\n")
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if n, upto := fddsLayersNewest(dir); n != 1 || upto != h1 {
+		t.Fatalf("its own commit, then the kernel's: newest %d up to %q", n, upto)
+	}
+	before := strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD"))
+	h2 := fddsLayerMore(t, repo, 1)
+	fddsSaz.mu.Lock()
+	fddsSaz.head = h2
+	fddsSaz.mu.Unlock()
+	commits("#!/bin/sh\nexit 4\n")
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if n, _ := fddsLayersNewest(dir); n != 1 {
+		t.Fatalf("a failed layer it committed is taken: newest %d", n)
+	}
+	if got := strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD")); got != before {
+		t.Fatalf("HEAD %s, want it back at %s", got, before)
+	}
+}

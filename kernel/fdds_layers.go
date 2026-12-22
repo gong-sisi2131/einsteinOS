@@ -63,6 +63,7 @@ var fddsLayers struct {
 	syncFailed int
 	made       int
 	failed     int
+	prevHead   string // the layers' repository's HEAD before the layer being made: back to it when it is not kept
 	lastFrom   string // the last hand given to a layer: the hand's ref from …
 	lastTo     string // … to
 	inferring  bool
@@ -334,6 +335,10 @@ func fddsLayerUpdate(n int, upto, head string) {
 	// content inserted, .format): 12/22 17:04 and 17:47 the fields alone were answered with a
 	// page of text and no command, twice, and nothing was written
 	prompt := Bagu(fmt.Sprintf(fddsLayerWhereFmt, records, url), fmt.Sprintf(fddsLayerWhatFmt, from, head, next), content, "1", spawnTo())
+	prevHead, _ := fddsLayerGit(FddsLayersDir, 10*time.Second, "rev-parse", "-q", "--verify", "HEAD")
+	l.mu.Lock()
+	l.prevHead = prevHead
+	l.mu.Unlock()
 	t0 := time.Now()
 	pid, err := fddsLayerForkFn(prompt)
 	if err != nil {
@@ -353,6 +358,16 @@ func fddsLayerUpdate(n int, upto, head string) {
 func fddsLayerKeep(n int, layerDir, records, head string) {
 	l := &fddsLayers
 	fail := func(why string) {
+		// what the conversation committed of it in the layers' repository goes too: the newest is
+		// read from HEAD
+		l.mu.Lock()
+		prev := l.prevHead
+		l.mu.Unlock()
+		if prev != "" {
+			fddsLayerGit(FddsLayersDir, time.Minute, "reset", "-q", "--hard", prev)
+		} else {
+			fddsLayerGit(FddsLayersDir, time.Minute, "update-ref", "-d", "HEAD")
+		}
 		os.RemoveAll(layerDir)
 		l.mu.Lock()
 		l.failed++
@@ -377,7 +392,7 @@ func fddsLayerKeep(n int, layerDir, records, head string) {
 		fail(err.Error())
 		return
 	}
-	if _, err := fddsLayerGit(FddsLayersDir, time.Minute, "commit", "-q", "-m", fmt.Sprintf("layer %d: the hand's ref up to %s; on it %s (%.1fs)", n, head, line, took.Seconds())); err != nil {
+	if _, err := fddsLayerGit(FddsLayersDir, time.Minute, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("layer %d: the hand's ref up to %s; on it %s (%.1fs)", n, head, line, took.Seconds())); err != nil {
 		fail(err.Error())
 		return
 	}
