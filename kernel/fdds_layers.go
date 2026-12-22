@@ -75,8 +75,19 @@ var fddsLayers struct {
 }
 
 // fddsLayerGitEnv: ssh as ls-remote's (its connection kept), the deploy key, and an author.
-func fddsLayerGitEnv() []string {
-	ssh := FddsSazSSHCommand()
+func fddsLayerGitEnv() []string { return fddsLayerGitEnvSSH(FddsSazSSHCommand()) }
+
+// fddsLayerRecordsSSH is the records' ssh: a connection of its own, not the one the 1 s reads share
+// (ControlMaster), and patient.  12/22 15:13–16:26 on linux1 the records' fetches went through the
+// reads' connection: the reads waited behind them (longest 317 s), its keep-alive (15 s, twice)
+// unanswered under the load closed it ("read from master failed: Broken pipe"), the fetch with it.
+func fddsLayerRecordsSSH() string {
+	return "ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new" +
+		" -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+}
+
+// fddsLayerGitEnvSSH: git's environment with the given ssh, the deploy key, and an author.
+func fddsLayerGitEnvSSH(ssh string) []string {
 	if FddsSazKey != "" {
 		ssh += " -i " + FddsSazKey + " -o IdentitiesOnly=yes"
 	}
@@ -86,10 +97,20 @@ func fddsLayerGitEnv() []string {
 
 // fddsLayerGit runs git in dir, bounded by timeout.
 func fddsLayerGit(dir string, timeout time.Duration, args ...string) (string, error) {
+	return fddsLayerGitWith(fddsLayerGitEnv(), dir, timeout, args...)
+}
+
+// fddsLayerRecordsGit runs git in the records' repository, on their own ssh connection.
+func fddsLayerRecordsGit(dir string, timeout time.Duration, args ...string) (string, error) {
+	return fddsLayerGitWith(fddsLayerGitEnvSSH(fddsLayerRecordsSSH()), dir, timeout, args...)
+}
+
+// fddsLayerGitWith runs git in dir with env, bounded by timeout.
+func fddsLayerGitWith(env []string, dir string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = fddsLayerGitEnv()
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return strings.TrimSpace(string(out)), fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
@@ -142,8 +163,8 @@ var fddsLayerGPUsFn = func() string {
 	return "none"
 }
 
-// fddsLayerSyncTimeout bounds a clone or fetch of the capture's repository.
-var fddsLayerSyncTimeout = 5 * time.Minute
+// fddsLayerSyncTimeout bounds one fetch of the records (a killed fetch keeps nothing of its own).
+var fddsLayerSyncTimeout = 30 * time.Minute
 
 // fddsLayerDeepen is how many commits a fetch of the records goes back at a time.
 var fddsLayerDeepen = 200
@@ -183,8 +204,9 @@ func fddsLayerSync(dir string) error {
 			return err
 		}
 	}
+	fddsLayerUnlock(dir)
 	if _, err := fddsLayerGit(dir, 10*time.Second, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+FddsSazBranch); err != nil {
-		if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--depth", strconv.Itoa(fddsLayerDeepen), "origin", refs); err != nil {
+		if _, err := fddsLayerRecordsGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--depth", strconv.Itoa(fddsLayerDeepen), "origin", refs); err != nil {
 			return err
 		}
 	}
@@ -199,15 +221,34 @@ func fddsLayerSync(dir string) error {
 		if fddsLayerHandOn() {
 			return errFddsHandOn
 		}
-		if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--deepen", strconv.Itoa(fddsLayerDeepen), "origin", refs); err != nil {
+		if _, err := fddsLayerRecordsGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--deepen", strconv.Itoa(fddsLayerDeepen), "origin", refs); err != nil {
 			return err
 		}
 	}
-	if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--prune", "origin", refs); err != nil {
+	if _, err := fddsLayerRecordsGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--prune", "origin", refs); err != nil {
 		return err
 	}
 	_, err := fddsLayerGit(dir, time.Minute, "checkout", "-q", "-f", "--detach", "origin/"+FddsSazBranch)
 	return err
+}
+
+// fddsLayerUnlock removes the locks a git of the records' left when it was killed (its deadline):
+// only one of the kernel's runs there at a time, so a lock at the start of a fetch is a dead one's.
+// 12/22 15:30 a fetch killed left shallow.lock, and every fetch after it, every 3 min for an hour,
+// stopped at it ("Another git process seems to be running … opened by 'git commit'").
+func fddsLayerUnlock(dir string) {
+	g := filepath.Join(dir, ".git")
+	for _, f := range []string{"shallow.lock", "index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "FETCH_HEAD.lock"} {
+		if os.Remove(filepath.Join(g, f)) == nil {
+			log.Printf("[fdds_layers] the records: %s, left by a git killed, removed", f)
+		}
+	}
+	filepath.Walk(filepath.Join(g, "refs"), func(p string, fi os.FileInfo, err error) error {
+		if err == nil && !fi.IsDir() && strings.HasSuffix(p, ".lock") && os.Remove(p) == nil {
+			log.Printf("[fdds_layers] the records: %s, left by a git killed, removed", strings.TrimPrefix(p, g+"/"))
+		}
+		return nil
+	})
 }
 
 // fddsLayerTick, at each read: a hand over whose ref moved since the newest layer was made starts the

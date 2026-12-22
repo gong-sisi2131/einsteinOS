@@ -461,3 +461,50 @@ func TestInAHandTheCommitAloneIsFetched(t *testing.T) {
 		t.Fatalf("the line: %q", got)
 	}
 }
+
+// The records' fetches go on an ssh connection of their own: not the one the 1 s reads share
+// (ControlMaster), whose keep-alive closed it under their load and the reads with it.
+func TestTheRecordsGoOnAConnectionOfTheirOwn(t *testing.T) {
+	r := fddsLayerRecordsSSH()
+	if !strings.Contains(r, "ControlMaster=no") || !strings.Contains(r, "ControlPath=none") || strings.Contains(r, "ControlPersist") {
+		t.Fatalf("records' ssh: %s", r)
+	}
+	if !strings.Contains(FddsSazSSHCommand(), "ControlMaster=auto") {
+		t.Fatalf("the reads' ssh lost its kept connection: %s", FddsSazSSHCommand())
+	}
+	var env string
+	for _, e := range fddsLayerGitEnvSSH(r) {
+		if strings.HasPrefix(e, "GIT_SSH_COMMAND=") {
+			env = e
+		}
+	}
+	if !strings.Contains(env, "ControlPath=none") {
+		t.Fatalf("git's ssh for the records: %s", env)
+	}
+}
+
+// A lock a killed git left in the records (shallow.lock, a ref's) is removed at the next fetch,
+// which goes on: not every fetch after it stopped at it.
+func TestALockAKilledFetchLeftIsRemoved(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
+	dir, _ := fddsLayerTest(t, repo)
+	records := dir + ".records"
+	if err := fddsLayerSync(records); err != nil {
+		t.Fatal(err)
+	}
+	h := fddsLayerMore(t, repo, 2)
+	os.WriteFile(filepath.Join(records, ".git", "shallow.lock"), nil, 0o644)
+	os.MkdirAll(filepath.Join(records, ".git", "refs", "remotes", "origin"), 0o755)
+	os.WriteFile(filepath.Join(records, ".git", "refs", "remotes", "origin", "main.lock"), nil, 0o644)
+	if err := fddsLayerSync(records); err != nil {
+		t.Fatalf("the fetch after the locks: %v", err)
+	}
+	if got := strings.TrimSpace(gitT(t, records, "rev-parse", "origin/main")); got != h {
+		t.Fatalf("origin/main %s, want %s", got, h)
+	}
+	for _, f := range []string{"shallow.lock", "refs/remotes/origin/main.lock"} {
+		if _, err := os.Stat(filepath.Join(records, ".git", f)); err == nil {
+			t.Fatalf("%s left", f)
+		}
+	}
+}
