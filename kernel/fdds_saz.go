@@ -103,11 +103,12 @@ func FddsSazContinue() (string, bool) {
 // FddsSazDecoder and FddsSazDecoderSHA256: the capture's reader — cmd/fddsgame, Go as the kernel,
 // built static for linux/amd64 and pinned by its commit on the branch fdds-bin — which reads the
 // repository's incremental segments in their order and says the hand at the newest one, the decision
-// pending and a hint (greedy=) that it never pushes — the answer is the conversation's -choice; put in the prompt by .format, so a conversation fetches and
+// pending, a hint (greedy=) that it never pushes and the line of linux1's newest layer for the commit
+// (layer=, fdds_layers.go; - until pushed) — the answer is the conversation's -choice; put in the prompt by .format, so a conversation fetches and
 // runs it and does not write a reader: 12/18 02:53-02:58 e6a5cacc and 1b6e800b spent 26 and 11 tool
 // calls, 3 and 2 minutes, before one answer each, past its deadline
-var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/cfbdafca484ddf2b69b4f78d779640c6bf1f4041/fddsgame"
-var FddsSazDecoderSHA256 = "b654f8a3f8cbc7cb26bc0d3ef7151bce8b96f0b7ed3d0f7b3f47c7d1f1bfd0a7"
+var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/42a2382e309dc8727c179aab2290357c2496d1b9/fddsgame"
+var FddsSazDecoderSHA256 = "f650c560a0bd675d058bf48d7c5b4bb7522274274b44aee5bb4b230eb1440708"
 
 // FddsSazAnswerBranch: the branch of the capture's repository the live conversation pushes its
 // answers to, one commit an answer ("<sha> <choice>"), mailed from there by the repository's Action
