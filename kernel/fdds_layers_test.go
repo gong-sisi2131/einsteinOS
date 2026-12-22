@@ -346,3 +346,21 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 		t.Fatalf("the one conversation's prompt:\n%s", msg)
 	}
 }
+
+// The status line written every ten reads says the layers' state: the newest and what it was made up
+// to, the made and the not kept, the lines pushed and passed over, the last error.
+func TestTheStatusLineSaysTheLayers(t *testing.T) {
+	dir, _ := fddsLayerTest(t, "git@github.com:o/r.git")
+	fddsLayerOne(t, dir, "#!/bin/sh\necho x\n")
+	fddsLayers.mu.Lock()
+	fddsLayers.pushed, fddsLayers.passed, fddsLayers.lastErr = 4, 1, "infer: exit status 2"
+	fddsLayers.mu.Unlock()
+	line := fddsSazStatusLine()
+	if !strings.Contains(line, "layers: newest 1 (up to x)") || !strings.Contains(line, "lines pushed 4, passed over 1") || !strings.Contains(line, "last error infer: exit status 2") {
+		t.Fatalf("status: %s", line)
+	}
+	FddsLayersDir = ""
+	if strings.Contains(fddsSazStatusLine(), "layers:") {
+		t.Fatalf("layers said when off")
+	}
+}

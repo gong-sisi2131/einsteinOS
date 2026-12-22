@@ -497,3 +497,20 @@ func dash7(sha string) string {
 	}
 	return short7(sha)
 }
+
+// fddsLayerStat is the layers' state in a few words, for fdds_saz's status line; empty when off.
+func fddsLayerStat() string {
+	if FddsLayersDir == "" {
+		return ""
+	}
+	n, upto := fddsLayersNewest(FddsLayersDir)
+	l := &fddsLayers
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made and %d not kept since start, making: %v; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.updating, l.pushed, l.passed, l.lastTook.Seconds())
+	if l.lastErr != "" {
+		line += ", last error " + fddsTail(l.lastErr, 120)
+	}
+	return line
+}

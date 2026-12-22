@@ -126,5 +126,8 @@ func fddsSazStatusLine() string {
 	if p != nil {
 		line += "; " + p.Stat()
 	}
+	if ls := fddsLayerStat(); ls != "" {
+		line += "; " + ls
+	}
 	return line
 }
