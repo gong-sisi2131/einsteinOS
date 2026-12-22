@@ -799,7 +799,9 @@ func (m *Model) completionLoop(ctx context.Context, convID string, webReq *Compl
 		}
 		log.Printf("claudeweb: do_exit(%s) rounds=%d tools=%d continues=%d conv=%s%s%s",
 			exitCodeStr(code), st.rounds, st.totalTools, st.consecutiveContinues, truncate(st.convID, 8), diagSuffix(diag), kernel.RefusedHereSummary(st.convID))
-		if kernel.RoleRunsInSandbox(childRole) {
+		// the layer's conversation too (kernel/fdds_layers.go): 12/22 17:04 and 17:47 what it
+		// answered instead of a command was on the proxy's page only, read by the person by hand
+		if kernel.RoleRunsInSandbox(childRole) || childRole == kernel.RoleFddsLayer {
 			go m.dumpConversation(st.convID, childRole)
 		}
 		yield(&model.LLMResponse{
