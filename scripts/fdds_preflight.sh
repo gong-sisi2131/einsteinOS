@@ -73,6 +73,22 @@ if [ -n "${EINSTEINOS_FDDS_SAZ_REPO:-}" ]; then
 fi
 [ -f "$KEY" ] && ok "deploy key $KEY (for fdds_collect_logs.sh)" || warn "no deploy key $KEY: fdds_collect_logs.sh will not push"
 
+# the layers: a repository on this machine, and the deploy key able to push their lines
+if [ -n "${EINSTEINOS_FDDS_LAYERS:-}" ]; then
+  mkdir -p "$(dirname "$EINSTEINOS_FDDS_LAYERS")" 2>/dev/null && touch "$(dirname "$EINSTEINOS_FDDS_LAYERS")/.w" 2>/dev/null && rm -f "$(dirname "$EINSTEINOS_FDDS_LAYERS")/.w" \
+    && ok "layers: $EINSTEINOS_FDDS_LAYERS (newest $(N=$(git -C "$EINSTEINOS_FDDS_LAYERS" ls-tree --name-only HEAD 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -1); echo "${N:-none: the first is made when the first hand is over}"))" \
+    || bad "layers: $(dirname "$EINSTEINOS_FDDS_LAYERS") is not writable"
+  if [ -n "${EINSTEINOS_FDDS_SAZ_REPO:-}" ]; then
+    T=$(mktemp -d); git -C "$T" init -q
+    C=$(git -C "$T" -c user.name=p -c user.email=p@p commit-tree "$(git -C "$T" hash-object -t tree -w /dev/null)" -m preflight)
+    OUT=$(cd "$T" && GIT_SSH_COMMAND="ssh -i ${EINSTEINOS_FDDS_SAZ_KEY:-$KEY} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10" timeout 30 git push --dry-run "$EINSTEINOS_FDDS_SAZ_REPO" "$C:refs/heads/${EINSTEINOS_FDDS_LAYER_BRANCH:-layers}" 2>&1)
+    [ $? = 0 ] && ok "the key may push ${EINSTEINOS_FDDS_LAYER_BRANCH:-layers} (dry run)" || bad "the key may not push the layers' lines: $(echo "$OUT" | head -2) — give the deploy key write access"
+    rm -rf "$T"
+  fi
+else
+  warn "EINSTEINOS_FDDS_LAYERS is not set: no layers, layer=- in every line (export EINSTEINOS_FDDS_LAYERS=/root/shared-storage/fdds_layers)"
+fi
+
 # nothing of an earlier run left running
 OLD=$(pgrep -af 'examples/claudeweb|/claudeweb' 2>/dev/null | grep -v 'pgrep\|preflight' | head -3)
 [ -z "$OLD" ] && ok "no claudeweb running" || warn "a claudeweb is running: $OLD"

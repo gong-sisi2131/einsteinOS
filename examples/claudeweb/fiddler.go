@@ -103,6 +103,14 @@ func startSazWatch() {
 	if n, err := strconv.Atoi(os.Getenv("EINSTEINOS_FDDS_POOL_N")); err == nil && n > 0 {
 		kernel.FddsSazPoolN = n
 	}
+	// EINSTEINOS_FDDS_LAYERS: the layers' git repository on this machine (/root/shared-storage/
+	// fdds_layers): between hands the next layer is made here, in a hand the newest runs on each
+	// commit and its line is pushed to EINSTEINOS_FDDS_LAYER_BRANCH (layers) for the decoder's
+	// layer= (kernel/fdds_layers.go).  Unset: no layers, layer=- in every line.
+	kernel.FddsLayersDir = os.Getenv("EINSTEINOS_FDDS_LAYERS")
+	if b := os.Getenv("EINSTEINOS_FDDS_LAYER_BRANCH"); b != "" {
+		kernel.FddsLayerBranch = b
+	}
 	if m, ok := mail.FromEnv(); ok {
 		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }
 	}
