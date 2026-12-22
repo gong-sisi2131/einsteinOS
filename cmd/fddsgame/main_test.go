@@ -117,7 +117,7 @@ func writeSegments(t *testing.T, dir string, recs []any, k int) int {
 // event, the settlement — and, cut after some segments, the decision then pending with an answer.
 func TestTheSegmentsInTheirOrderAreTheWholeHand(t *testing.T) {
 	recs := tapRecords(t)
-	whole, wholeEvs := State("c", 0, recs)
+	whole, wholeEvs := State("c", 0, recs, "-")
 	dir := filepath.Join(t.TempDir(), "fiddler-20261218-104941")
 	os.MkdirAll(dir, 0o755)
 	segs := writeSegments(t, dir, recs, 7)
@@ -125,7 +125,7 @@ func TestTheSegmentsInTheirOrderAreTheWholeHand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line, evs := State("fiddler-20261218-104941", segRecsN, got)
+	line, evs := State("fiddler-20261218-104941", segRecsN, got, "-")
 	if segRecsN != segs || len(evs) != len(wholeEvs) || len(evs) != 72 || !strings.Contains(line, "settled=true") {
 		t.Fatalf("segments %d of %d, events %d of %d (72): %s\nwhole: %s", segRecsN, segs, len(evs), len(wholeEvs), line, whole)
 	}
@@ -145,7 +145,7 @@ func TestTheSegmentsInTheirOrderAreTheWholeHand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, _ := State("fiddler-20261218-104941", n, r)
+		l, _ := State("fiddler-20261218-104941", n, r, "-")
 		if !strings.Contains(l, "pending=none") && !strings.Contains(l, "greedy=-") {
 			found = true
 		}
@@ -197,7 +197,7 @@ func TestTheRepositorysURLIsReadAtItsNewestCommit(t *testing.T) {
 	if err != nil || dir2 != dir || head2 == head1 || n1 != segs/2 || n2 != segs {
 		t.Fatalf("second: %v dir %v head %s→%s segments %d→%d of %d", err, dir2 == dir, head1, head2, n1, n2, segs)
 	}
-	if l, _ := State("c", n2, r2); !strings.Contains(l, "settled=true") || len(r1) >= len(r2) {
+	if l, _ := State("c", n2, r2, "-"); !strings.Contains(l, "settled=true") || len(r1) >= len(r2) {
 		t.Fatalf("the newest pushed is not read: %s", l)
 	}
 }
@@ -246,7 +246,7 @@ func TestAPendingDecisionIsAnsweredByAChoiceInTheSameRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		recs, n, _ := fiddler.ReadSegments(filepath.Join(d, "fiddler-20261218-134803"), "c")
-		l, _ := State("c", n, recs)
+		l, _ := State("c", n, recs, "-")
 		l = "sha=" + head + " " + l
 		if field(l, "greedy") != "-" && field(l, "settled") == "false" {
 			line, dir = l, d
@@ -325,7 +325,7 @@ func TestTheConversationsChoiceIsPushedByFddsgameOnlyWhenPending(t *testing.T) {
 			t.Fatal(err)
 		}
 		recs, n, _ := fiddler.ReadSegments(filepath.Join(d, "fiddler-20261218-134803"), "c")
-		l, _ := State("c", n, recs)
+		l, _ := State("c", n, recs, "-")
 		l = "sha=" + head + " " + l
 		dir = d
 		if field(l, "pending") == "discard" && pendingLine == "" {
@@ -548,5 +548,36 @@ func TestAChoiceIsPushedOnceAndAnotherChoiceOnce(t *testing.T) {
 	}
 	if c, _, _ := Once(url, "", other, time.Hour); !strings.Contains(c, "answered=already "+other) {
 		t.Fatalf("the other choice again: %s", c)
+	}
+}
+
+// layer= is linux1's newest layer's line for the commit read, from the layers' branch — "-" until it
+// is pushed there, and a line for another commit is not this one's: a hint beside greedy=, read
+// with the rest of the repository, never waited for.
+func TestTheStateLineSaysTheLayersLineForItsCommit(t *testing.T) {
+	url, _, _ := pendingRepo(t, "")
+	l, _, err := Once(url, "", "", time.Hour)
+	if err != nil || field(l, "layer") != "-" {
+		t.Fatalf("no layers' branch: %v %s", err, l)
+	}
+	bare := strings.TrimPrefix(url, "file://")
+	git := func(a ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", bare, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tree := git("hash-object", "-t", "tree", "-w", "/dev/null")
+	other := git("commit-tree", tree, "-m", "0123456789abcdef0123456789abcdef01234567 2:9s")
+	git("update-ref", "refs/heads/layers", other)
+	if l, _, _ := Once(url, "", "", time.Hour); field(l, "layer") != "-" {
+		t.Fatalf("another commit's line taken: %s", l)
+	}
+	c := git("commit-tree", tree, "-p", other, "-m", field(l, "sha")+" 3:5m")
+	git("update-ref", "refs/heads/layers", c)
+	l, _, err = Once(url, "", "", time.Hour)
+	if err != nil || field(l, "layer") != "3:5m" || !strings.Contains(l, " greedy=") {
+		t.Fatalf("the layers' line: %v %s", err, l)
 	}
 }

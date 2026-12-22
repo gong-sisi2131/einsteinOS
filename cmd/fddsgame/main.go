@@ -89,7 +89,7 @@ func Once(arg, capture, choice string, deadline time.Duration) (string, []nnmj.E
 	if err != nil {
 		return "", nil, err
 	}
-	line, evs := State(capture, segs, recs)
+	line, evs := State(capture, segs, recs, layerOf(repo, head))
 	age := time.Since(commitTime(repo))
 	line = fmt.Sprintf("sha=%s age=%.1fs %s", head, age.Seconds(), line)
 	if arg == repo || choice == "" {
@@ -177,8 +177,9 @@ func newestCapture(repo string) string {
 	return caps[len(caps)-1]
 }
 
-// State follows the records' hand and is its one line, with the events.
-func State(capture string, segs int, recs []any) (string, []nnmj.Event) {
+// State follows the records' hand and is its one line, with the events; layer is the newest layer's
+// line for the commit ("-": none).
+func State(capture string, segs int, recs []any, layer string) (string, []nnmj.Event) {
 	tb := nnmj.NewTable()
 	h := nnmj.NewHand()
 	var evs []nnmj.Event
@@ -188,12 +189,14 @@ func State(capture string, segs int, recs []any) (string, []nnmj.Event) {
 			evs = append(evs, e)
 		}
 	}
-	return line(capture, segs, len(evs), h), evs
+	return line(capture, segs, len(evs), h, layer), evs
 }
 
 // line is the hand as the state line: what the conversation reads, whichever way the hand was
-// followed to where it is (State, Replay).
-func line(capture string, segs, events int, h *nnmj.Hand) string {
+// followed to where it is (State, Replay).  greedy= and layer= are hints beside each other — this
+// program's tile, and the line of linux1's newest layer for the commit (layer=<n>:<line>, "-" while
+// linux1 has not pushed it) — neither an answer, neither waited for.
+func line(capture string, segs, events int, h *nnmj.Hand, layer string) string {
 	seen := h.Seen
 	if len(seen) > 8 {
 		seen = seen[len(seen)-8:]
@@ -202,8 +205,8 @@ func line(capture string, segs, events int, h *nnmj.Hand) string {
 	if pending == "" {
 		pending = "none"
 	}
-	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] greedy=%s settled=%v",
-		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), h.Settled)
+	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] greedy=%s layer=%s settled=%v",
+		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), dash(layer), h.Settled)
 }
 
 func dash(s string) string {
@@ -240,6 +243,29 @@ func Checkout(arg string) (string, string, error) {
 		}
 	}
 	return dir, gitHead(dir), nil
+}
+
+// layerBranch is the capture repository's branch linux1 pushes its layers' lines to (kernel
+// FddsLayerBranch), one empty commit a line: "<sha> <n>:<line>".
+var layerBranch = "layers"
+
+// layerOf is the layers' line for commit sha — "<n>:<line>" from the newest commit of the layers'
+// branch that names it, as fetched with the rest (origin/layers, or the branch itself in a checkout
+// read as it is) — or "-": linux1 has not pushed it, and the conversation does not wait for it.
+func layerOf(dir, sha string) string {
+	for _, ref := range []string{"refs/remotes/origin/" + layerBranch, "refs/heads/" + layerBranch} {
+		out, err := exec.Command("git", "-C", dir, "log", "-300", "--format=%s", ref, "--").Output()
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(l); len(f) == 2 && f[0] == sha {
+				return f[1]
+			}
+		}
+		return "-"
+	}
+	return "-"
 }
 
 func gitHead(dir string) string {

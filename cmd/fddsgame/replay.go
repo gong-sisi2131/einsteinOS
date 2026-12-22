@@ -35,7 +35,7 @@ func Replay(capture string, recs []any) []Decision {
 			h.Follow(e)
 			key := fmt.Sprintf("%d/%d/%s", h.Deals, h.Seq, h.Pending)
 			if h.Pending != "" && !h.Settled && key != last {
-				out = append(out, Decision{Line: line(capture, i+1, events, h)})
+				out = append(out, Decision{Line: line(capture, i+1, events, h, "-")})
 				open = len(out) - 1
 			}
 			last = key
