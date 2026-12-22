@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -231,5 +233,74 @@ func TestALayerIsKeptByItsReturnCodeHere(t *testing.T) {
 	fddsLayerUpdated()
 	if n, _ := fddsLayersNewest(dir); n != 1 {
 		t.Fatalf("a layer past its deadline taken: newest %d", n)
+	}
+}
+
+// fddsLayerOne commits layer 1 with the given infer, as a kept layer is.
+func fddsLayerOne(t *testing.T, dir, script string) {
+	t.Helper()
+	if err := fddsLayersInit(dir); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dir, "1"), 0o755)
+	os.WriteFile(filepath.Join(dir, "1", "infer"), []byte(script), 0o755)
+	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte("x\n"), 0o644)
+	gitT(t, dir, "add", "1")
+	gitT(t, dir, "commit", "-qm", "layer 1")
+}
+
+// fddsLayerInferred waits until no commit is being computed.
+func fddsLayerInferred() {
+	for i := 0; i < 500; i++ {
+		fddsLayers.mu.Lock()
+		b := fddsLayers.inferring
+		fddsLayers.mu.Unlock()
+		if !b {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// In a hand each commit read is given to the newest layer here and its line pushed to the layers'
+// branch as "<sha> <n>:<line>", for the decoder in the conversation's sandbox; with no layer nothing
+// is pushed.  While one is computed the newest read waits and an older waiting one is passed over
+// (KEEP_LAST): three commits read at once, the first and the third are computed.
+func TestEachCommitOfAHandGetsTheNewestLayersLineOnItsBranch(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	dir, _ := fddsLayerTest(t, repo)
+	fddsLayerSaw(hand)
+	fddsLayerInferred()
+	if out, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "-q", "refs/heads/layers").Output(); len(out) > 0 {
+		t.Fatalf("a line pushed with no layer")
+	}
+	fddsLayerOne(t, dir, "#!/bin/sh\nsleep 0.3\necho \"$(git -C \"$1\" rev-parse --short=7 HEAD)\"\n")
+	work := filepath.Join(t.TempDir(), "w")
+	gitT(t, filepath.Dir(work), "clone", "-q", repo, work)
+	var shas []string
+	for i := 2; i <= 4; i++ {
+		os.WriteFile(filepath.Join(work, "fiddler-1", fmt.Sprintf("seg%06d.saz", i)), []byte("s"), 0o644)
+		gitT(t, work, "add", ".")
+		gitT(t, work, "commit", "-qm", "seg")
+		gitT(t, work, "push", "-q", "origin", "HEAD:main", "+HEAD:hand")
+		shas = append(shas, gitT(t, work, "rev-parse", "HEAD"))
+	}
+	for _, h := range shas {
+		fddsLayerSaw(h)
+	}
+	fddsLayerInferred()
+	lines := gitT(t, repo, "log", "--format=%s", "layers")
+	want := shas[2] + " 1:" + shas[2][:7] + "\n" + shas[0] + " 1:" + shas[0][:7]
+	if lines != want {
+		t.Fatalf("the layers' branch:\n%s\nwant\n%s", lines, want)
+	}
+	fddsLayers.mu.Lock()
+	passed, pushed := fddsLayers.passed, fddsLayers.pushed
+	fddsLayers.mu.Unlock()
+	if passed != 1 {
+		t.Fatalf("passed over %d, want 1 (the second, for the third)", passed)
+	}
+	if pushed != 2 {
+		t.Fatalf("pushed %d, want 2", pushed)
 	}
 }

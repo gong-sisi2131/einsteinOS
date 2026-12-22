@@ -301,6 +301,8 @@ func fddsSazSaw(h string) {
 			s.order = s.order[1:]
 		}
 	}
+	// the newest layer's line for it, computed here and pushed for the decoder (fdds_layers.go)
+	fddsLayerSaw(h)
 	if p := fddsSazPool; p != nil { // the pool: this commit is the pointer one waiting conversation is sent
 		p.Dispatch(h)
 		p.Ensure() // and one started for each that ended

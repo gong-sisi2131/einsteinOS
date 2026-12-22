@@ -347,3 +347,118 @@ func fddsLayerPrevDir(n int) string {
 	}
 	return filepath.Join(FddsLayersDir, strconv.Itoa(n))
 }
+
+// fddsLayerSaw takes a new commit of the hand's ref read: the newest layer runs on it here, in the
+// background — KEEP_LAST(1): while one is computed the newest read waits and an older waiting one is
+// passed over, the decision there is time for being the newest's.
+func fddsLayerSaw(h string) {
+	if FddsLayersDir == "" {
+		return
+	}
+	l := &fddsLayers
+	l.mu.Lock()
+	if l.inferring {
+		if l.pending != "" {
+			l.passed++
+		}
+		l.pending = h
+		l.mu.Unlock()
+		return
+	}
+	l.inferring = true
+	l.mu.Unlock()
+	go func() {
+		for {
+			fddsLayerInfer(h)
+			l.mu.Lock()
+			if l.pending == "" {
+				l.inferring = false
+				l.mu.Unlock()
+				return
+			}
+			h, l.pending = l.pending, ""
+			l.mu.Unlock()
+		}
+	}()
+}
+
+// fddsLayerInfer runs the newest layer on commit h of a clone of the capture's repository kept for
+// it (FddsLayersDir.live) and pushes its line to FddsLayerBranch as "<sha> <n>:<line>": the decoder
+// in the conversation's sandbox reads it there.  No layer yet, or a layer that fails: nothing is
+// pushed, and the state line says layer=-.
+func fddsLayerInfer(h string) {
+	n, _ := fddsLayersNewest(FddsLayersDir)
+	if n == 0 {
+		return
+	}
+	l := &fddsLayers
+	failed := func(err error) {
+		l.mu.Lock()
+		l.lastErr = err.Error()
+		l.mu.Unlock()
+		log.Printf("[fdds_layers] %s: layer %d: %v", short7(h), n, err)
+	}
+	live := FddsLayersDir + ".live"
+	t0 := time.Now()
+	if _, err := os.Stat(filepath.Join(live, ".git")); err != nil {
+		os.RemoveAll(live)
+		if _, err := fddsLayerGit(filepath.Dir(live), fddsLayerSyncTimeout, "clone", "-q", "--no-checkout", FddsSazRepo, live); err != nil {
+			failed(err)
+			return
+		}
+	}
+	if _, err := fddsLayerGit(live, FddsShadowDeadline, "fetch", "-q", "origin", "+refs/heads/"+FddsSazHandRef+":refs/remotes/origin/"+FddsSazHandRef); err != nil {
+		failed(err)
+		return
+	}
+	if err := fddsLayerCheckout(live, h); err != nil {
+		failed(err)
+		return
+	}
+	fetched := time.Since(t0)
+	line, took, err := fddsLayerRun(filepath.Join(FddsLayersDir, strconv.Itoa(n)), live, h)
+	if err != nil {
+		failed(err)
+		return
+	}
+	t1 := time.Now()
+	if err := fddsLayerPush(live, fmt.Sprintf("%s %d:%s", h, n, line)); err != nil {
+		failed(err)
+		return
+	}
+	l.mu.Lock()
+	l.inferred++
+	l.pushed++
+	l.lastTook = time.Since(t0)
+	l.lastErr = ""
+	l.mu.Unlock()
+	log.Printf("[fdds_layers] %s: layer=%d:%s (fetch %.2fs, infer %.2fs, push %.2fs)", short7(h), n, line, fetched.Seconds(), took.Seconds(), time.Since(t1).Seconds())
+}
+
+// fddsLayerPush puts msg, an empty commit, on FddsLayerBranch as it is at the origin and pushes it;
+// refused because the branch moved meanwhile, it is made again on what is there, once.
+func fddsLayerPush(dir, msg string) error {
+	var err error
+	for try := 0; try < 2; try++ {
+		parent := ""
+		if _, e := fddsLayerGit(dir, FddsShadowDeadline, "fetch", "-q", "origin", "+refs/heads/"+FddsLayerBranch+":refs/remotes/origin/"+FddsLayerBranch); e == nil {
+			parent, _ = fddsLayerGit(dir, 10*time.Second, "rev-parse", "refs/remotes/origin/"+FddsLayerBranch)
+		}
+		tree, e := fddsLayerGit(dir, 10*time.Second, "hash-object", "-t", "tree", "-w", "/dev/null")
+		if e != nil {
+			return e
+		}
+		args := []string{"commit-tree", tree, "-m", msg}
+		if parent != "" {
+			args = append(args, "-p", parent)
+		}
+		c, e := fddsLayerGit(dir, 10*time.Second, args...)
+		if e != nil {
+			return e
+		}
+		if _, err = fddsLayerGit(dir, FddsShadowDeadline, "push", "-q", "origin", c+":refs/heads/"+FddsLayerBranch); err == nil {
+			return nil
+		}
+	}
+	return err
+}
