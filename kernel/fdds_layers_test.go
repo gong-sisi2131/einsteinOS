@@ -140,6 +140,12 @@ func TestALayerIsMadeWhenTheHandIsOverFromEveryHand(t *testing.T) {
 	if strings.Contains(p, "{") {
 		t.Fatalf("a field left:\n%s", p)
 	}
+	// in the kernel's one shell, the fields its content (bagu.go)
+	if !strings.HasPrefix(p, "这些问题的每一句话都要有代码对应的commit解决") || !strings.Contains(p, baguContentAt+"saz layer=1") ||
+		!strings.Contains(p, "这台机器上的 "+dir+".records") || !strings.Contains(p, "上一局（hand -.."+hand+"）已经结束，第 1 层在这台机器上做") ||
+		!strings.Contains(p, "推到这台机器") {
+		t.Fatalf("not in the shell:\n%s", p)
+	}
 	for _, b := range []string{"main", "hand", "answers"} {
 		gitT(t, dir+".records", "rev-parse", "origin/"+b)
 	}
@@ -373,7 +379,7 @@ func fddsLayerMore(t *testing.T, repo string, n int) string {
 	work := filepath.Join(t.TempDir(), "w")
 	gitT(t, filepath.Dir(work), "clone", "-q", repo, work)
 	for i := 0; i < n; i++ {
-		os.WriteFile(filepath.Join(work, "fiddler-1", fmt.Sprintf("more%03d.saz", i)), []byte("s"), 0o644)
+		os.WriteFile(filepath.Join(work, "fiddler-1", fmt.Sprintf("more%d-%03d.saz", time.Now().UnixNano(), i)), []byte("s"), 0o644)
 		gitT(t, work, "add", ".")
 		gitT(t, work, "commit", "-qm", "seg")
 	}

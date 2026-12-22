@@ -322,7 +322,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	if url == "" {
 		url = FddsSazRepo
 	}
-	prompt := fddsFormat(FddsLayerTemplate, map[string]string{
+	content := fddsFormat(FddsLayerTemplate, map[string]string{
 		"layer": strconv.Itoa(next), "prev_layer": strconv.Itoa(n), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
 		"gpus": fddsLayerGPUsFn(), "toolchain": toolchainPATH(),
 		"layer_dir": layerDir, "layers_dir": FddsLayersDir, "prev_dir": fddsLayerPrevDir(n),
@@ -330,6 +330,10 @@ func fddsLayerUpdate(n int, upto, head string) {
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
 		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(),
 	})
+	// in the shell every prompt of the kernel's is put in (bagu.go: the person's own words, the
+	// content inserted, .format): 12/22 17:04 and 17:47 the fields alone were answered with a
+	// page of text and no command, twice, and nothing was written
+	prompt := Bagu(fmt.Sprintf(fddsLayerWhereFmt, records, url), fmt.Sprintf(fddsLayerWhatFmt, from, head, next), content, "1", spawnTo())
 	t0 := time.Now()
 	pid, err := fddsLayerForkFn(prompt)
 	if err != nil {
@@ -432,6 +436,12 @@ func fddsTail(s string, n int) string {
 	}
 	return s
 }
+
+// %[1]s the records' clone on this machine, %[2]s the capture's repository
+const fddsLayerWhereFmt = "这台机器上的 %[1]s（%[2]s 从第一局到现在的全部记录）"
+
+// %[1]s %[2]s the last hand's range of the hand's ref, %[3]d the layer
+const fddsLayerWhatFmt = "上一局（hand %[1]s..%[2]s）已经结束，第 %[3]d 层在这台机器上做"
 
 // fddsLayerPrevDir: the newest layer's directory, "-" when there is none.
 func fddsLayerPrevDir(n int) string {
