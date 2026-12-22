@@ -56,20 +56,22 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 
 // fddsLayers is the layers' state.
 var fddsLayers struct {
-	mu        sync.Mutex
-	updating  bool
-	failedFor string // the hand's ref a layer was not kept for: not tried again until it moves
-	made      int
-	failed    int
-	lastFrom  string // the last hand given to a layer: the hand's ref from …
-	lastTo    string // … to
-	inferring bool
-	pending   string // KEEP_LAST(1): the newest commit read while one was computed
-	inferred  int
-	pushed    int
-	passed    int // commits passed over for a newer one
-	lastTook  time.Duration
-	lastErr   string
+	mu         sync.Mutex
+	updating   bool
+	failedFor  string    // the hand's ref a layer was not kept for: not tried again until it moves
+	syncWait   time.Time // the records not fetched: not tried again before this
+	syncFailed int
+	made       int
+	failed     int
+	lastFrom   string // the last hand given to a layer: the hand's ref from …
+	lastTo     string // … to
+	inferring  bool
+	pending    string // KEEP_LAST(1): the newest commit read while one was computed
+	inferred   int
+	pushed     int
+	passed     int // commits passed over for a newer one
+	lastTook   time.Duration
+	lastErr    string
 }
 
 // fddsLayerGitEnv: ssh as ls-remote's (its connection kept), the deploy key, and an author.
@@ -143,19 +145,65 @@ var fddsLayerGPUsFn = func() string {
 // fddsLayerSyncTimeout bounds a clone or fetch of the capture's repository.
 var fddsLayerSyncTimeout = 5 * time.Minute
 
-// fddsLayerSync makes dir a clone of the capture's repository with every branch of it as
-// origin/<branch>, checked out at the capture's branch: the records of every hand.
+// fddsLayerDeepen is how many commits a fetch of the records goes back at a time.
+var fddsLayerDeepen = 200
+
+// fddsLayerRetry: after the records could not be fetched, the time before they are tried again.
+var fddsLayerRetry = time.Minute
+
+// errFddsHandOn: the records' fetch stopped because a hand began.
+var errFddsHandOn = fmt.Errorf("a hand began: the records' fetch is taken up again when it is over")
+
+// fddsLayerHandOn: a hand is being played — a commit of its ref read within three deadlines.
+func fddsLayerHandOn() bool {
+	s := &fddsSaz
+	s.mu.Lock()
+	newAt := s.newAt
+	s.mu.Unlock()
+	return !newAt.IsZero() && fddsSazNow().Sub(newAt) < 3*FddsShadowDeadline
+}
+
+// fddsLayerSync makes dir a clone of the capture's repository with every branch as origin/<branch>,
+// checked out at the capture's branch: the records of every hand.  Not one clone, which a dropped
+// connection throws away whole and which takes the line from the 1 s reads while it runs (12/22
+// 14:52: the first one hung up after 2m22s, an ls-remote killed with it): a fetch of the newest
+// fddsLayerDeepen commits, then deeper by as many at a time, each fetch kept when the next fails;
+// and none while a hand is played — the fetch stops there and goes on after it.
 func fddsLayerSync(dir string) error {
+	refs := "+refs/heads/*:refs/remotes/origin/*"
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		os.RemoveAll(dir)
-		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		if _, err := fddsLayerGit(filepath.Dir(dir), fddsLayerSyncTimeout, "clone", "-q", FddsSazRepo, dir); err != nil {
+		if _, err := fddsLayerGit(dir, time.Minute, "init", "-q"); err != nil {
+			return err
+		}
+		if _, err := fddsLayerGit(dir, time.Minute, "remote", "add", "origin", FddsSazRepo); err != nil {
 			return err
 		}
 	}
-	if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+	if _, err := fddsLayerGit(dir, 10*time.Second, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+FddsSazBranch); err != nil {
+		if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--depth", strconv.Itoa(fddsLayerDeepen), "origin", refs); err != nil {
+			return err
+		}
+	}
+	for {
+		sh, err := fddsLayerGit(dir, 10*time.Second, "rev-parse", "--is-shallow-repository")
+		if err != nil {
+			return err
+		}
+		if sh != "true" {
+			break
+		}
+		if fddsLayerHandOn() {
+			return errFddsHandOn
+		}
+		if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--deepen", strconv.Itoa(fddsLayerDeepen), "origin", refs); err != nil {
+			return err
+		}
+	}
+	if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--prune", "origin", refs); err != nil {
 		return err
 	}
 	_, err := fddsLayerGit(dir, time.Minute, "checkout", "-q", "-f", "--detach", "origin/"+FddsSazBranch)
@@ -179,7 +227,7 @@ func fddsLayerTick() {
 	}
 	l := &fddsLayers
 	l.mu.Lock()
-	if l.updating || l.failedFor == head {
+	if l.updating || l.failedFor == head || fddsSazNow().Before(l.syncWait) {
 		l.mu.Unlock()
 		return
 	}
@@ -208,7 +256,11 @@ func fddsLayerUpdate(n int, upto, head string) {
 	}
 	records := FddsLayersDir + ".records"
 	if err := fddsLayerSync(records); err != nil {
-		log.Printf("[fdds_layers] the records (%s): %v; the layer is made at the next read", records, err)
+		l.mu.Lock()
+		l.syncFailed++
+		l.syncWait = fddsSazNow().Add(fddsLayerRetry)
+		l.mu.Unlock()
+		log.Printf("[fdds_layers] the records (%s): %v; fetched on from where they are in %s", records, fddsTail(err.Error(), 200), fddsLayerRetry)
 		return
 	}
 	next := n + 1

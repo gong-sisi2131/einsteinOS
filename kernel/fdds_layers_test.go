@@ -59,6 +59,7 @@ func fddsLayerCapture(t *testing.T) (string, string) {
 	gitT(t, work, "commit", "-q", "--allow-empty", "-m", hand+" 5m")
 	gitT(t, work, "checkout", "-q", "main")
 	gitT(t, root, "clone", "-q", "--bare", work, bare)
+	gitT(t, bare, "config", "uploadpack.allowAnySHA1InWant", "true") // GitHub serves a commit by its sha
 	return bare, hand
 }
 
@@ -73,6 +74,7 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 		fddsLayers.updating, fddsLayers.failedFor, fddsLayers.made, fddsLayers.failed = false, "", 0, 0
 		fddsLayers.inferring, fddsLayers.pending, fddsLayers.inferred, fddsLayers.pushed, fddsLayers.passed = false, "", 0, 0, 0
 		fddsLayers.lastFrom, fddsLayers.lastTo = "", ""
+		fddsLayers.syncWait, fddsLayers.syncFailed = time.Time{}, 0
 		fddsLayers.mu.Unlock()
 	})
 	fddsLayers.mu.Lock()
@@ -362,5 +364,83 @@ func TestTheStatusLineSaysTheLayers(t *testing.T) {
 	FddsLayersDir = ""
 	if strings.Contains(fddsSazStatusLine(), "layers:") {
 		t.Fatalf("layers said when off")
+	}
+}
+
+// fddsLayerMore puts n more commits on the capture's main and hand, as PC1's pushes do.
+func fddsLayerMore(t *testing.T, repo string, n int) string {
+	t.Helper()
+	work := filepath.Join(t.TempDir(), "w")
+	gitT(t, filepath.Dir(work), "clone", "-q", repo, work)
+	for i := 0; i < n; i++ {
+		os.WriteFile(filepath.Join(work, "fiddler-1", fmt.Sprintf("more%03d.saz", i)), []byte("s"), 0o644)
+		gitT(t, work, "add", ".")
+		gitT(t, work, "commit", "-qm", "seg")
+	}
+	gitT(t, work, "push", "-q", "origin", "HEAD:main", "+HEAD:hand")
+	return strings.TrimSpace(gitT(t, work, "rev-parse", "HEAD"))
+}
+
+// The records come by fetches of a few commits at a time, each kept when the next fails — not one
+// clone a dropped connection throws away whole — and none while a hand is played: the fetch stops
+// there, what it has kept, and goes on to the first commit when the hand is over.
+func TestTheRecordsComeAFewCommitsAtATimeAndNotInAHand(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
+	fddsLayerMore(t, repo, 6)
+	dir, _ := fddsLayerTest(t, repo)
+	oldD := fddsLayerDeepen
+	t.Cleanup(func() { fddsLayerDeepen = oldD })
+	fddsLayerDeepen = 2
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: "x", newAt: now, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	records := dir + ".records"
+	if err := fddsLayerSync(records); err != errFddsHandOn {
+		t.Fatalf("in a hand: %v, want it stopped", err)
+	}
+	if sh := strings.TrimSpace(gitT(t, records, "rev-parse", "--is-shallow-repository")); sh != "true" {
+		t.Fatalf("what was fetched before the hand: shallow %s", sh)
+	}
+	if n := strings.TrimSpace(gitT(t, records, "rev-list", "--count", "origin/main")); n != "2" {
+		t.Fatalf("kept before the hand: %s commits, want the newest 2", n)
+	}
+	now = now.Add(time.Minute) // the hand over
+	if err := fddsLayerSync(records); err != nil {
+		t.Fatal(err)
+	}
+	if sh := strings.TrimSpace(gitT(t, records, "rev-parse", "--is-shallow-repository")); sh != "false" {
+		t.Fatalf("not to the first commit: shallow %s", sh)
+	}
+	if n := strings.TrimSpace(gitT(t, records, "rev-list", "--count", "origin/main")); n != "7" {
+		t.Fatalf("every hand: %s commits, want 7", n)
+	}
+}
+
+// Records that could not be fetched are not fetched again at the next read — every second — but
+// after fddsLayerRetry.
+func TestRecordsNotFetchedAreTriedAgainAfterAWhile(t *testing.T) {
+	fddsLayerTest(t, filepath.Join(t.TempDir(), "no-such.git"))
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: "abc", seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	tries := func() int {
+		fddsLayerUpdated()
+		fddsLayers.mu.Lock()
+		defer fddsLayers.mu.Unlock()
+		return fddsLayers.syncFailed
+	}
+	fddsLayerTick()
+	if n := tries(); n != 1 {
+		t.Fatalf("first read: %d tries", n)
+	}
+	now = now.Add(time.Second)
+	fddsLayerTick()
+	if n := tries(); n != 1 {
+		t.Fatalf("the next second: %d tries, want still 1", n)
+	}
+	now = now.Add(fddsLayerRetry)
+	fddsLayerTick()
+	if n := tries(); n != 2 {
+		t.Fatalf("after the retry's wait: %d tries, want 2", n)
 	}
 }
