@@ -246,6 +246,98 @@ func fddsLayerUpdate(n int, upto, head string) {
 	log.Printf("[fdds_layers] layer %d: the hand's ref %s..%s, made by pid %d on this machine", next, short7(from), short7(head), pid)
 	fddsWaitFn(pid)
 	log.Printf("[fdds_layers] layer %d: pid %d ended after %.0fs", next, pid, time.Since(t0).Seconds())
+	fddsLayerKeep(next, layerDir, records, head)
+}
+
+// fddsLayerKeep runs the layer written on the last hand's newest commit, here: exit 0 and a line keep
+// it — committed to the layers' repository with the hand's ref it was made up to — anything else
+// removes it, and the same ref makes no other until it moves.  What the conversation said of its
+// layer is not an input: as dev_verify keeps a unit by its build's and test's return codes.
+func fddsLayerKeep(n int, layerDir, records, head string) {
+	l := &fddsLayers
+	fail := func(why string) {
+		os.RemoveAll(layerDir)
+		l.mu.Lock()
+		l.failed++
+		l.failedFor = head
+		l.mu.Unlock()
+		log.Printf("[fdds_layers] layer %d not kept: %s; layer %d stays the newest", n, why, n-1)
+	}
+	if err := fddsLayerCheckout(records, head); err != nil {
+		fail(err.Error())
+		return
+	}
+	line, took, err := fddsLayerRun(layerDir, records, head)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if err := os.WriteFile(filepath.Join(layerDir, "upto"), []byte(head+"\n"), 0o644); err != nil {
+		fail(err.Error())
+		return
+	}
+	if _, err := fddsLayerGit(FddsLayersDir, 10*time.Minute, "add", "-A", strconv.Itoa(n)); err != nil {
+		fail(err.Error())
+		return
+	}
+	if _, err := fddsLayerGit(FddsLayersDir, time.Minute, "commit", "-q", "-m", fmt.Sprintf("layer %d: the hand's ref up to %s; on it %s (%.1fs)", n, head, line, took.Seconds())); err != nil {
+		fail(err.Error())
+		return
+	}
+	l.mu.Lock()
+	l.made++
+	l.mu.Unlock()
+	log.Printf("[fdds_layers] layer %d kept: on %s it said %q in %.1fs; it is the newest", n, short7(head), line, took.Seconds())
+}
+
+// fddsLayerCheckout puts the clone at sha.
+func fddsLayerCheckout(dir, sha string) error {
+	_, err := fddsLayerGit(dir, time.Minute, "checkout", "-q", "-f", "--detach", sha)
+	return err
+}
+
+// fddsLayerRun runs a layer's infer on a checkout's commit, on this machine with its toolchain and
+// GPUs, bounded by the deadline: its first line, one word (spaces made _: the state line is words).
+func fddsLayerRun(layerDir, checkout, sha string) (string, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), FddsShadowDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(layerDir, "infer"), checkout, sha)
+	cmd.Dir = layerDir
+	cmd.WaitDelay = 500 * time.Millisecond // a child left holding its output is not waited for past the deadline
+	cmd.Env = append(os.Environ(), "PATH="+toolchainPATH()+":"+os.Getenv("PATH"))
+	if g := fddsLayerGPUsFn(); g != "" && g != "none" {
+		cmd.Env = append(cmd.Env, "EINSTEINOS_GPUS="+g, "CUDA_VISIBLE_DEVICES="+g)
+	}
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	t0 := time.Now()
+	err := cmd.Run()
+	took := time.Since(t0)
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", took, fmt.Errorf("infer past the deadline (%s)", FddsShadowDeadline)
+	}
+	if err != nil {
+		return "", took, fmt.Errorf("infer: %v: %s", err, fddsTail(stderr.String(), 300))
+	}
+	for _, l := range strings.Split(stdout.String(), "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			w := strings.Join(f, "_")
+			if len(w) > 80 {
+				w = w[:80]
+			}
+			return w, took, nil
+		}
+	}
+	return "", took, fmt.Errorf("infer printed no line")
+}
+
+// fddsTail: the last n bytes of s, one line.
+func fddsTail(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		return "…" + s[len(s)-n:]
+	}
+	return s
 }
 
 // fddsLayerPrevDir: the newest layer's directory, "-" when there is none.
