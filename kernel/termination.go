@@ -555,6 +555,14 @@ func terminationForRoleBase(role string) TerminationCondition {
 			&ConsecutiveTextRounds{Threshold: 3},
 			&MaxRounds{Limit: 60},
 		)
+	case role == RoleFddsLayer:
+		// the next layer, written and run on this machine between hands (fdds_layers.go): it pushes
+		// nothing (the kernel keeps the layer by its return code), so BashExitZero("git push") is not
+		// its end; text rounds are
+		return OrConditions(
+			&ConsecutiveTextRounds{Threshold: 2},
+			&MaxRounds{Limit: 20},
+		)
 	case strings.HasPrefix(role, "spawn_judge"):
 		return OrConditions(
 			&ConsecutiveTextRounds{Threshold: 2},

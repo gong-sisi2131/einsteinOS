@@ -257,6 +257,7 @@ func FddsSazWatch(ctx context.Context) {
 		}
 		fddsSazSweep()
 		fddsSazReap()
+		fddsLayerTick() // a hand over: the next layer is made, on this machine, before the next
 		if tick%10 == 0 {
 			log.Print(fddsSazStatusLine())
 		}

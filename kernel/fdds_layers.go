@@ -25,6 +25,7 @@ package kernel
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,4 +127,131 @@ func fddsLayersInit(dir string) error {
 	}
 	_, err := fddsLayerGit(dir, 10*time.Second, "init", "-q")
 	return err
+}
+
+// fddsLayerForkFn starts the conversation that makes the next layer, in the layers' directory.
+var fddsLayerForkFn = func(prompt string) (int64, error) { return ForkWithRole(prompt, FddsLayersDir, RoleFddsLayer) }
+
+// fddsLayerGPUsFn: the GPUs of this machine, as the kernel measures them (hw_probe).
+var fddsLayerGPUsFn = func() string {
+	if g, ok := detectLocalGPUs(); ok && g != "" {
+		return g
+	}
+	return "none"
+}
+
+// fddsLayerSyncTimeout bounds a clone or fetch of the capture's repository.
+var fddsLayerSyncTimeout = 5 * time.Minute
+
+// fddsLayerSync makes dir a clone of the capture's repository with every branch of it as
+// origin/<branch>, checked out at the capture's branch: the records of every hand.
+func fddsLayerSync(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		os.RemoveAll(dir)
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return err
+		}
+		if _, err := fddsLayerGit(filepath.Dir(dir), fddsLayerSyncTimeout, "clone", "-q", FddsSazRepo, dir); err != nil {
+			return err
+		}
+	}
+	if _, err := fddsLayerGit(dir, fddsLayerSyncTimeout, "fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+		return err
+	}
+	_, err := fddsLayerGit(dir, time.Minute, "checkout", "-q", "-f", "--detach", "origin/"+FddsSazBranch)
+	return err
+}
+
+// fddsLayerTick, at each read: a hand over whose ref moved since the newest layer was made starts the
+// next layer's making, in the background — one at a time, and not again for the same ref when the
+// layer it made was not kept.
+func fddsLayerTick() {
+	if FddsLayersDir == "" {
+		return
+	}
+	s := &fddsSaz
+	s.mu.Lock()
+	head, newAt := s.head, s.newAt
+	s.mu.Unlock()
+	over := head != "" && (newAt.IsZero() || fddsSazNow().Sub(newAt) >= 3*FddsShadowDeadline)
+	if !over {
+		return
+	}
+	l := &fddsLayers
+	l.mu.Lock()
+	if l.updating || l.failedFor == head {
+		l.mu.Unlock()
+		return
+	}
+	n, upto := fddsLayersNewest(FddsLayersDir)
+	if upto == head {
+		l.mu.Unlock()
+		return
+	}
+	l.updating = true
+	l.mu.Unlock()
+	go fddsLayerUpdate(n, upto, head)
+}
+
+// fddsLayerUpdate makes layer n+1 from the records up to the hand's ref at head: the conversation
+// that writes it is started with the template's fields and waited for.
+func fddsLayerUpdate(n int, upto, head string) {
+	l := &fddsLayers
+	defer func() {
+		l.mu.Lock()
+		l.updating = false
+		l.mu.Unlock()
+	}()
+	if err := fddsLayersInit(FddsLayersDir); err != nil {
+		log.Printf("[fdds_layers] %s: %v", FddsLayersDir, err)
+		return
+	}
+	records := FddsLayersDir + ".records"
+	if err := fddsLayerSync(records); err != nil {
+		log.Printf("[fdds_layers] the records (%s): %v; the layer is made at the next read", records, err)
+		return
+	}
+	next := n + 1
+	layerDir := filepath.Join(FddsLayersDir, strconv.Itoa(next))
+	os.RemoveAll(layerDir)
+	if err := os.MkdirAll(layerDir, 0o755); err != nil {
+		log.Printf("[fdds_layers] %v", err)
+		return
+	}
+	from := upto
+	if from == "" {
+		from = "-"
+	}
+	l.mu.Lock()
+	l.lastFrom, l.lastTo = from, head
+	l.mu.Unlock()
+	url := FddsSazURL
+	if url == "" {
+		url = FddsSazRepo
+	}
+	prompt := fddsFormat(FddsLayerTemplate, map[string]string{
+		"layer": strconv.Itoa(next), "prev_layer": strconv.Itoa(n), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
+		"gpus": fddsLayerGPUsFn(), "toolchain": toolchainPATH(),
+		"layer_dir": layerDir, "layers_dir": FddsLayersDir, "prev_dir": fddsLayerPrevDir(n),
+		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
+		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
+		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(),
+	})
+	t0 := time.Now()
+	pid, err := fddsLayerForkFn(prompt)
+	if err != nil {
+		log.Printf("[fdds_layers] layer %d: fork: %v", next, err)
+		return
+	}
+	log.Printf("[fdds_layers] layer %d: the hand's ref %s..%s, made by pid %d on this machine", next, short7(from), short7(head), pid)
+	fddsWaitFn(pid)
+	log.Printf("[fdds_layers] layer %d: pid %d ended after %.0fs", next, pid, time.Since(t0).Seconds())
+}
+
+// fddsLayerPrevDir: the newest layer's directory, "-" when there is none.
+func fddsLayerPrevDir(n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return filepath.Join(FddsLayersDir, strconv.Itoa(n))
 }
