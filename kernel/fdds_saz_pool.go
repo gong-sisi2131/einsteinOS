@@ -27,7 +27,8 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] [-choice <a tile|pong|pass>] REPOSITORY\n" +
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
-	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit with the decoder and pushes a better one; each message after this one names a commit (sha=, prev=) and is answered within the deadline of it\n"
+	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit with the decoder and pushes a better one; each message after this one names a commit (sha=, prev=) and is answered within the deadline of it\n" +
+	FddsLayerHints
 
 // FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
 var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
@@ -44,11 +45,15 @@ func fddsSazPoolFields(sample string) func() map[string]string {
 		if url == "" {
 			url = FddsSazRepo
 		}
-		return map[string]string{
+		m := map[string]string{
 			"sample": sample, "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"), "last_in_time": fddsSazLastIn(),
 			"saz_url": url, "saz_branch": FddsSazBranch, "answer_branch": FddsSazAnswerBranch,
 			"decoder": FddsSazDecoder, "decoder_sha256": FddsSazDecoderSHA256,
 		}
+		for k, v := range fddsLayerFields() {
+			m[k] = v
+		}
+		return m
 	}
 }
 

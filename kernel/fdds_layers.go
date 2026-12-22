@@ -462,3 +462,38 @@ func fddsLayerPush(dir, msg string) error {
 	}
 	return err
 }
+
+// FddsLayerHints is the line of the live conversations' first message that says what the state line's
+// hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
+var FddsLayerHints = "hints: greedy= the decoder's tile; layer=<n>:<line> linux1's layer {layer} (from every hand up to {hand_ref} {layer_upto}), - until pushed to {layer_branch}; neither waited for\n" +
+	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n"
+
+// fddsLayerFields are FddsLayerHints's fields: the newest layer and what it was made up to, and the
+// last hand given to a layer ("0" and "-" with no layers).
+func fddsLayerFields() map[string]string {
+	n, upto := 0, ""
+	if FddsLayersDir != "" {
+		n, upto = fddsLayersNewest(FddsLayersDir)
+	}
+	l := &fddsLayers
+	l.mu.Lock()
+	from, to := l.lastFrom, l.lastTo
+	l.mu.Unlock()
+	if to == "" && n > 0 { // since this kernel started none was given: the newest layer's hand, from its repository
+		to = upto
+		if n > 1 {
+			p, _ := fddsLayerGit(FddsLayersDir, 10*time.Second, "show", fmt.Sprintf("HEAD:%d/upto", n-1))
+			from = strings.TrimSpace(p)
+		}
+	}
+	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch,
+		"hand_ref": FddsSazHandRef, "answer_branch": FddsSazAnswerBranch, "last_from": dash7(from), "last_to": dash7(to)}
+}
+
+// dash7: a commit's 7 characters, "-" for none.
+func dash7(sha string) string {
+	if sha == "" || sha == "-" {
+		return "-"
+	}
+	return short7(sha)
+}

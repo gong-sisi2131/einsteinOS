@@ -72,8 +72,12 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 		fddsLayers.mu.Lock()
 		fddsLayers.updating, fddsLayers.failedFor, fddsLayers.made, fddsLayers.failed = false, "", 0, 0
 		fddsLayers.inferring, fddsLayers.pending, fddsLayers.inferred, fddsLayers.pushed, fddsLayers.passed = false, "", 0, 0, 0
+		fddsLayers.lastFrom, fddsLayers.lastTo = "", ""
 		fddsLayers.mu.Unlock()
 	})
+	fddsLayers.mu.Lock()
+	fddsLayers.lastFrom, fddsLayers.lastTo = "", ""
+	fddsLayers.mu.Unlock()
 	dir = filepath.Join(t.TempDir(), "fdds_layers")
 	FddsLayersDir, FddsSazRepo, FddsShadowDeadline = dir, repo, 10*time.Second
 	fddsLayerGPUsFn = func() string { return "0,1" }
@@ -302,5 +306,43 @@ func TestEachCommitOfAHandGetsTheNewestLayersLineOnItsBranch(t *testing.T) {
 	}
 	if pushed != 2 {
 		t.Fatalf("pushed %d, want 2", pushed)
+	}
+}
+
+// The live conversations are told the hints of the state line and where the last hand is — by
+// .format, every field filled: the newest layer and what it was made up to, the last hand's range
+// (from the layers' repository when this kernel has made none yet), "0" and "-" with no layers.
+func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
+	dir, _ := fddsLayerTest(t, "git@github.com:o/r.git")
+	oldSample, oldPool := FddsSazSamplePath, fddsSazPool
+	t.Cleanup(func() { FddsSazSamplePath, fddsSazPool = oldSample, oldPool })
+	FddsSazSamplePath = filepath.Join(t.TempDir(), "s.txt")
+	os.WriteFile(FddsSazSamplePath, []byte("x"), 0o644)
+	if err := FddsSazStartPool(); err != nil {
+		t.Fatal(err)
+	}
+	prime := fddsSazPool.format(fddsSazPool.Prime, nil)
+	if !strings.Contains(prime, "linux1's layer 0 (from every hand up to hand -)") || !strings.Contains(prime, "last: the last hand, hand -..-") {
+		t.Fatalf("no layers:\n%s", prime)
+	}
+	fddsLayerOne(t, dir, "#!/bin/sh\necho x\n")
+	os.MkdirAll(filepath.Join(dir, "2"), 0o755)
+	os.WriteFile(filepath.Join(dir, "2", "upto"), []byte("bbbbbbbbbb\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte("aaaaaaaaaa\n"), 0o644)
+	gitT(t, dir, "add", "1", "2")
+	gitT(t, dir, "commit", "-qm", "layer 2")
+	prime = fddsSazPool.format(fddsSazPool.Prime, nil)
+	for _, want := range []string{"layer=<n>:<line> linux1's layer 2 (from every hand up to hand bbbbbbb), - until pushed to layers",
+		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers"} {
+		if !strings.Contains(prime, want) {
+			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
+		}
+	}
+	if strings.Contains(prime, "{") {
+		t.Fatalf("a field left:\n%s", prime)
+	}
+	msg := fddsFormat(FddsSazTemplate, fddsLayerFields())
+	if !strings.Contains(msg, "linux1's layer 2") {
+		t.Fatalf("the one conversation's prompt:\n%s", msg)
 	}
 }

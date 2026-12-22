@@ -53,7 +53,8 @@ var FddsSazTimeout = 10 * time.Second
 var FddsSazTemplate = "saz live deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={saz_sha} prev={saz_prev}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-watch <duration>] [-choice <a tile|pong|pass>] [-deadline {deadline}] REPOSITORY\n" +
-	"answer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch {answer_branch})\n"
+	"answer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch {answer_branch})\n" +
+	FddsLayerHints
 
 // FddsSazContinueTemplate is the message the live conversation is sent when its round is over and
 // the hand is not: the newest commit and the one before it, the deadline and whether the last
@@ -317,12 +318,16 @@ func fddsSazSaw(h string) {
 		if url == "" {
 			url = FddsSazRepo
 		}
-		prompt := fddsFormat(FddsSazTemplate, map[string]string{
+		fields := map[string]string{
 			"deadline": FddsShadowDeadline.String(), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
 			"last_in_time": fddsSazLastIn(), "saz_url": url, "saz_branch": FddsSazBranch, "saz_sha": s.head, "saz_prev": s.prev,
 			"decoder": FddsSazDecoder, "decoder_sha256": FddsSazDecoderSHA256,
 			"answer_branch": FddsSazAnswerBranch,
-		})
+		}
+		for k, v := range fddsLayerFields() {
+			fields[k] = v
+		}
+		prompt := fddsFormat(FddsSazTemplate, fields)
 		go s.run(prompt, s.forks)
 	}
 }
