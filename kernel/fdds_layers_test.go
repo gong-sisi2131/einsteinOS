@@ -444,3 +444,20 @@ func TestRecordsNotFetchedAreTriedAgainAfterAWhile(t *testing.T) {
 		t.Fatalf("after the retry's wait: %d tries, want 2", n)
 	}
 }
+
+// In a hand linux1 fetches the commit read alone (by its sha, depth 1), not the capture's history.
+func TestInAHandTheCommitAloneIsFetched(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
+	h := fddsLayerMore(t, repo, 4)
+	dir, _ := fddsLayerTest(t, repo)
+	fddsLayerOne(t, dir, "#!/bin/sh\necho ok\n")
+	fddsLayerSaw(h)
+	fddsLayerInferred()
+	live := dir + ".live"
+	if n := strings.TrimSpace(gitT(t, live, "rev-list", "--count", "HEAD")); n != "1" {
+		t.Fatalf("the live clone holds %s commits, want the one read", n)
+	}
+	if got := strings.TrimSpace(gitT(t, repo, "log", "-1", "--format=%s", "layers")); got != h+" 1:ok" {
+		t.Fatalf("the line: %q", got)
+	}
+}

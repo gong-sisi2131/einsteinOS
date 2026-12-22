@@ -452,14 +452,20 @@ func fddsLayerInfer(h string) {
 	}
 	live := FddsLayersDir + ".live"
 	t0 := time.Now()
+	// the commit alone (--depth 1, by its sha): in a hand nothing more is fetched than what is read
 	if _, err := os.Stat(filepath.Join(live, ".git")); err != nil {
 		os.RemoveAll(live)
-		if _, err := fddsLayerGit(filepath.Dir(live), fddsLayerSyncTimeout, "clone", "-q", "--no-checkout", FddsSazRepo, live); err != nil {
+		os.MkdirAll(live, 0o755)
+		if _, err := fddsLayerGit(live, time.Minute, "init", "-q"); err != nil {
+			failed(err)
+			return
+		}
+		if _, err := fddsLayerGit(live, time.Minute, "remote", "add", "origin", FddsSazRepo); err != nil {
 			failed(err)
 			return
 		}
 	}
-	if _, err := fddsLayerGit(live, FddsShadowDeadline, "fetch", "-q", "origin", "+refs/heads/"+FddsSazHandRef+":refs/remotes/origin/"+FddsSazHandRef); err != nil {
+	if _, err := fddsLayerGit(live, FddsShadowDeadline, "fetch", "-q", "--depth", "1", "origin", h); err != nil {
 		failed(err)
 		return
 	}
@@ -493,7 +499,7 @@ func fddsLayerPush(dir, msg string) error {
 	var err error
 	for try := 0; try < 2; try++ {
 		parent := ""
-		if _, e := fddsLayerGit(dir, FddsShadowDeadline, "fetch", "-q", "origin", "+refs/heads/"+FddsLayerBranch+":refs/remotes/origin/"+FddsLayerBranch); e == nil {
+		if _, e := fddsLayerGit(dir, FddsShadowDeadline, "fetch", "-q", "--depth", "1", "origin", "+refs/heads/"+FddsLayerBranch+":refs/remotes/origin/"+FddsLayerBranch); e == nil {
 			parent, _ = fddsLayerGit(dir, 10*time.Second, "rev-parse", "refs/remotes/origin/"+FddsLayerBranch)
 		}
 		tree, e := fddsLayerGit(dir, 10*time.Second, "hash-object", "-t", "tree", "-w", "/dev/null")
