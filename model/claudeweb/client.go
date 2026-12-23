@@ -58,7 +58,7 @@ func NewClient(cfg ClientConfig) *Client {
 	return &Client{
 		baseURL:    cfg.BaseURL,
 		acc:        newWebAccounts(cfg.OrgID, cfg.Cookie),
-		httpClient: withBrowserUA(hc, browserUserAgent()), // user_agent.go: the site challenges Go's own
+		httpClient: hc,
 	}
 }
 
