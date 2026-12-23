@@ -15,6 +15,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -22,7 +23,7 @@ const (
 	// errors, %[5]s the file
 	theoryFixFileFmt = "### %[1]s\nfailing: %[2]s\naxle errors (%[3]s):\n%[4]s\nthe file:\n```lean\n%[5]s\n```\n\n"
 	// how the kernel reads the answer
-	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; a name written «name» is that name.\n"
+	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; a name written «name» is that name, and whitespace between tokens is not a change. A statement that names something Lean does not have is repaired by putting in a definition of it (a def, a theorem) before its first use, not by rewriting the statement; what is put in may not be an axiom, sorry, notation, syntax, macro, instance, attribute, set_option, namespace, section, end or open.\n"
 	// %[1]d the round, %[2]d declarations, %[3]d files
 	theoryFixWhatFmt = "第 %[1]d 轮，Axle 拒绝了 %[3]d 个文件里的 %[2]d 个声明"
 	theoryFixWhere   = "理论里 Axle 拒绝的 .lean 文件"
@@ -33,6 +34,8 @@ const (
 	// %[1]s the line where the two differ first: was, now
 	theoryFixOutsideWhyFmt = "a line outside the proofs of the theorems (%[1]s) changed: %[2]q became %[3]q"
 	theoryFixStillWhyFmt   = "it does not check whole through Axle: %[1]s"
+	// %[1]s the failing declarations, %[2]s the line put in
+	theoryFixPutInWhyFmt = "a line put in outside the proofs of the theorems (%[1]s) changes how the file reads or leaves a proof open: %[2]q"
 	// %[1]s repo, %[2]d rounds, %[3]s the failing declarations by file
 	theoryLeanBlockedFmt = "dev_from_theorems: proof gate BLOCKED for %[1]s after %[2]d repair rounds — the theory's .lean files do not check in Lean: %[3]s"
 )
@@ -127,20 +130,104 @@ func leanSkeleton(text string, names []string) []string {
 	return out
 }
 
+// leanIdentRune: a character that, beside another such, Lean reads into the same token — so the
+// whitespace between two of them is meaningful and all other whitespace is not.
+func leanIdentRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '\'' || r == '.' || r == '!' || r == '?'
+}
+
+// leanLineKey: a skeleton line as Lean reads it. 12/23 05:51 fc5d2897 repaired
+// RtpsMessageTypesStandalone.lean, whose "|.PAD=>0x01|.ACKNACK=>0x06…" does not parse, by
+// writing "| .PAD => 0x01| .ACKNACK => 0x06…", and it was "not taken: a line outside the
+// proofs … changed". A run of whitespace is kept (as one space) only between two characters
+// that would otherwise join into one token: "f x" stays apart from "fx", "x .f" from "x.f".
+func leanLineKey(l string) string {
+	var b strings.Builder
+	rs := []rune(strings.TrimSpace(l))
+	for i := 0; i < len(rs); i++ {
+		if !unicode.IsSpace(rs[i]) {
+			b.WriteRune(rs[i])
+			continue
+		}
+		j := i
+		for j < len(rs) && unicode.IsSpace(rs[j]) {
+			j++
+		}
+		if i > 0 && j < len(rs) && leanIdentRune(rs[i-1]) && leanIdentRune(rs[j]) {
+			b.WriteByte(' ')
+		}
+		i = j - 1
+	}
+	return b.String()
+}
+
+// leanCommandChangesReadingRe: a command that, put in a file, changes what the lines already
+// there mean or what proves them — an axiom, a hole, syntax, an instance, a scope, an option.
+var leanCommandChangesReadingRe = regexp.MustCompile(`^\s*(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|partial|unsafe|local|scoped)\s+)*(axiom|axioms|notation|macro|macro_rules|syntax|elab|elab_rules|infix|infixl|infixr|prefix|postfix|instance|attribute|deriving|set_option|opaque|namespace|section|end|open|export|universe|variable|import|initialize|builtin_initialize)\b`)
+
+// leanHoleRe: a proof left open, or an implementation put under another name
+var leanHoleRe = regexp.MustCompile(`\b(sorry|admit|implemented_by|extern)\b`)
+
+// leanCodePart: the line without its comments, given how deep in block comments ("/- … -/",
+// nested) the line starts; and how deep it ends.
+func leanCodePart(l string, depth int) (string, int) {
+	var b strings.Builder
+	for i := 0; i < len(l); i++ {
+		switch {
+		case depth > 0 && strings.HasPrefix(l[i:], "-/"):
+			depth--
+			i++
+		case strings.HasPrefix(l[i:], "/-"):
+			depth++
+			i++
+		case depth > 0:
+		case strings.HasPrefix(l[i:], "--"):
+			return b.String(), depth
+		default:
+			b.WriteByte(l[i])
+		}
+	}
+	return b.String(), depth
+}
+
 // theoryFixOutside: why the answer changes more than the proofs of the failing declarations
-// ("" when it does not).
+// ("" when it does not). Every line of the file outside those proofs is in the answer, in its
+// order, as Lean reads it (leanLineKey); between them the answer may put in declarations of its
+// own — 12/23 05:28 ab96ab04 made CLIUtils.lean's statement "h : ext = p.takeRight ext.length"
+// elaborate in lean-4.35.0, which has no String.takeRight, by putting a definition of it before
+// "namespace CLIUtils", and it was "not taken: … \"namespace CLIUtils\" became \"/-- Compatibility
+// shim…\"" (the line-by-line comparison saw every line after it moved); 05:36 31913687 rewrote
+// the statement instead, rightly not taken. What is put in may not be a command that changes
+// how the lines already there read (leanCommandChangesReadingRe) or leave a proof open (leanHoleRe).
 func theoryFixOutside(was, now string, failing []string) string {
 	a, b := leanSkeleton(was, failing), leanSkeleton(now, failing)
-	for i := 0; i < len(a) || i < len(b); i++ {
-		var x, y string
-		if i < len(a) {
-			x = a[i]
+	names := proofTrunc(strings.Join(failing, ", "), 200)
+	// first every line of the file found in the answer, in order: a line not found is a change,
+	// and the lines after it are not taken for lines put in
+	putIn := make([]bool, len(b))
+	i, lastMatch := 0, -1
+	for j, l := range b {
+		if i < len(a) && leanLineKey(a[i]) == leanLineKey(l) {
+			i++
+			lastMatch = j
+			continue
 		}
-		if i < len(b) {
-			y = b[i]
+		putIn[j] = true
+	}
+	if i < len(a) {
+		y := ""
+		if lastMatch+1 < len(b) {
+			y = b[lastMatch+1]
 		}
-		if x != y {
-			return fmt.Sprintf(theoryFixOutsideWhyFmt, proofTrunc(strings.Join(failing, ", "), 200), proofTrunc(x, 160), proofTrunc(y, 160))
+		return fmt.Sprintf(theoryFixOutsideWhyFmt, names, proofTrunc(a[i], 160), proofTrunc(y, 160))
+	}
+	// then what was put in, read without its comments
+	depth := 0
+	for j, l := range b {
+		var code string
+		code, depth = leanCodePart(l, depth)
+		if putIn[j] && (leanCommandChangesReadingRe.MatchString(code) || leanHoleRe.MatchString(code)) {
+			return fmt.Sprintf(theoryFixPutInWhyFmt, names, proofTrunc(l, 160))
 		}
 	}
 	return ""
