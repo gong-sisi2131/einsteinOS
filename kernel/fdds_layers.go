@@ -50,7 +50,7 @@ const RoleFddsLayer = "fdds_layer"
 var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effort}\n" +
 	"machine: this one, its GPUs {gpus}, its toolchain {toolchain}; write the layer in {layer_dir}, the layers before it in {layers_dir} ({prev_dir} the newest)\n" +
 	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} each commit's line of the layer of its time; decoder={decoder}\n" +
-	"last: the last hand, {hand_ref} {last_from}..{last_to}; its actions are failed when it was lost (its settlement is in its segments)\n" +
+	"last: the last hand, {hand_ref} {last_from}..{last_to}, {answered} of its commits answered on {answer_branch} (the remote decisions); its actions are failed when it was lost (its settlement is in its segments)\n" +
 	"infer: {layer_dir}/infer CHECKOUT SHA — one line, the layer's for the commit SHA of the checkout, exit 0, within {deadline}; run here on each commit of a hand, the line put in the state line as layer={layer}:<line>\n" +
 	"kept: when this conversation ends the kernel runs {layer_dir}/infer {records_dir} {last_to}: exit 0 and a line keep the layer, anything else removes it\n"
 
@@ -58,7 +58,8 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 var fddsLayers struct {
 	mu         sync.Mutex
 	updating   bool
-	failedFor  string    // the hand's ref a layer was not kept for: not tried again until it moves
+	failedFor  string    // the hand's ref a layer was not kept, or not made, for: not tried again until it moves
+	skipped    int       // hands with no decision answered: no layer after the base made from them
 	syncWait   time.Time // the records not fetched: not tried again before this
 	syncFailed int
 	made       int
@@ -305,6 +306,18 @@ func fddsLayerUpdate(n int, upto, head string) {
 		log.Printf("[fdds_layers] the records (%s): %v; fetched on from where they are in %s", records, fddsTail(err.Error(), 200), fddsLayerRetry)
 		return
 	}
+	// layer 1 is the base, from the records as they are; a layer after it is made from what the remote
+	// decisions of the last hand were — none on the answers branch for its commits, nothing new to
+	// make it from, and the newest stays
+	answered := fddsLayerAnswered(records, upto, head)
+	if n >= 1 && answered == 0 {
+		l.mu.Lock()
+		l.skipped++
+		l.failedFor = head
+		l.mu.Unlock()
+		log.Printf("[fdds_layers] no layer %d: the hand %s..%s has no decision answered on %s; layer %d stays the newest", n+1, dash7(upto), short7(head), FddsSazAnswerBranch, n)
+		return
+	}
 	next := n + 1
 	layerDir := filepath.Join(FddsLayersDir, strconv.Itoa(next))
 	os.RemoveAll(layerDir)
@@ -329,7 +342,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		"layer_dir": layerDir, "layers_dir": FddsLayersDir, "prev_dir": fddsLayerPrevDir(n),
 		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
-		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(),
+		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(), "answered": strconv.Itoa(answered),
 	})
 	// in the shell every prompt of the kernel's is put in (bagu.go: the person's own words, the
 	// content inserted, .format): 12/22 17:04 and 17:47 the fields alone were answered with a
@@ -631,10 +644,40 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made and %d not kept since start, making: %v; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.updating, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept and %d hands with no remote decision since start, making: %v; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.updating, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
 	return line
+}
+
+// fddsLayerAnswered: how many of the hand's commits — the capture's from upto (excluded; none: from
+// the first) to head — the answers branch names, as the decoder's -choice writes them ("<sha> <choice>").
+func fddsLayerAnswered(records, upto, head string) int {
+	rng := head
+	if upto != "" {
+		rng = upto + ".." + head
+	}
+	revs, err := fddsLayerGit(records, time.Minute, "rev-list", rng)
+	if err != nil {
+		return 0
+	}
+	in := map[string]bool{}
+	for _, r := range strings.Fields(revs) {
+		in[r] = true
+	}
+	subj, err := fddsLayerGit(records, time.Minute, "log", "--format=%s", "refs/remotes/origin/"+FddsSazAnswerBranch, "--")
+	if err != nil {
+		return 0
+	}
+	k := 0
+	seen := map[string]bool{}
+	for _, l := range strings.Split(subj, "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && in[f[0]] && !seen[f[0]] {
+			seen[f[0]] = true
+			k++
+		}
+	}
+	return k
 }

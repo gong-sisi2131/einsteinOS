@@ -71,7 +71,7 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 		FddsLayersDir, FddsSazRepo, fddsLayerForkFn, fddsWaitFn, fddsLayerGPUsFn, fddsSazNow, FddsShadowDeadline = oldDir, oldRepo, oldF, oldW, oldG, oldNow, oldD
 		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 		fddsLayers.mu.Lock()
-		fddsLayers.updating, fddsLayers.failedFor, fddsLayers.made, fddsLayers.failed = false, "", 0, 0
+		fddsLayers.updating, fddsLayers.failedFor, fddsLayers.made, fddsLayers.failed, fddsLayers.skipped = false, "", 0, 0, 0
 		fddsLayers.inferring, fddsLayers.pending, fddsLayers.inferred, fddsLayers.pushed, fddsLayers.passed = false, "", 0, 0, 0
 		fddsLayers.lastFrom, fddsLayers.lastTo = "", ""
 		fddsLayers.syncWait, fddsLayers.syncFailed = time.Time{}, 0
@@ -217,6 +217,7 @@ func TestALayerIsKeptByItsReturnCodeHere(t *testing.T) {
 	gitT(t, work, "commit", "-qm", "seg 2")
 	gitT(t, work, "push", "-q", "origin", "HEAD:main", "HEAD:hand")
 	hand2 := gitT(t, work, "rev-parse", "HEAD")
+	fddsLayerAnswer(t, repo, strings.TrimSpace(hand2)) // a remote decision of it: a layer after the base is made from it
 	fddsSaz.mu.Lock()
 	fddsSaz.head = hand2
 	fddsSaz.mu.Unlock()
@@ -547,6 +548,7 @@ func TestALayerItsConversationCommittedIsKeptOrTakenBack(t *testing.T) {
 	}
 	before := strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD"))
 	h2 := fddsLayerMore(t, repo, 1)
+	fddsLayerAnswer(t, repo, h2)
 	fddsSaz.mu.Lock()
 	fddsSaz.head = h2
 	fddsSaz.mu.Unlock()
@@ -558,5 +560,60 @@ func TestALayerItsConversationCommittedIsKeptOrTakenBack(t *testing.T) {
 	}
 	if got := strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD")); got != before {
 		t.Fatalf("HEAD %s, want it back at %s", got, before)
+	}
+}
+
+// fddsLayerAnswer puts "<sha> 5m" on the capture's answers branch, as a conversation's -choice does.
+func fddsLayerAnswer(t *testing.T, repo, sha string) {
+	t.Helper()
+	parent := strings.TrimSpace(gitT(t, repo, "rev-parse", "answers"))
+	tree := strings.TrimSpace(gitT(t, repo, "rev-parse", parent+"^{tree}"))
+	c := strings.TrimSpace(gitT(t, repo, "commit-tree", tree, "-p", parent, "-m", sha+" 5m"))
+	gitT(t, repo, "update-ref", "refs/heads/answers", c)
+}
+
+// Layer 1 is the base, made from the records as they are; a layer after it only from a hand some of
+// whose commits the conversations answered — the remote decisions — and none, the newest stays, no
+// conversation started, the same hand not looked at again; the count of the answered is told.
+func TestALayerAfterTheBaseIsMadeOnlyFromRemoteDecisions(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
+	dir, prompts := fddsLayerTest(t, repo)
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsLayerOne(t, dir, "#!/bin/sh\necho base\n")
+	gitT(t, dir, "rm", "-q", "1/upto")
+	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte(strings.TrimSpace(gitT(t, repo, "rev-parse", "hand"))+"\n"), 0o644)
+	gitT(t, dir, "add", "1")
+	gitT(t, dir, "commit", "-qm", "base up to the first hand")
+	h := fddsLayerMore(t, repo, 3) // a hand played, nothing answered
+	fddsSaz = fddsSazState{head: h, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if len(*prompts) != 0 {
+		t.Fatalf("a layer made from a hand with no remote decision: %d", len(*prompts))
+	}
+	fddsLayerTick()
+	fddsLayerUpdated()
+	fddsLayers.mu.Lock()
+	sk := fddsLayers.skipped
+	fddsLayers.mu.Unlock()
+	if sk != 1 {
+		t.Fatalf("skipped %d, want 1 (the same hand not looked at again)", sk)
+	}
+	h2 := fddsLayerMore(t, repo, 2) // the next hand, two of its commits answered
+	fddsLayerAnswer(t, repo, h2)
+	prev := strings.TrimSpace(gitT(t, repo, "rev-parse", h2+"~1"))
+	fddsLayerAnswer(t, repo, prev)
+	fddsSaz.mu.Lock()
+	fddsSaz.head = h2
+	fddsSaz.mu.Unlock()
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if len(*prompts) != 1 || !strings.Contains((*prompts)[0], "saz layer=2 prev_layer=1") {
+		t.Fatalf("layer 2 from the answered hand: %d conversations", len(*prompts))
+	}
+	// the hand given is the one since the base: the first unanswered hand's 3 commits and this one's 2
+	if !strings.Contains((*prompts)[0], "2 of its commits answered on answers") {
+		t.Fatalf("the answered count:\n%s", (*prompts)[0])
 	}
 }
