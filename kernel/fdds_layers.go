@@ -24,11 +24,16 @@ package kernel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,6 +57,7 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} each commit's line of the layer of its time; decoder={decoder}\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, {answered} of its commits answered on {answer_branch} (the remote decisions); its actions are failed when it was lost (its settlement is in its segments)\n" +
 	"infer: {layer_dir}/infer CHECKOUT SHA — one line, the layer's for the commit SHA of the checkout, exit 0, within {deadline}; run here on each commit of a hand, the line put in the state line as layer={layer}:<line>\n" +
+	"decoder here: {decoder_here} — the decoder above, on this machine, its sha256 checked; the kernel runs infer with it as EINSTEINOS_FDDS_DECODER\n" +
 	"kept: when this conversation ends the kernel runs {layer_dir}/infer {records_dir} {last_to}: exit 0 and a line keep the layer, anything else removes it\n"
 
 // fddsLayers is the layers' state.
@@ -343,6 +349,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
 		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(), "answered": strconv.Itoa(answered),
+		"decoder_here": fddsLayerDecoderHere(),
 	})
 	// in the shell every prompt of the kernel's is put in (bagu.go: the person's own words, the
 	// content inserted, .format): 12/22 17:04 and 17:47 the fields alone were answered with a
@@ -432,6 +439,9 @@ func fddsLayerRun(layerDir, checkout, sha string) (string, time.Duration, error)
 	cmd.Env = append(os.Environ(), "PATH="+toolchainPATH()+":"+os.Getenv("PATH"))
 	if g := fddsLayerGPUsFn(); g != "" && g != "none" {
 		cmd.Env = append(cmd.Env, "EINSTEINOS_GPUS="+g, "CUDA_VISIBLE_DEVICES="+g)
+	}
+	if d := fddsLayerDecoderHere(); d != "-" {
+		cmd.Env = append(cmd.Env, "EINSTEINOS_FDDS_DECODER="+d)
 	}
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -681,3 +691,78 @@ func fddsLayerAnswered(records, upto, head string) int {
 	}
 	return k
 }
+
+// fddsLayerEOSDir is the einsteinOS checkout the kernel runs from, where the decoder's pinned commit
+// may already be (fdds-bin fetched).
+var fddsLayerEOSDir = "."
+
+// fddsLayerDecoderURLRe: the pinned decoder's commit in its URL.
+var fddsLayerDecoderURLRe = regexp.MustCompile(`/([0-9a-f]{40})/fddsgame$`)
+
+// fddsLayerDecoderHere is the pinned decoder (FddsSazDecoder, FddsSazDecoderSHA256) on this machine —
+// from the einsteinOS checkout's git at its commit, else from its URL — kept beside the layers once
+// its sha256 is the pin's; "-" when it cannot be had.  12/22 18:24-19:20 the layer's conversation,
+// with the decoder in its sandbox alone, carried it here in a script as base64, five times over.
+func fddsLayerDecoderHere() string {
+	want := FddsSazDecoderSHA256
+	if FddsLayersDir == "" || len(want) < 12 {
+		return "-"
+	}
+	path := filepath.Join(FddsLayersDir+".decoder", "fddsgame-"+want[:12])
+	fddsLayerDecoder.mu.Lock()
+	defer fddsLayerDecoder.mu.Unlock()
+	if fddsLayerDecoder.path == path { // checked once; infer in a hand is not to read it again
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	// not to be had: not tried again for a while — each infer of a hand would wait on it
+	if fddsLayerDecoder.failed == path && time.Since(fddsLayerDecoder.at) < fddsLayerDecoderRetry {
+		return "-"
+	}
+	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	if b, err := os.ReadFile(path); err == nil && sum(b) == want {
+		fddsLayerDecoder.path = path
+		return path
+	}
+	fddsLayerDecoder.failed, fddsLayerDecoder.at = path, time.Now()
+	var got []byte
+	if m := fddsLayerDecoderURLRe.FindStringSubmatch(FddsSazDecoder); m != nil {
+		if b, err := exec.Command("git", "-C", fddsLayerEOSDir, "show", m[1]+":fddsgame").Output(); err == nil && sum(b) == want {
+			got = b
+		}
+	}
+	if got == nil {
+		c := &http.Client{Timeout: 2 * time.Minute}
+		if r, err := c.Get(FddsSazDecoder); err == nil {
+			b, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+			if r.StatusCode == 200 && sum(b) == want {
+				got = b
+			}
+		}
+	}
+	if got == nil {
+		log.Printf("[fdds_layers] the decoder %s (sha256 %s…) could not be had here", FddsSazDecoder, want[:8])
+		return "-"
+	}
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, got, 0o755); err != nil || os.Rename(tmp, path) != nil {
+		return "-"
+	}
+	log.Printf("[fdds_layers] the decoder is here: %s", path)
+	fddsLayerDecoder.path, fddsLayerDecoder.failed = path, ""
+	return path
+}
+
+// fddsLayerDecoder: the decoder found here, or the one that could not be had and when.
+var fddsLayerDecoder struct {
+	mu     sync.Mutex
+	path   string
+	failed string
+	at     time.Time
+}
+
+// fddsLayerDecoderRetry: a decoder not to be had is not tried again before this.
+var fddsLayerDecoderRetry = 10 * time.Minute

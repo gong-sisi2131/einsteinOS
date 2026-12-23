@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -80,6 +82,12 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 	fddsLayers.mu.Lock()
 	fddsLayers.lastFrom, fddsLayers.lastTo = "", ""
 	fddsLayers.mu.Unlock()
+	oldDec, oldDecSum, oldEOS := FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir
+	t.Cleanup(func() { FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir = oldDec, oldDecSum, oldEOS })
+	FddsSazDecoderSHA256 = "" // no decoder to fetch unless a test gives one
+	fddsLayerDecoder.mu.Lock()
+	fddsLayerDecoder.path, fddsLayerDecoder.failed = "", ""
+	fddsLayerDecoder.mu.Unlock()
 	dir = filepath.Join(t.TempDir(), "fdds_layers")
 	FddsLayersDir, FddsSazRepo, FddsShadowDeadline = dir, repo, 10*time.Second
 	fddsLayerGPUsFn = func() string { return "0,1" }
@@ -617,3 +625,44 @@ func TestALayerAfterTheBaseIsMadeOnlyFromRemoteDecisions(t *testing.T) {
 		t.Fatalf("the answered count:\n%s", (*prompts)[0])
 	}
 }
+
+// The pinned decoder is put on this machine from the einsteinOS checkout's git at its commit, its
+// sha256 checked, kept beside the layers and given to infer as EINSTEINOS_FDDS_DECODER; a sha256 not
+// the pin's is not taken.
+func TestThePinnedDecoderIsPutHereAndGivenToInfer(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	dir, _ := fddsLayerTest(t, repo)
+	eos := filepath.Join(t.TempDir(), "eos")
+	gitT(t, filepath.Dir(eos), "init", "-q", eos)
+	os.WriteFile(filepath.Join(eos, "fddsgame"), []byte("the decoder\n"), 0o755)
+	gitT(t, eos, "add", ".")
+	gitT(t, eos, "commit", "-qm", "fdds-bin")
+	c := strings.TrimSpace(gitT(t, eos, "rev-parse", "HEAD"))
+	fddsLayerEOSDir = eos
+	FddsSazDecoder = "https://127.0.0.1:1/o/einsteinOS/" + c + "/fddsgame"
+	FddsSazDecoderSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+	if got := fddsLayerDecoderHere(); got != "-" {
+		t.Fatalf("a decoder whose sha256 is not the pin's taken: %s", got)
+	}
+	t0 := time.Now()
+	if got := fddsLayerDecoderHere(); got != "-" || time.Since(t0) > 100*time.Millisecond {
+		t.Fatalf("not to be had, tried again at once: %s in %s", got, time.Since(t0))
+	}
+	b, _ := os.ReadFile(filepath.Join(eos, "fddsgame"))
+	sum := sha256Hex(b)
+	FddsSazDecoderSHA256 = sum
+	got := fddsLayerDecoderHere()
+	if got != filepath.Join(dir+".decoder", "fddsgame-"+sum[:12]) {
+		t.Fatalf("the decoder here: %s", got)
+	}
+	if b2, _ := os.ReadFile(got); string(b2) != "the decoder\n" {
+		t.Fatalf("its content: %q", b2)
+	}
+	fddsLayerOne(t, dir, "#!/bin/sh\ntest -x \"$EINSTEINOS_FDDS_DECODER\" && echo has-it || echo none\n")
+	line, _, err := fddsLayerRun(filepath.Join(dir, "1"), repo, hand)
+	if err != nil || line != "has-it" {
+		t.Fatalf("infer's decoder: %q %v", line, err)
+	}
+}
+
+func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
