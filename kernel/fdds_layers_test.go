@@ -358,6 +358,9 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	if strings.Contains(prime, "{") {
 		t.Fatalf("a field left:\n%s", prime)
 	}
+	if !strings.Contains(prime, "lobby: this first message comes in the lobby") || !strings.Contains(prime, "hand: from the first message naming a commit, no call that waits") {
+		t.Fatalf("the lobby and the hand not told:\n%s", prime)
+	}
 	msg := fddsFormat(FddsSazTemplate, fddsLayerFields())
 	if !strings.Contains(msg, "linux1's layer 2") {
 		t.Fatalf("the one conversation's prompt:\n%s", msg)
