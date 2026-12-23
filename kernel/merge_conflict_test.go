@@ -127,3 +127,71 @@ func TestARequeuedAttemptWhosePassedTreeIsOnItsBranchContinuesFromIt(t *testing.
 		}
 	}
 }
+
+// 12/23 18:31:19 uffbe501e05 and the dev branch had each appended a block of test targets after
+// the last endif() of CMakeLists.txt; the merge took the dev branch's file, and the unit's
+// adk_version_test was gone while its test.sh still ran it (exit 127 at every attempt after).
+func TestLinesBothSidesOnlyAddedAreKeptFromEachWhenTheDevBranchIsMergedIn(t *testing.T) {
+	bare, clone := setupRemote(t)
+	commit := func(m string) {
+		git(t, clone, "add", "-A")
+		git(t, clone, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", m)
+	}
+	git(t, clone, "checkout", "-q", "-b", "base", "origin/einsteinOS/dev-7")
+	write(t, clone, "CMakeLists.txt", "project(m)\nif(BUILD_TESTING)\n  add_test(a)\nendif()\n")
+	write(t, clone, "build.sh", "make\n")
+	commit("base")
+	git(t, clone, "push", "-q", "origin", "base:einsteinOS/dev-7")
+	wip := "einsteinOS/dev-7-wip-uffbe501e05"
+	git(t, clone, "checkout", "-q", "-b", wip)
+	write(t, clone, "CMakeLists.txt", "project(m)\nif(BUILD_TESTING)\n  add_test(a)\nendif()\n# unit uffbe501e05\nadd_executable(adk_version_test v.cc)\n")
+	write(t, clone, "build.sh", "make -j4\n")
+	commit("unit uffbe501e05")
+	git(t, clone, "push", "-q", "origin", wip)
+	git(t, clone, "checkout", "-q", "-b", "other", "base")
+	write(t, clone, "CMakeLists.txt", "project(m)\nif(BUILD_TESTING)\n  add_test(a)\nendif()\n\n# unit uf506b4edf5\nuf50_test(agent_new)\n")
+	write(t, clone, "build.sh", "make -j8\n")
+	commit("merge verified uf506b4edf5")
+	git(t, clone, "push", "-q", "origin", "other:einsteinOS/dev-7")
+
+	if _, err := mergeBranchIntoUnit(clone, "o/moonds", wip, "einsteinOS/dev-7"); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	show := func(f string) string { return gitLine(bare, "--git-dir", bare, "show", wip+":"+f) }
+	cm := show("CMakeLists.txt")
+	for _, w := range []string{"uf50_test(agent_new)", "add_executable(adk_version_test v.cc)", "add_test(a)"} {
+		if !strings.Contains(cm, w) {
+			t.Errorf("%q not in:\n%s", w, cm)
+		}
+	}
+	if strings.Index(cm, "uf50_test") > strings.Index(cm, "adk_version_test") {
+		t.Errorf("the dev branch's lines are not first:\n%s", cm)
+	}
+	if strings.Contains(cm, "<<<<") || strings.Contains(cm, ">>>>") {
+		t.Errorf("conflict markers:\n%s", cm)
+	}
+	// a line both changed is still taken as the dev branch holds it
+	if got := show("build.sh"); got != "make -j8" {
+		t.Errorf("build.sh: %q", got)
+	}
+	if err := promoteBranch(clone, "o/moonds", wip, "einsteinOS/dev-7"); err != nil {
+		t.Errorf("still does not merge: %v", err)
+	}
+}
+
+func TestOnlyAdds(t *testing.T) {
+	for _, c := range []struct {
+		base, now string
+		want      bool
+	}{
+		{"a\nb\n", "a\nb\nc\n", true},
+		{"a\nb\n", "x\na\ny\nb\n", true},
+		{"", "a\n", true},
+		{"a\nb\n", "a\nB\n", false},
+		{"a\nb\n", "a\n", false},
+	} {
+		if got := onlyAdds(c.base, c.now); got != c.want {
+			t.Errorf("onlyAdds(%q, %q) = %v", c.base, c.now, got)
+		}
+	}
+}

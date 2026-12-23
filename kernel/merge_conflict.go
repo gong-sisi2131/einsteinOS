@@ -3,6 +3,9 @@ package kernel
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -65,7 +68,7 @@ func mergeBranchIntoUnit(cloneDir, devRepo, from, to string) (string, error) {
 		return "", err
 	}
 	msg := fmt.Sprintf(mergeBranchIntoUnitMsgFmt, to, from)
-	if err := runLocalGit(fmt.Sprintf("cd %q && git -c user.email=einsteinOS@kernel -c user.name=einsteinOS merge --no-ff -X theirs %q -m %q 2>&1", cloneDir, "origin/"+to, msg), cloneDir); err != nil {
+	if err := mergeKeepingBothAdditions(cloneDir, "origin/"+to, msg); err != nil {
 		runLocalGit(fmt.Sprintf("cd %q && git merge --abort 2>/dev/null", cloneDir), cloneDir)
 		return "", fmt.Errorf("merge origin/%s into %s: %w", to, from, err)
 	}
@@ -77,8 +80,104 @@ func mergeBranchIntoUnit(cloneDir, devRepo, from, to string) (string, error) {
 	return sha, nil
 }
 
+// mergeKeepingBothAdditions merges other into the checked-out branch of dir and commits it with
+// msg. A file both sides changed is taken as other holds it — except one to which both only
+// added lines to a file they both had: there each side's lines are kept, other's first. 12/23 18:31:19 uffbe501e05 and
+// the dev branch had each appended a block of test targets after the last endif() of
+// CMakeLists.txt; taken as the dev branch held it, the unit's adk_version_test and four more were
+// gone while its test.sh still ran them, and every attempt after failed on exit 127 with nothing
+// of its own to change.
+func mergeKeepingBothAdditions(dir, other, msg string) error {
+	gitc := func(args ...string) ([]byte, error) {
+		c := exec.Command("git", append([]string{"-c", "user.email=einsteinOS@kernel", "-c", "user.name=einsteinOS"}, args...)...)
+		c.Dir = dir
+		return c.CombinedOutput()
+	}
+	if _, err := gitc("merge", "--no-ff", "--no-commit", other); err == nil {
+		_, err = gitc("commit", "-q", "--allow-empty", "-m", msg)
+		return err
+	}
+	conflicted := strings.Fields(gitLine(dir, "diff", "--name-only", "--diff-filter=U"))
+	if len(conflicted) == 0 {
+		return fmt.Errorf("merge %s stopped with no file in conflict", other)
+	}
+	stage := func(n int, f string) (string, bool) {
+		c := exec.Command("git", "show", fmt.Sprintf(":%d:%s", n, f))
+		c.Dir = dir
+		out, err := c.Output()
+		return string(out), err == nil
+	}
+	for _, f := range conflicted {
+		base, okBase := stage(1, f)
+		ours, okOurs := stage(2, f)
+		theirs, okTheirs := stage(3, f)
+		switch {
+		// a file both made anew is two versions of it, not two sets of lines to keep
+		case okBase && base != "" && okOurs && okTheirs && onlyAdds(base, ours) && onlyAdds(base, theirs):
+			both, err := unionMerge(theirs, base, ours)
+			if err != nil {
+				return fmt.Errorf("%s: %w", f, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, f), []byte(both), 0o644); err != nil {
+				return err
+			}
+		case okTheirs:
+			if out, err := gitc("checkout", "--theirs", "--", f); err != nil {
+				return fmt.Errorf("%s: %v: %s", f, err, out)
+			}
+		default:
+			if out, err := gitc("rm", "-q", "--", f); err != nil {
+				return fmt.Errorf("%s: %v: %s", f, err, out)
+			}
+			continue
+		}
+		if out, err := gitc("add", "--", f); err != nil {
+			return fmt.Errorf("%s: %v: %s", f, err, out)
+		}
+	}
+	if out, err := gitc("commit", "-q", "-m", msg); err != nil {
+		return fmt.Errorf("commit: %v: %s", err, out)
+	}
+	return nil
+}
+
+// onlyAdds: every line of base is still in now, in order — now only added lines to it.
+func onlyAdds(base, now string) bool {
+	b, n := strings.Split(base, "\n"), strings.Split(now, "\n")
+	j := 0
+	for _, l := range n {
+		if j < len(b) && l == b[j] {
+			j++
+		}
+	}
+	return j == len(b)
+}
+
+// unionMerge: git merge-file --union of first and second over base, first's lines first.
+func unionMerge(first, base, second string) (string, error) {
+	d, err := os.MkdirTemp("", "einsteinos-union-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(d)
+	names := []string{"first", "base", "second"}
+	for i, s := range []string{first, base, second} {
+		if err := os.WriteFile(filepath.Join(d, names[i]), []byte(s), 0o644); err != nil {
+			return "", err
+		}
+	}
+	c := exec.Command("git", "merge-file", "-p", "--union", "first", "base", "second")
+	c.Dir = d
+	out, err := c.Output()
+	var ee *exec.ExitError
+	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() > 0) {
+		return "", err
+	}
+	return string(out), nil
+}
+
 // %[1]s the dev branch, %[2]s the unit's branch
-const mergeBranchIntoUnitMsgFmt = "merge %[1]s into %[2]s: the files both changed as %[1]s holds them"
+const mergeBranchIntoUnitMsgFmt = "merge %[1]s into %[2]s: the files both changed as %[1]s holds them, but for the lines both only added, which are kept from each"
 
 // %[1]s the repo, %[2]s the unit, %[3]s the dev branch, %[4]s the unit's branch, %[5]s the commit
 const mergeBranchIntoUnitLogFmt = "dev_from_theorems: %[1]s unit %[2]s: %[3]s merged into %[4]s (%[5]s), the files both changed as %[3]s holds them — the next attempt continues from it"
