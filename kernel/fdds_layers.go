@@ -15,7 +15,10 @@ package kernel
 //
 // When: the hand is over (no new commit of the hand's ref for three deadlines, as fddsSazReap takes
 // it) and the hand's ref has moved since the newest layer was made (its upto).  No decision waits
-// then.
+// then.  A layer kept is put on FddsLayerBranch of the capture's repository at the theory's place,
+// the conversations waiting in the lobby are told of every layer, the newest first, and in a hand
+// each commit read gets "<sha> <n>:<place>" there, which the decoder puts in the state line beside
+// greedy= as layer=<n>:<place>.
 
 import (
 	"context"
@@ -68,8 +71,8 @@ var fddsLayers struct {
 	prevHead   string // the layers' repository's HEAD before the layer being made: back to it when it is not kept
 	lastFrom   string // the last hand given to a layer: the hand's ref from …
 	lastTo     string // … to
-	inferring  bool
-	pending    string // KEEP_LAST(1): the newest commit read while one was computed
+	inferring  bool   // a commit's line being pushed
+	pending    string // KEEP_LAST(1): the newest commit read while one was pushed
 	inferred   int
 	pushed     int
 	passed     int // commits passed over for a newer one
@@ -160,14 +163,6 @@ func fddsLayersInit(dir string) error {
 
 // fddsLayerForkFn starts the conversation that makes the next layer, in the layers' directory.
 var fddsLayerForkFn = func(prompt string) (int64, error) { return ForkWithRole(prompt, FddsLayersDir, RoleFddsLayer) }
-
-// fddsLayerGPUsFn: the GPUs of this machine, as the kernel measures them (hw_probe).
-var fddsLayerGPUsFn = func() string {
-	if g, ok := detectLocalGPUs(); ok && g != "" {
-		return g
-	}
-	return "none"
-}
 
 // fddsLayerSyncTimeout bounds one fetch of the records (a killed fetch keeps nothing of its own).
 var fddsLayerSyncTimeout = 30 * time.Minute
@@ -548,50 +543,6 @@ func fddsLayerModules(layerDir string) []string {
 	return mods
 }
 
-// fddsLayerCheckout puts the clone at sha.
-func fddsLayerCheckout(dir, sha string) error {
-	_, err := fddsLayerGit(dir, time.Minute, "checkout", "-q", "-f", "--detach", sha)
-	return err
-}
-
-// fddsLayerRun runs a layer's infer on a checkout's commit, on this machine with its toolchain and
-// GPUs, bounded by the deadline: its first line, one word (spaces made _: the state line is words).
-func fddsLayerRun(layerDir, checkout, sha string) (string, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), FddsShadowDeadline)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(layerDir, "infer"), checkout, sha)
-	cmd.Dir = layerDir
-	cmd.WaitDelay = 500 * time.Millisecond // a child left holding its output is not waited for past the deadline
-	cmd.Env = append(os.Environ(), "PATH="+toolchainPATH()+":"+os.Getenv("PATH"))
-	if g := fddsLayerGPUsFn(); g != "" && g != "none" {
-		cmd.Env = append(cmd.Env, "EINSTEINOS_GPUS="+g, "CUDA_VISIBLE_DEVICES="+g)
-	}
-	if d := fddsLayerDecoderHere(); d != "-" {
-		cmd.Env = append(cmd.Env, "EINSTEINOS_FDDS_DECODER="+d)
-	}
-	var stdout, stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	t0 := time.Now()
-	err := cmd.Run()
-	took := time.Since(t0)
-	if ctx.Err() == context.DeadlineExceeded {
-		return "", took, fmt.Errorf("infer past the deadline (%s)", FddsShadowDeadline)
-	}
-	if err != nil {
-		return "", took, fmt.Errorf("infer: %v: %s", err, fddsTail(stderr.String(), 300))
-	}
-	for _, l := range strings.Split(stdout.String(), "\n") {
-		if f := strings.Fields(l); len(f) > 0 {
-			w := strings.Join(f, "_")
-			if len(w) > 80 {
-				w = w[:80]
-			}
-			return w, took, nil
-		}
-	}
-	return "", took, fmt.Errorf("infer printed no line")
-}
-
 // fddsTail: the last n bytes of s, one line.
 func fddsTail(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
@@ -615,9 +566,9 @@ func fddsLayerPrevDir(n int) string {
 	return filepath.Join(FddsLayersDir, strconv.Itoa(n))
 }
 
-// fddsLayerSaw takes a new commit of the hand's ref read: the newest layer runs on it here, in the
-// background — KEEP_LAST(1): while one is computed the newest read waits and an older waiting one is
-// passed over, the decision there is time for being the newest's.
+// fddsLayerSaw takes a new commit of the hand's ref read: the newest layer's place is pushed for it, in
+// the background — KEEP_LAST(1): while one is pushed the newest read waits and an older waiting one is
+// passed over.
 func fddsLayerSaw(h string) {
 	if FddsLayersDir == "" {
 		return
@@ -636,7 +587,7 @@ func fddsLayerSaw(h string) {
 	l.mu.Unlock()
 	go func() {
 		for {
-			fddsLayerInfer(h)
+			fddsLayerLine(h)
 			l.mu.Lock()
 			if l.pending == "" {
 				l.inferring = false
@@ -649,46 +600,31 @@ func fddsLayerSaw(h string) {
 	}()
 }
 
-// fddsLayerInfer runs the newest layer on commit h of a clone of the capture's repository kept for
-// it (FddsLayersDir.live) and pushes its line to FddsLayerBranch as "<sha> <n>:<line>": the decoder
-// in the conversation's sandbox reads it there.  No layer yet, or a layer that fails: nothing is
-// pushed, and the state line says layer=-.
-func fddsLayerInfer(h string) {
+// fddsLayerLine pushes "<sha> <n>:<place>" to FddsLayerBranch for commit h of the hand: the newest
+// layer and where it is on the branch, which the decoder in the conversation's sandbox reads into the
+// state line as layer=<n>:<place>.  Nothing is run and nothing of the hand fetched: no model, the
+// decision the conversation's (12/23).  No layer, or one not on the branch (made before the layers
+// were Lean): nothing is pushed, and the state line says layer=-.
+func fddsLayerLine(h string) {
 	n, _ := fddsLayersNewest(FddsLayersDir)
 	if n == 0 {
 		return
 	}
+	at, err := fddsLayerGit(FddsLayersDir, 10*time.Second, "show", fmt.Sprintf("HEAD:%d/at", n))
+	if err != nil || strings.TrimSpace(at) == "" {
+		return
+	}
 	l := &fddsLayers
-	failed := func(err error) {
+	t0 := time.Now()
+	live, err := fddsLayerLive()
+	if err == nil {
+		err = fddsLayerPush(live, fmt.Sprintf("%s %d:%s", h, n, strings.TrimSpace(at)))
+	}
+	if err != nil {
 		l.mu.Lock()
 		l.lastErr = err.Error()
 		l.mu.Unlock()
 		log.Printf("[fdds_layers] %s: layer %d: %v", short7(h), n, err)
-	}
-	t0 := time.Now()
-	// the commit alone (--depth 1, by its sha): in a hand nothing more is fetched than what is read
-	live, err := fddsLayerLive()
-	if err != nil {
-		failed(err)
-		return
-	}
-	if _, err := fddsLayerGit(live, FddsShadowDeadline, "fetch", "-q", "--depth", "1", "origin", h); err != nil {
-		failed(err)
-		return
-	}
-	if err := fddsLayerCheckout(live, h); err != nil {
-		failed(err)
-		return
-	}
-	fetched := time.Since(t0)
-	line, took, err := fddsLayerRun(filepath.Join(FddsLayersDir, strconv.Itoa(n)), live, h)
-	if err != nil {
-		failed(err)
-		return
-	}
-	t1 := time.Now()
-	if err := fddsLayerPush(live, fmt.Sprintf("%s %d:%s", h, n, line)); err != nil {
-		failed(err)
 		return
 	}
 	l.mu.Lock()
@@ -697,7 +633,7 @@ func fddsLayerInfer(h string) {
 	l.lastTook = time.Since(t0)
 	l.lastErr = ""
 	l.mu.Unlock()
-	log.Printf("[fdds_layers] %s: layer=%d:%s (fetch %.2fs, infer %.2fs, push %.2fs)", short7(h), n, line, fetched.Seconds(), took.Seconds(), time.Since(t1).Seconds())
+	log.Printf("[fdds_layers] %s: layer=%d:%s (%.2fs)", short7(h), n, strings.TrimSpace(at), time.Since(t0).Seconds())
 }
 
 // fddsLayerPush puts msg, a commit with the tip's tree, on FddsLayerBranch as it is at the origin and
@@ -731,7 +667,7 @@ func fddsLayerPush(dir, msg string) error {
 
 // FddsLayerHints is the line of the live conversations' first message that says what the state line's
 // hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
-var FddsLayerHints = "hints: greedy= the decoder's tile; layer=<n>:<line> linux1's layer {layer} (from every hand up to {hand_ref} {layer_upto}), - until pushed to {layer_branch}; neither waited for\n" +
+var FddsLayerHints = "hints: greedy= the decoder's tile; layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layer_branch}, - until pushed; neither waited for\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
 	"layers: {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
 
@@ -871,7 +807,8 @@ var fddsLayerEOSDir = "."
 // fddsLayerDecoderURLRe: the pinned decoder's commit in its URL.
 var fddsLayerDecoderURLRe = regexp.MustCompile(`/([0-9a-f]{40})/fddsgame$`)
 
-// fddsLayerDecoderHere is the pinned decoder (FddsSazDecoder, FddsSazDecoderSHA256) on this machine —
+// fddsLayerDecoderHere is the pinned decoder (FddsSazDecoder, FddsSazDecoderSHA256) on this machine,
+// for the layer's conversation to read the records with —
 // from the einsteinOS checkout's git at its commit, else from its URL — kept beside the layers once
 // its sha256 is the pin's; "-" when it cannot be had.  12/22 18:24-19:20 the layer's conversation,
 // with the decoder in its sandbox alone, carried it here in a script as base64, five times over.
@@ -883,12 +820,12 @@ func fddsLayerDecoderHere() string {
 	path := filepath.Join(FddsLayersDir+".decoder", "fddsgame-"+want[:12])
 	fddsLayerDecoder.mu.Lock()
 	defer fddsLayerDecoder.mu.Unlock()
-	if fddsLayerDecoder.path == path { // checked once; infer in a hand is not to read it again
+	if fddsLayerDecoder.path == path { // checked once, not read again
 		if _, err := os.Stat(path); err == nil {
 			return path
 		}
 	}
-	// not to be had: not tried again for a while — each infer of a hand would wait on it
+	// not to be had: not tried again for a while
 	if fddsLayerDecoder.failed == path && time.Since(fddsLayerDecoder.at) < fddsLayerDecoderRetry {
 		return "-"
 	}

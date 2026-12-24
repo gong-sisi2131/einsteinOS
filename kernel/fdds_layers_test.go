@@ -68,9 +68,9 @@ func fddsLayerCapture(t *testing.T) (string, string) {
 // fddsLayerTest sets the layers' globals for a test and puts them back after it.
 func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 	t.Helper()
-	oldDir, oldRepo, oldF, oldW, oldG, oldNow, oldD := FddsLayersDir, FddsSazRepo, fddsLayerForkFn, fddsWaitFn, fddsLayerGPUsFn, fddsSazNow, FddsShadowDeadline
+	oldDir, oldRepo, oldF, oldW, oldNow, oldD := FddsLayersDir, FddsSazRepo, fddsLayerForkFn, fddsWaitFn, fddsSazNow, FddsShadowDeadline
 	t.Cleanup(func() {
-		FddsLayersDir, FddsSazRepo, fddsLayerForkFn, fddsWaitFn, fddsLayerGPUsFn, fddsSazNow, FddsShadowDeadline = oldDir, oldRepo, oldF, oldW, oldG, oldNow, oldD
+		FddsLayersDir, FddsSazRepo, fddsLayerForkFn, fddsWaitFn, fddsSazNow, FddsShadowDeadline = oldDir, oldRepo, oldF, oldW, oldNow, oldD
 		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 		fddsLayers.mu.Lock()
 		fddsLayers.updating, fddsLayers.failedFor, fddsLayers.made, fddsLayers.failed, fddsLayers.skipped = false, "", 0, 0, 0
@@ -101,7 +101,6 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 	fddsLayerDecoder.mu.Unlock()
 	dir = filepath.Join(t.TempDir(), "fdds_layers")
 	FddsLayersDir, FddsSazRepo, FddsShadowDeadline = dir, repo, 10*time.Second
-	fddsLayerGPUsFn = func() string { return "0,1" }
 	var mu sync.Mutex
 	prompts = &[]string{}
 	fddsLayerForkFn = func(p string) (int64, error) {
@@ -303,15 +302,19 @@ func TestAKeptLayerIsOnTheLayersBranchAtTheTheorysPlace(t *testing.T) {
 	gitT(t, repo, "show", "layers:"+at2+"/Pong.lean")
 }
 
-// fddsLayerOne commits layer 1 with the given infer, as a kept layer is.
-func fddsLayerOne(t *testing.T, dir, script string) {
+// fddsLayerOne commits layer 1, as a kept layer is: a module, upto, and its place on the layers'
+// branch when at is not "" (one made before the layers were Lean has none).
+func fddsLayerOne(t *testing.T, dir, at string) {
 	t.Helper()
 	if err := fddsLayersInit(dir); err != nil {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(dir, "1"), 0o755)
-	os.WriteFile(filepath.Join(dir, "1", "infer"), []byte(script), 0o755)
+	os.WriteFile(filepath.Join(dir, "1", "Hand.lean"), []byte("def a := 1\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte("x\n"), 0o644)
+	if at != "" {
+		os.WriteFile(filepath.Join(dir, "1", "at"), []byte(at+"\n"), 0o644)
+	}
 	gitT(t, dir, "add", "1")
 	gitT(t, dir, "commit", "-qm", "layer 1")
 }
@@ -329,11 +332,12 @@ func fddsLayerInferred() {
 	}
 }
 
-// In a hand each commit read is given to the newest layer here and its line pushed to the layers'
-// branch as "<sha> <n>:<line>", for the decoder in the conversation's sandbox; with no layer nothing
-// is pushed.  While one is computed the newest read waits and an older waiting one is passed over
-// (KEEP_LAST): three commits read at once, the first and the third are computed.
-func TestEachCommitOfAHandGetsTheNewestLayersLineOnItsBranch(t *testing.T) {
+// In a hand each commit read gets the newest layer's place pushed to the layers' branch as
+// "<sha> <n>:<place>", for the decoder in the conversation's sandbox — nothing run, nothing of the hand
+// fetched; with no layer, or one not on the branch, nothing is pushed.  While one is pushed the newest
+// read waits and an older waiting one is passed over (KEEP_LAST): three commits read at once, the
+// first and the third are pushed.
+func TestEachCommitOfAHandGetsTheNewestLayersPlaceOnItsBranch(t *testing.T) {
 	repo, hand := fddsLayerCapture(t)
 	dir, _ := fddsLayerTest(t, repo)
 	fddsLayerSaw(hand)
@@ -341,34 +345,39 @@ func TestEachCommitOfAHandGetsTheNewestLayersLineOnItsBranch(t *testing.T) {
 	if out, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "-q", "refs/heads/layers").Output(); len(out) > 0 {
 		t.Fatalf("a line pushed with no layer")
 	}
-	fddsLayerOne(t, dir, "#!/bin/sh\nsleep 0.3\necho \"$(git -C \"$1\" rev-parse --short=7 HEAD)\"\n")
-	work := filepath.Join(t.TempDir(), "w")
-	gitT(t, filepath.Dir(work), "clone", "-q", repo, work)
+	fddsLayerOne(t, dir, "")
+	fddsLayerSaw(hand + "x")
+	fddsLayerInferred()
+	if out, _ := exec.Command("git", "-C", repo, "rev-parse", "--verify", "-q", "refs/heads/layers").Output(); len(out) > 0 {
+		t.Fatalf("a line pushed for a layer not on the branch")
+	}
+	os.WriteFile(filepath.Join(dir, "1", "at"), []byte(".einsteinOS/theory/aaaaaaaaaaaa/p/01-c\n"), 0o644)
+	gitT(t, dir, "add", "1")
+	gitT(t, dir, "commit", "-qm", "on the branch")
 	var shas []string
-	for i := 2; i <= 4; i++ {
-		os.WriteFile(filepath.Join(work, "fiddler-1", fmt.Sprintf("seg%06d.saz", i)), []byte("s"), 0o644)
-		gitT(t, work, "add", ".")
-		gitT(t, work, "commit", "-qm", "seg")
-		gitT(t, work, "push", "-q", "origin", "HEAD:main", "+HEAD:hand")
-		shas = append(shas, gitT(t, work, "rev-parse", "HEAD"))
+	for i := 0; i < 3; i++ {
+		shas = append(shas, fmt.Sprintf("%040d", i+1))
 	}
 	for _, h := range shas {
 		fddsLayerSaw(h)
 	}
 	fddsLayerInferred()
 	lines := gitT(t, repo, "log", "--format=%s", "layers")
-	want := shas[2] + " 1:" + shas[2][:7] + "\n" + shas[0] + " 1:" + shas[0][:7]
+	want := shas[2] + " 1:.einsteinOS/theory/aaaaaaaaaaaa/p/01-c\n" + shas[0] + " 1:.einsteinOS/theory/aaaaaaaaaaaa/p/01-c"
 	if lines != want {
 		t.Fatalf("the layers' branch:\n%s\nwant\n%s", lines, want)
 	}
 	fddsLayers.mu.Lock()
 	passed, pushed := fddsLayers.passed, fddsLayers.pushed
 	fddsLayers.mu.Unlock()
-	if passed != 1 {
-		t.Fatalf("passed over %d, want 1 (the second, for the third)", passed)
+	if passed != 1 || pushed != 2 {
+		t.Fatalf("passed over %d, pushed %d; want 1 and 2", passed, pushed)
 	}
-	if pushed != 2 {
-		t.Fatalf("pushed %d, want 2", pushed)
+	if _, err := os.Stat(filepath.Join(dir+".live", ".git", "shallow")); err != nil {
+		t.Fatalf("the live clone is not the branch's tip alone: %v", err)
+	}
+	if exec.Command("git", "-C", dir+".live", "cat-file", "-e", hand).Run() == nil {
+		t.Fatalf("the hand's commit fetched in a hand")
 	}
 }
 
@@ -385,11 +394,11 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	prime := fddsSazPool.format(fddsSazPool.Prime, nil)
-	if !strings.Contains(prime, "linux1's layer 0 (from every hand up to hand -)") || !strings.Contains(prime, "last: the last hand, hand -..-") ||
+	if !strings.Contains(prime, "the newest layer 0 (from every hand up to hand -)") || !strings.Contains(prime, "last: the last hand, hand -..-") ||
 		!strings.Contains(prime, "layers: layers 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n  -\n") {
 		t.Fatalf("no layers:\n%s", prime)
 	}
-	fddsLayerOne(t, dir, "#!/bin/sh\necho x\n")
+	fddsLayerOne(t, dir, "")
 	os.MkdirAll(filepath.Join(dir, "2"), 0o755)
 	os.WriteFile(filepath.Join(dir, "2", "upto"), []byte("bbbbbbbbbb\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte("aaaaaaaaaa\n"), 0o644)
@@ -397,7 +406,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	gitT(t, dir, "add", "1", "2")
 	gitT(t, dir, "commit", "-qm", "layer 2")
 	prime = fddsSazPool.format(fddsSazPool.Prime, nil)
-	for _, want := range []string{"layer=<n>:<line> linux1's layer 2 (from every hand up to hand bbbbbbb), - until pushed to layers",
+	for _, want := range []string{"layer=<n>:<place> the newest layer 2 (from every hand up to hand bbbbbbb) and its place on layers, - until pushed",
 		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers",
 		// the newest first, each where it is on the branch; one made before the layers were Lean, "-"
 		"从新的往旧的读：\n  layer 2: hand aaaaaaa..bbbbbbb, layers:.einsteinOS/theory/bbbbbbbbbb/p/01-c\n  layer 1: hand -..aaaaaaa, -\n"} {
@@ -412,7 +421,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 		t.Fatalf("the lobby and the hand not told:\n%s", prime)
 	}
 	msg := fddsFormat(FddsSazTemplate, fddsLayerFields())
-	if !strings.Contains(msg, "linux1's layer 2") {
+	if !strings.Contains(msg, "the newest layer 2") {
 		t.Fatalf("the one conversation's prompt:\n%s", msg)
 	}
 }
@@ -421,7 +430,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 // to, the made and the not kept, the lines pushed and passed over, the last error.
 func TestTheStatusLineSaysTheLayers(t *testing.T) {
 	dir, _ := fddsLayerTest(t, "git@github.com:o/r.git")
-	fddsLayerOne(t, dir, "#!/bin/sh\necho x\n")
+	fddsLayerOne(t, dir, "")
 	fddsLayers.mu.Lock()
 	fddsLayers.pushed, fddsLayers.passed, fddsLayers.lastErr = 4, 1, "infer: exit status 2"
 	fddsLayers.mu.Unlock()
@@ -510,23 +519,6 @@ func TestRecordsNotFetchedAreTriedAgainAfterAWhile(t *testing.T) {
 	fddsLayerTick()
 	if n := tries(); n != 2 {
 		t.Fatalf("after the retry's wait: %d tries, want 2", n)
-	}
-}
-
-// In a hand linux1 fetches the commit read alone (by its sha, depth 1), not the capture's history.
-func TestInAHandTheCommitAloneIsFetched(t *testing.T) {
-	repo, _ := fddsLayerCapture(t)
-	h := fddsLayerMore(t, repo, 4)
-	dir, _ := fddsLayerTest(t, repo)
-	fddsLayerOne(t, dir, "#!/bin/sh\necho ok\n")
-	fddsLayerSaw(h)
-	fddsLayerInferred()
-	live := dir + ".live"
-	if n := strings.TrimSpace(gitT(t, live, "rev-list", "--count", "HEAD")); n != "1" {
-		t.Fatalf("the live clone holds %s commits, want the one read", n)
-	}
-	if got := strings.TrimSpace(gitT(t, repo, "log", "-1", "--format=%s", "layers")); got != h+" 1:ok" {
-		t.Fatalf("the line: %q", got)
 	}
 }
 
@@ -639,7 +631,7 @@ func TestALayerAfterTheBaseIsMadeOnlyFromRemoteDecisions(t *testing.T) {
 	dir, prompts := fddsLayerTest(t, repo)
 	now := time.Unix(5000, 0)
 	fddsSazNow = func() time.Time { return now }
-	fddsLayerOne(t, dir, "#!/bin/sh\necho base\n")
+	fddsLayerOne(t, dir, "")
 	gitT(t, dir, "rm", "-q", "1/upto")
 	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte(strings.TrimSpace(gitT(t, repo, "rev-parse", "hand"))+"\n"), 0o644)
 	gitT(t, dir, "add", "1")
@@ -678,10 +670,10 @@ func TestALayerAfterTheBaseIsMadeOnlyFromRemoteDecisions(t *testing.T) {
 }
 
 // The pinned decoder is put on this machine from the einsteinOS checkout's git at its commit, its
-// sha256 checked, kept beside the layers and given to infer as EINSTEINOS_FDDS_DECODER; a sha256 not
-// the pin's is not taken.
-func TestThePinnedDecoderIsPutHereAndGivenToInfer(t *testing.T) {
-	repo, hand := fddsLayerCapture(t)
+// sha256 checked, kept beside the layers for the layer's conversation; a sha256 not the pin's is not
+// taken.
+func TestThePinnedDecoderIsPutHere(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
 	dir, _ := fddsLayerTest(t, repo)
 	eos := filepath.Join(t.TempDir(), "eos")
 	gitT(t, filepath.Dir(eos), "init", "-q", eos)
@@ -708,11 +700,6 @@ func TestThePinnedDecoderIsPutHereAndGivenToInfer(t *testing.T) {
 	}
 	if b2, _ := os.ReadFile(got); string(b2) != "the decoder\n" {
 		t.Fatalf("its content: %q", b2)
-	}
-	fddsLayerOne(t, dir, "#!/bin/sh\ntest -x \"$EINSTEINOS_FDDS_DECODER\" && echo has-it || echo none\n")
-	line, _, err := fddsLayerRun(filepath.Join(dir, "1"), repo, hand)
-	if err != nil || line != "has-it" {
-		t.Fatalf("infer's decoder: %q %v", line, err)
 	}
 }
 
