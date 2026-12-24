@@ -24,7 +24,7 @@ const (
 	// errors, %[5]s the file
 	theoryFixFileFmt = "### %[1]s\nfailing: %[2]s\naxle errors (%[3]s):\n%[4]s\nthe file:\n```lean\n%[5]s\n```\n\n"
 	// how the kernel reads the answer
-	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; the body of an instance of Decidable may be rewritten as a proof may; a name written «name» is that name, and whitespace between tokens is not a change. A statement that names something Lean does not have is repaired by putting in a definition of it (a def, a theorem) before its first use, not by rewriting the statement; what is put in may not be an axiom, sorry, notation, syntax, macro, instance, attribute, set_option, namespace, section, end or open.\n"
+	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; a name written «name» is that name.\n"
 	// %[1]d the round, %[2]d declarations, %[3]d files
 	theoryFixWhatFmt = "第 %[1]d 轮，Axle 拒绝了 %[3]d 个文件里的 %[2]d 个声明"
 	theoryFixWhere   = "理论里 Axle 拒绝的 .lean 文件"
@@ -40,8 +40,6 @@ const (
 	// %[1]d the round before, %[2]s the file, %[3]s why its answer was not taken
 	theoryFixBeforeFmt = "round %[1]d's answer of %[2]s was not taken: %[3]s\n\n"
 	theoryFixBeforeMax = 3000
-	// a version of a file Axle gave no answer on, where it had answered on the file as it was
-	theoryFixUnansweredHint = "Axle answered on the file as it was, and gave no answer on this version within the time it is given: a proof in it may cost Axle that time (decide, or simp unfolding a long string, on a large term)"
 	// %[1]s repo, %[2]d rounds, %[3]s the failing declarations by file
 	theoryLeanBlockedFmt = "dev_from_theorems: proof gate BLOCKED for %[1]s after %[2]d repair rounds — the theory's .lean files do not check in Lean: %[3]s"
 )
@@ -297,11 +295,7 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 		if chk := checkTheoryLeanFile(c.File, strings.TrimSpace(now)); !chk.OK {
 			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt,
 				fmt.Sprintf(theoryFixStillWhyFmt, proofTrunc(strings.Join(chk.Errors, " | "), 600)))
-			why := strings.Join(chk.Errors, "\n")
-			if !chk.Usable {
-				why += "\n" + theoryFixUnansweredHint
-			}
-			whyNot[c.File] = fmt.Sprintf(theoryFixStillWhyFmt, proofTrunc(why, theoryFixBeforeMax))
+			whyNot[c.File] = fmt.Sprintf(theoryFixStillWhyFmt, proofTrunc(strings.Join(chk.Errors, "\n"), theoryFixBeforeMax))
 			continue
 		}
 		if i := strings.LastIndex(theory, was); i >= 0 && was != "" {
