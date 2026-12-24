@@ -363,14 +363,14 @@ func fddsLayerUpdate(n int, upto, head string) {
 	log.Printf("[fdds_layers] layer %d: the hand's ref %s..%s, made by pid %d on this machine", next, short7(from), short7(head), pid)
 	fddsWaitFn(pid)
 	log.Printf("[fdds_layers] layer %d: pid %d ended after %.0fs", next, pid, time.Since(t0).Seconds())
-	fddsLayerKeep(next, layerDir, records, head)
+	fddsLayerKeep(next, layerDir, from, head, fddsLayerConvFn(pid))
 }
 
 // fddsLayerKeep keeps the layer when its conversation wrote a .lean file in it — committed to the
 // layers' repository with the hand's ref it was made up to; with none it is removed, and the same ref
 // makes no other until it moves.  Not proved, not sent to Axle (lean_gate): the person, 12/23, the
 // action abstracted needs no proof.  What the conversation said of its layer is not an input.
-func fddsLayerKeep(n int, layerDir, records, head string) {
+func fddsLayerKeep(n int, layerDir, from, head, conv string) {
 	l := &fddsLayers
 	fail := func(why string) {
 		// what the conversation committed of it in the layers' repository goes too: the newest is
@@ -399,6 +399,19 @@ func fddsLayerKeep(n int, layerDir, records, head string) {
 		fail(err.Error())
 		return
 	}
+	// on the layers' branch, where the live conversations' sandboxes read it (they reach this machine
+	// only through GitHub), at the theory's place (theory_store): the hand's head the reference, the
+	// hand's range the plan, the conversation that wrote it; its path kept beside it, for the fields
+	plan := newTheoryPlanRef(head, [][]string{{from + ".." + head}})
+	at := plan.ChunkDir(1, conv)
+	if err := fddsLayerPutOnBranch(layerDir, mods, plan, at, fmt.Sprintf("layer %d: the hand %s..%s, %d module(s)", n, dash7(from), short7(head), len(mods))); err != nil {
+		fail("on " + FddsLayerBranch + ": " + err.Error())
+		return
+	}
+	if err := os.WriteFile(filepath.Join(layerDir, "at"), []byte(at+"\n"), 0o644); err != nil {
+		fail(err.Error())
+		return
+	}
 	if _, err := fddsLayerGit(FddsLayersDir, 10*time.Minute, "add", "-A", strconv.Itoa(n)); err != nil {
 		fail(err.Error())
 		return
@@ -411,6 +424,98 @@ func fddsLayerKeep(n int, layerDir, records, head string) {
 	l.made++
 	l.mu.Unlock()
 	log.Printf("[fdds_layers] layer %d kept: %d module(s) up to %s; it is the newest", n, len(mods), short7(head))
+}
+
+// fddsLayerConvFn: the conversation a pid was, once it ended ("" when not known).
+var fddsLayerConvFn = func(pid int64) string {
+	if m := getMeta(pid); m != nil {
+		return m.ConvID
+	}
+	return ""
+}
+
+// fddsLayerLive is the clone of the capture's repository the kernel pushes the layers' branch from
+// (FddsLayersDir.live), made when it is not there.
+func fddsLayerLive() (string, error) {
+	live := FddsLayersDir + ".live"
+	if _, err := os.Stat(filepath.Join(live, ".git")); err == nil {
+		return live, nil
+	}
+	os.RemoveAll(live)
+	os.MkdirAll(live, 0o755)
+	if _, err := fddsLayerGit(live, time.Minute, "init", "-q"); err != nil {
+		return "", err
+	}
+	if _, err := fddsLayerGit(live, time.Minute, "remote", "add", "origin", FddsSazRepo); err != nil {
+		return "", err
+	}
+	return live, nil
+}
+
+// fddsLayerBranchTip fetches the layers' branch as it is at the origin (its tip alone): its commit,
+// "" when there is none yet.
+func fddsLayerBranchTip(dir string) string {
+	if _, e := fddsLayerGit(dir, FddsShadowDeadline, "fetch", "-q", "--depth", "1", "origin", "+refs/heads/"+FddsLayerBranch+":refs/remotes/origin/"+FddsLayerBranch); e != nil {
+		return ""
+	}
+	p, _ := fddsLayerGit(dir, 10*time.Second, "rev-parse", "refs/remotes/origin/"+FddsLayerBranch)
+	return p
+}
+
+// fddsLayerPutOnBranch puts a layer's modules on the layers' branch at path at, with its plan's
+// plan.json, on what the branch holds (every layer before it stays), and pushes it; refused because
+// the branch moved meanwhile, it is made again on what is there, once.
+func fddsLayerPutOnBranch(layerDir string, mods []string, plan theoryPlanRef, at, msg string) error {
+	live, err := fddsLayerLive()
+	if err != nil {
+		return err
+	}
+	for try := 0; try < 2; try++ {
+		parent := fddsLayerBranchTip(live)
+		idx := filepath.Join(live, ".git", "layer-index")
+		os.Remove(idx)
+		env := append(fddsLayerGitEnv(), "GIT_INDEX_FILE="+idx)
+		g := func(args ...string) (string, error) { return fddsLayerGitWith(env, live, time.Minute, args...) }
+		if parent != "" {
+			if _, err = g("read-tree", parent); err != nil {
+				return err
+			}
+		}
+		put := func(file, path string) error {
+			blob, e := g("hash-object", "-w", file)
+			if e != nil {
+				return e
+			}
+			_, e = g("update-index", "--add", "--cacheinfo", "100644,"+blob+","+path)
+			return e
+		}
+		pf := filepath.Join(live, ".git", "layer-plan.json")
+		os.WriteFile(pf, plan.Manifest(), 0o644)
+		if err = put(pf, plan.PlanFile()); err != nil {
+			return err
+		}
+		for _, m := range mods {
+			if err = put(filepath.Join(layerDir, filepath.FromSlash(m)), at+"/"+m); err != nil {
+				return err
+			}
+		}
+		tree, e := g("write-tree")
+		if e != nil {
+			return e
+		}
+		args := []string{"commit-tree", tree, "-m", msg}
+		if parent != "" {
+			args = append(args, "-p", parent)
+		}
+		c, e := g(args...)
+		if e != nil {
+			return e
+		}
+		if _, err = fddsLayerGit(live, FddsShadowDeadline, "push", "-q", "origin", c+":refs/heads/"+FddsLayerBranch); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // fddsLayerModules: the .lean files under a layer's directory, by their paths in it, sorted.
@@ -545,20 +650,12 @@ func fddsLayerInfer(h string) {
 		l.mu.Unlock()
 		log.Printf("[fdds_layers] %s: layer %d: %v", short7(h), n, err)
 	}
-	live := FddsLayersDir + ".live"
 	t0 := time.Now()
 	// the commit alone (--depth 1, by its sha): in a hand nothing more is fetched than what is read
-	if _, err := os.Stat(filepath.Join(live, ".git")); err != nil {
-		os.RemoveAll(live)
-		os.MkdirAll(live, 0o755)
-		if _, err := fddsLayerGit(live, time.Minute, "init", "-q"); err != nil {
-			failed(err)
-			return
-		}
-		if _, err := fddsLayerGit(live, time.Minute, "remote", "add", "origin", FddsSazRepo); err != nil {
-			failed(err)
-			return
-		}
+	live, err := fddsLayerLive()
+	if err != nil {
+		failed(err)
+		return
 	}
 	if _, err := fddsLayerGit(live, FddsShadowDeadline, "fetch", "-q", "--depth", "1", "origin", h); err != nil {
 		failed(err)
@@ -588,16 +685,17 @@ func fddsLayerInfer(h string) {
 	log.Printf("[fdds_layers] %s: layer=%d:%s (fetch %.2fs, infer %.2fs, push %.2fs)", short7(h), n, line, fetched.Seconds(), took.Seconds(), time.Since(t1).Seconds())
 }
 
-// fddsLayerPush puts msg, an empty commit, on FddsLayerBranch as it is at the origin and pushes it;
-// refused because the branch moved meanwhile, it is made again on what is there, once.
+// fddsLayerPush puts msg, a commit with the tip's tree, on FddsLayerBranch as it is at the origin and
+// pushes it; refused because the branch moved meanwhile, it is made again on what is there, once.
 func fddsLayerPush(dir, msg string) error {
 	var err error
 	for try := 0; try < 2; try++ {
-		parent := ""
-		if _, e := fddsLayerGit(dir, FddsShadowDeadline, "fetch", "-q", "--depth", "1", "origin", "+refs/heads/"+FddsLayerBranch+":refs/remotes/origin/"+FddsLayerBranch); e == nil {
-			parent, _ = fddsLayerGit(dir, 10*time.Second, "rev-parse", "refs/remotes/origin/"+FddsLayerBranch)
-		}
+		parent := fddsLayerBranchTip(dir)
+		// the tip's tree, the layers' modules on it, stays: a line is a commit of nothing more
 		tree, e := fddsLayerGit(dir, 10*time.Second, "hash-object", "-t", "tree", "-w", "/dev/null")
+		if parent != "" {
+			tree, e = fddsLayerGit(dir, 10*time.Second, "rev-parse", parent+"^{tree}")
+		}
 		if e != nil {
 			return e
 		}

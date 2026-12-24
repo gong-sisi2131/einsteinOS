@@ -82,8 +82,11 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 	fddsLayers.mu.Lock()
 	fddsLayers.lastFrom, fddsLayers.lastTo = "", ""
 	fddsLayers.mu.Unlock()
-	oldDec, oldDecSum, oldEOS := FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir
-	t.Cleanup(func() { FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir = oldDec, oldDecSum, oldEOS })
+	oldDec, oldDecSum, oldEOS, oldConv := FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir, fddsLayerConvFn
+	t.Cleanup(func() {
+		FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir, fddsLayerConvFn = oldDec, oldDecSum, oldEOS, oldConv
+	})
+	fddsLayerConvFn = func(pid int64) string { return fmt.Sprintf("conv%d-0123456789abcdef", pid) }
 	FddsSazDecoderSHA256 = "" // no decoder to fetch unless a test gives one
 	fddsLayerDecoder.mu.Lock()
 	fddsLayerDecoder.path, fddsLayerDecoder.failed = "", ""
@@ -244,6 +247,52 @@ func TestALayerIsKeptWhenItHoldsALeanFile(t *testing.T) {
 	if len(*prompts) != 2 {
 		t.Fatalf("tried again for the same ref: %d", len(*prompts))
 	}
+}
+
+// A layer kept is put on the layers' branch at the theory's place — the hand's head the reference,
+// its range the plan (plan.json beside), the conversation that wrote it — on what the branch holds:
+// the layers before it stay, and a line pushed after it keeps them; its path is kept beside it.
+func TestAKeptLayerIsOnTheLayersBranchAtTheTheorysPlace(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	dir, prompts := fddsLayerTest(t, repo)
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: hand, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	fddsLayerWrites(t, prompts, map[string]string{"Hand.lean": "structure Action where\n  tile : Nat\n"})
+	fddsLayerTick()
+	fddsLayerUpdated()
+	p1 := newTheoryPlanRef(hand, [][]string{{"-.." + hand}})
+	at1 := p1.ChunkDir(1, "conv1-0123456789abcdef")
+	if !strings.HasPrefix(at1, ".einsteinOS/theory/"+hand[:12]+"/") || !strings.HasSuffix(at1, "/01-conv1-012345") {
+		t.Fatalf("the place: %s", at1)
+	}
+	if got := gitT(t, repo, "show", "layers:"+at1+"/Hand.lean"); !strings.Contains(got, "structure Action") {
+		t.Fatalf("layer 1 on the branch: %q", got)
+	}
+	gitT(t, repo, "show", "layers:"+p1.PlanFile())
+	if b, _ := os.ReadFile(filepath.Join(dir, "1", "at")); strings.TrimSpace(string(b)) != at1 {
+		t.Fatalf("its path beside it: %q", b)
+	}
+	h2 := fddsLayerMore(t, repo, 1)
+	fddsLayerAnswer(t, repo, h2)
+	fddsSaz.mu.Lock()
+	fddsSaz.head = h2
+	fddsSaz.mu.Unlock()
+	fddsLayerWrites(t, prompts, map[string]string{"Pong.lean": "def pong := 1\n"})
+	fddsLayerTick()
+	fddsLayerUpdated()
+	at2 := newTheoryPlanRef(h2, [][]string{{hand + ".." + h2}}).ChunkDir(1, "conv2-0123456789abcdef")
+	gitT(t, repo, "show", "layers:"+at2+"/Pong.lean")
+	gitT(t, repo, "show", "layers:"+at1+"/Hand.lean") // the one before stays
+	live, _ := fddsLayerLive()
+	if err := fddsLayerPush(live, h2+" 2:x"); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitT(t, repo, "log", "-1", "--format=%s", "layers"); got != h2+" 2:x" {
+		t.Fatalf("the line: %q", got)
+	}
+	gitT(t, repo, "show", "layers:"+at1+"/Hand.lean") // a line keeps the layers
+	gitT(t, repo, "show", "layers:"+at2+"/Pong.lean")
 }
 
 // fddsLayerOne commits layer 1 with the given infer, as a kept layer is.
