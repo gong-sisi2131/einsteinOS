@@ -3,6 +3,7 @@ package kernel
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // failsWhileHolding: Axle failing the file as long as it holds the 12/21 objA_plain proof
@@ -263,5 +264,72 @@ func TestARepairIsToldHowToEnd(t *testing.T) {
 	theoryLeanPreflight(1, "r", "b", schemaValidationSection, 1)
 	if len(*prompts) == 0 || !strings.Contains((*prompts)[0], DoneMarker) {
 		t.Fatal("the repair is not told how to end")
+	}
+}
+
+// 12/24 00:19–00:37 Axle answered nothing: the repairs of the four files that had failed at
+// 23:30:01 could not be checked and were not taken, the files came back "could not be checked",
+// and the pipeline planned its units from them as if they checked. A file Axle found failing stays
+// failing on the same text; the kernel waits for Axle, and repairs it once Axle answers.
+func TestAFileAxleFoundFailingIsNotPassedWhenAxleStopsAnswering(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	failing := failsWhileHolding(t, "· simp [propChecks")
+	down := false
+	leanVerifyFn = func(p string) string {
+		if down {
+			return ""
+		}
+		return failing(p)
+	}
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	oldW, oldS := theoryLeanAxleWait, theoryLeanSleep
+	defer func() { theoryLeanAxleWait, theoryLeanSleep = oldW, oldS }()
+	waited := 0
+	theoryLeanSleep = func(time.Duration) {
+		waited++
+		if waited == 3 {
+			down = false // Axle answers again
+		}
+	}
+	Proofs.Reset()
+	fixed := strings.Replace(schemaValidationLean, objAPlainSimp, "  · simp_all", 1)
+	rounds := 0
+	withFixRunner(t, func(string) map[string]string {
+		rounds++
+		if rounds == 1 {
+			down = true // Axle stops answering while the first repair runs
+		}
+		return map[string]string{"SchemaValidation.lean": fixed}
+	})
+	got, err := theoryLeanPreflight(1, "r", "b", schemaValidationSection, 2)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if waited != 3 {
+		t.Errorf("waited %d time(s) for Axle, want 3", waited)
+	}
+	if rounds != 2 || !strings.Contains(got, "· simp_all") {
+		t.Fatalf("%d round(s); the repair taken once Axle answered: %v", rounds, strings.Contains(got, "· simp_all"))
+	}
+
+	// Axle never answering again: the file is still failing when the waits are spent
+	Proofs.Reset()
+	withLeanCheckDir(t)
+	down, waited, rounds = false, 0, 0
+	theoryLeanSleep = func(time.Duration) { waited++ }
+	withFixRunner(t, func(string) map[string]string {
+		rounds++
+		down = true
+		return map[string]string{"SchemaValidation.lean": fixed}
+	})
+	_, err = theoryLeanPreflight(1, "r", "b", schemaValidationSection, 1)
+	if err == nil || !strings.Contains(err.Error(), "BLOCKED") || !strings.Contains(err.Error(), "SchemaValidation.lean: objA_plain") {
+		t.Fatalf("a failing file passed when Axle stopped answering: %v", err)
+	}
+	if waited != theoryLeanAxleWaits {
+		t.Errorf("waited %d time(s), want %d", waited, theoryLeanAxleWaits)
 	}
 }

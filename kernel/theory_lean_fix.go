@@ -15,6 +15,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -285,19 +286,42 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 }
 
 // theoryLeanPreflight: the theory's .lean files checked, the failing ones repaired up to
-// maxRepair rounds; an error names what still fails. A file Axle gave no answer on does not
-// block: an outage is not evidence that a proof is wrong.
+// maxRepair rounds; an error names what still fails. A file Axle never answered on does not
+// block: an outage is not evidence that a proof is wrong. But a file Axle found failing stays
+// failing while Axle gives no answer on the same text, and the kernel waits for Axle before it
+// spends a repair round on it. 12/24 00:19–00:37 Axle answered nothing: the four repairs of
+// GenaiModel, HttprrCore, HttprrRoundtrip and HttprrTrace could not be checked and were not
+// taken, the files that had failed at 23:30:01 came back "could not be checked", and the
+// pipeline planned its units from them as if they checked.
 func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) (string, error) {
-	for attempt := 0; ; attempt++ {
+	known := map[string]theoryLeanCheck{} // the failing checks Axle answered, by the text's SHA
+	waits := 0
+	for attempt := 0; ; {
 		var failed []theoryLeanCheck
+		unanswered := 0
 		for _, c := range checkTheoryLean(repo, theory) {
-			if c.Usable && !c.OK {
+			switch {
+			case c.Usable && !c.OK:
+				known[c.SHA] = c
 				failed = append(failed, c)
+			case !c.Usable:
+				if k, ok := known[c.SHA]; ok {
+					log.Printf(theoryLeanStillFailingLogFmt, repo, c.File, strings.Join(k.Failed, ", "))
+					failed = append(failed, k)
+					unanswered++
+				}
 			}
 		}
 		if len(failed) == 0 {
 			return theory, nil
 		}
+		if unanswered > 0 && waits < theoryLeanAxleWaits {
+			waits++
+			log.Printf(theoryLeanAxleWaitLogFmt, repo, unanswered, theoryLeanAxleWait, waits, theoryLeanAxleWaits)
+			theoryLeanSleep(theoryLeanAxleWait)
+			continue
+		}
+		waits = 0
 		if attempt >= maxRepair {
 			return theory, fmt.Errorf(theoryLeanBlockedFmt, repo, maxRepair, strings.Join(theoryLeanFailedNames(failed), "; "))
 		}
@@ -317,5 +341,21 @@ func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) 
 				log.Printf("dev_proof_preflight: %v", serr)
 			}
 		}
+		attempt++
 	}
 }
+
+const (
+	// %[1]s repo, %[2]s the file, %[3]s its failing declarations
+	theoryLeanStillFailingLogFmt = "dev_proof_preflight: %[1]s %[2]s: no answer from Axle on the text it found failing (%[3]s) — still failing"
+	// %[1]s repo, %[2]d the files, %[3]v the wait, %[4]d of %[5]d
+	theoryLeanAxleWaitLogFmt = "dev_proof_preflight: %[1]s: Axle gave no answer on %[2]d file(s) it had found failing — waiting %[3]v for it (%[4]d of %[5]d) before a repair round is spent"
+	theoryLeanAxleWaits      = 6
+)
+
+// theoryLeanAxleWait: how long the preflight waits for Axle between checks; theoryLeanSleep
+// waits it (tests do not)
+var (
+	theoryLeanAxleWait = 5 * time.Minute
+	theoryLeanSleep    = time.Sleep
+)
