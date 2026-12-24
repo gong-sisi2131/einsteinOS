@@ -243,6 +243,25 @@ func normModuleName(s string) string {
 // substring. An ambiguous or unknown name does not match — the old matcher
 // returned whichever map entry Go iterated first, which silently claimed the
 // wrong module.
+// exactModuleName: the one module whose name is name, but for case, quotes, ".lean" and a path —
+// no prefix of one taken, for a word of a line may be any word
+func exactModuleName(name string, canon []string) (string, bool) {
+	n := normModuleName(name)
+	if n == "" {
+		return "", false
+	}
+	found := ""
+	for _, c := range canon {
+		if normModuleName(c) == n {
+			if found != "" {
+				return "", false
+			}
+			found = c
+		}
+	}
+	return found, found != ""
+}
+
 func matchModuleName(name string, canon []string) (string, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -311,16 +330,34 @@ func parseDevPlanOutput(output string, mods []DevModule) (groups [][]string, unm
 			if f == "" {
 				continue
 			}
-			c, ok := matchModuleName(f, canon)
-			if !ok {
-				unmatched = append(unmatched, f)
-				continue
+			names := []string{}
+			if c, ok := matchModuleName(f, canon); ok {
+				names = append(names, c)
+			} else {
+				// names apart by whitespace alone: 12/24 06:19 and 07:15 the Fast-DDS planner wrote
+				// "unit: RtpsMessageTypes.lean CdrMessageBuffer.lean", each line read as one name
+				// not in the theory, and its four units were dropped for grouping by name order
+				var bad []string
+				for _, w := range strings.Fields(f) {
+					if c, ok := exactModuleName(w, canon); ok {
+						names = append(names, c)
+					} else {
+						bad = append(bad, w)
+					}
+				}
+				if len(names) == 0 {
+					unmatched = append(unmatched, f)
+					continue
+				}
+				unmatched = append(unmatched, bad...)
 			}
-			if claimed[c] {
-				continue
+			for _, c := range names {
+				if claimed[c] {
+					continue
+				}
+				claimed[c] = true
+				g = append(g, c)
 			}
-			claimed[c] = true
-			g = append(g, c)
 		}
 		if len(g) > 0 {
 			groups = append(groups, g)

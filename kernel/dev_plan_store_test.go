@@ -213,3 +213,33 @@ func TestPlanRoundTrip(t *testing.T) {
 		t.Fatal("unknown plan version must be refused, not read as an empty plan")
 	}
 }
+
+// 12/24 06:19 the Fast-DDS planner wrote its units' module names apart by whitespace; every line
+// was read as one name not in the theory, and the plan fell back to name order.
+func TestAUnitLinesNamesApartByWhitespaceAreRead(t *testing.T) {
+	m := mods("RtpsMessageTypes.lean", "CdrMessageBuffer.lean", "DataSubmessageSerialization.lean",
+		"HeartbeatSubmessageSerialization.lean", "GapSubmessageSerialization.lean",
+		"AckNackSubmessageSerialization.lean", "MessageReceiverInterface.lean", "KvQ8PagedCache.lean")
+	out := "unit: RtpsMessageTypes.lean CdrMessageBuffer.lean\n" +
+		"unit: DataSubmessageSerialization.lean HeartbeatSubmessageSerialization.lean GapSubmessageSerialization.lean\n" +
+		"unit: AckNackSubmessageSerialization.lean MessageReceiverInterface.lean\n" +
+		"unit: KvQ8PagedCache (paged kv cache)\n"
+	groups, unmatched, unclaimed := parseDevPlanOutput(out, m)
+	want := [][]string{
+		{"RtpsMessageTypes.lean", "CdrMessageBuffer.lean"},
+		{"DataSubmessageSerialization.lean", "HeartbeatSubmessageSerialization.lean", "GapSubmessageSerialization.lean"},
+		{"AckNackSubmessageSerialization.lean", "MessageReceiverInterface.lean"},
+		{"KvQ8PagedCache.lean"},
+	}
+	if !reflect.DeepEqual(groups, want) {
+		t.Fatalf("groups=%v want %v", groups, want)
+	}
+	if len(unmatched) != 0 || len(unclaimed) != 0 {
+		t.Fatalf("unmatched=%v unclaimed=%v", unmatched, unclaimed)
+	}
+	// a word apart is no prefix of a module: "kv" alone does not name KvQ8PagedCache
+	groups, unmatched, _ = parseDevPlanOutput("unit: GapSubmessageSerialization.lean kv\n", m)
+	if !reflect.DeepEqual(groups, [][]string{{"GapSubmessageSerialization.lean"}}) || !reflect.DeepEqual(unmatched, []string{"kv"}) {
+		t.Fatalf("groups=%v unmatched=%v", groups, unmatched)
+	}
+}
