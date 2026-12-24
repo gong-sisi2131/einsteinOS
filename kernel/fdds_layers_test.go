@@ -377,18 +377,22 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	prime := fddsSazPool.format(fddsSazPool.Prime, nil)
-	if !strings.Contains(prime, "linux1's layer 0 (from every hand up to hand -)") || !strings.Contains(prime, "last: the last hand, hand -..-") {
+	if !strings.Contains(prime, "linux1's layer 0 (from every hand up to hand -)") || !strings.Contains(prime, "last: the last hand, hand -..-") ||
+		!strings.Contains(prime, "layers: layers 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n  -\n") {
 		t.Fatalf("no layers:\n%s", prime)
 	}
 	fddsLayerOne(t, dir, "#!/bin/sh\necho x\n")
 	os.MkdirAll(filepath.Join(dir, "2"), 0o755)
 	os.WriteFile(filepath.Join(dir, "2", "upto"), []byte("bbbbbbbbbb\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "1", "upto"), []byte("aaaaaaaaaa\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "2", "at"), []byte(".einsteinOS/theory/bbbbbbbbbb/p/01-c\n"), 0o644)
 	gitT(t, dir, "add", "1", "2")
 	gitT(t, dir, "commit", "-qm", "layer 2")
 	prime = fddsSazPool.format(fddsSazPool.Prime, nil)
 	for _, want := range []string{"layer=<n>:<line> linux1's layer 2 (from every hand up to hand bbbbbbb), - until pushed to layers",
-		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers"} {
+		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers",
+		// the newest first, each where it is on the branch; one made before the layers were Lean, "-"
+		"从新的往旧的读：\n  layer 2: hand aaaaaaa..bbbbbbb, layers:.einsteinOS/theory/bbbbbbbbbb/p/01-c\n  layer 1: hand -..aaaaaaa, -\n"} {
 		if !strings.Contains(prime, want) {
 			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
 		}

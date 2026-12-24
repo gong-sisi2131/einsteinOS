@@ -75,6 +75,8 @@ var fddsLayers struct {
 	passed     int // commits passed over for a newer one
 	lastTook   time.Duration
 	lastErr    string
+	listHead   string // the layers' repository's HEAD {layers} was read at
+	list       string // {layers}
 }
 
 // fddsLayerGitEnv: ssh as ls-remote's (its connection kept), the deploy key, and an author.
@@ -717,7 +719,56 @@ func fddsLayerPush(dir, msg string) error {
 // FddsLayerHints is the line of the live conversations' first message that says what the state line's
 // hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
 var FddsLayerHints = "hints: greedy= the decoder's tile; layer=<n>:<line> linux1's layer {layer} (from every hand up to {hand_ref} {layer_upto}), - until pushed to {layer_branch}; neither waited for\n" +
-	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n"
+	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
+	"layers: {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
+
+// a line of {layers}: %[1]d the layer, %[2]s %[3]s the hand it was made from, %[4]s where it is
+const fddsLayersLineFmt = "  layer %[1]d: hand %[2]s..%[3]s, %[4]s\n"
+
+// fddsLayersList is {layers}: every layer committed, the newest first, each with the hand it was made
+// from and its place on the layers' branch ("-" for one not there: made before the layers were Lean);
+// "  -" with none.  Read again only when the layers' repository's HEAD moved: the fields are put in
+// each message of a hand too.
+func fddsLayersList() string {
+	head, err := fddsLayerGit(FddsLayersDir, 10*time.Second, "rev-parse", "-q", "--verify", "HEAD")
+	if err != nil || head == "" {
+		return "  -\n"
+	}
+	l := &fddsLayers
+	l.mu.Lock()
+	if l.listHead == head {
+		t := l.list
+		l.mu.Unlock()
+		return t
+	}
+	l.mu.Unlock()
+	n, _ := fddsLayersNewest(FddsLayersDir)
+	show := func(i int, f string) string {
+		if i < 1 {
+			return ""
+		}
+		v, err := fddsLayerGit(FddsLayersDir, 10*time.Second, "show", fmt.Sprintf("HEAD:%d/%s", i, f))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(v)
+	}
+	var b strings.Builder
+	for i := n; i >= 1; i-- {
+		where := "-"
+		if at := show(i, "at"); at != "" {
+			where = FddsLayerBranch + ":" + at
+		}
+		b.WriteString(fmt.Sprintf(fddsLayersLineFmt, i, dash7(show(i-1, "upto")), dash7(show(i, "upto")), where))
+	}
+	if n == 0 {
+		b.WriteString("  -\n")
+	}
+	l.mu.Lock()
+	l.listHead, l.list = head, b.String()
+	l.mu.Unlock()
+	return b.String()
+}
 
 // fddsLayerFields are FddsLayerHints's fields: the newest layer and what it was made up to, and the
 // last hand given to a layer ("0" and "-" with no layers).
@@ -737,7 +788,11 @@ func fddsLayerFields() map[string]string {
 			from = strings.TrimSpace(p)
 		}
 	}
-	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch,
+	layers := "  -\n"
+	if FddsLayersDir != "" {
+		layers = fddsLayersList()
+	}
+	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch, "layers": layers,
 		"hand_ref": FddsSazHandRef, "answer_branch": FddsSazAnswerBranch, "last_from": dash7(from), "last_to": dash7(to)}
 }
 
