@@ -175,41 +175,47 @@ func TestTheLayersConversationEndsByItsTextRounds(t *testing.T) {
 	}
 }
 
-// fddsLayerWrites makes the fake conversation write the layer's infer, as the real one would on this
-// machine, from the directory its message names.
-func fddsLayerWrites(t *testing.T, prompts *[]string, script string) {
+// fddsLayerWrites makes the fake conversation write files in the layer's directory, as the real one
+// would on this machine, from the directory its message names.
+func fddsLayerWrites(t *testing.T, prompts *[]string, files map[string]string) {
 	t.Helper()
 	var mu sync.Mutex
 	fddsLayerForkFn = func(p string) (int64, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		*prompts = append(*prompts, p)
-		i := strings.Index(p, "write the layer in ")
-		d := strings.TrimSuffix(strings.Fields(p[i+len("write the layer in "):])[0], ",")
-		os.WriteFile(filepath.Join(d, "infer"), []byte(script), 0o755)
-		os.WriteFile(filepath.Join(d, "weights.bin"), []byte("w"), 0o644)
+		d := fddsLayerDirOf(p)
+		for name, body := range files {
+			os.MkdirAll(filepath.Dir(filepath.Join(d, name)), 0o755)
+			os.WriteFile(filepath.Join(d, name), []byte(body), 0o644)
+		}
 		return int64(len(*prompts)), nil
 	}
 }
 
-// A layer is kept by what it does here, not by what its conversation says: one whose infer exits 0
-// with a line on the last hand's commit is committed, the newest, made up to that commit — its line
-// one word; one that exits 1, or runs past the deadline, is removed, the newest stays, and the same
-// hand makes no other until its ref moves.
-func TestALayerIsKeptByItsReturnCodeHere(t *testing.T) {
+// fddsLayerDirOf: the layer's directory its message names.
+func fddsLayerDirOf(p string) string {
+	i := strings.Index(p, "write the layer in ")
+	return strings.TrimSuffix(strings.Fields(p[i+len("write the layer in "):])[0], ",")
+}
+
+// A layer is kept when its conversation wrote a .lean file in it — not proved, nothing run — and
+// committed, the newest, made up to the hand's commit, its modules named; one with no .lean file is
+// removed, the newest stays, and the same hand makes no other until its ref moves.
+func TestALayerIsKeptWhenItHoldsALeanFile(t *testing.T) {
 	repo, hand := fddsLayerCapture(t)
 	dir, prompts := fddsLayerTest(t, repo)
 	now := time.Unix(5000, 0)
 	fddsSazNow = func() time.Time { return now }
 	fddsSaz = fddsSazState{head: hand, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 
-	fddsLayerWrites(t, prompts, "#!/bin/sh\ntest -d \"$1/.git\" && test \"$(git -C \"$1\" rev-parse HEAD)\" = \"$2\" || exit 3\necho '5m  pong'\n")
+	fddsLayerWrites(t, prompts, map[string]string{"Hand.lean": "structure Action where\n  tile : Nat\n", "act/Pong.lean": "def pong : Nat := sorry\n"})
 	fddsLayerTick()
 	fddsLayerUpdated()
 	if n, upto := fddsLayersNewest(dir); n != 1 || upto != hand {
 		t.Fatalf("kept: layer %d up to %q, want 1 up to %s", n, upto, hand)
 	}
-	if msg := gitT(t, dir, "log", "-1", "--format=%s"); !strings.Contains(msg, "on it 5m_pong") {
+	if msg := gitT(t, dir, "log", "-1", "--format=%s"); !strings.Contains(msg, "2 module(s): Hand.lean act/Pong.lean") {
 		t.Fatalf("the layer's commit: %q", msg)
 	}
 	fddsLayerTick() // the same hand: nothing more
@@ -218,43 +224,25 @@ func TestALayerIsKeptByItsReturnCodeHere(t *testing.T) {
 		t.Fatalf("%d conversations for one hand", len(*prompts))
 	}
 
-	// the next hand: a layer that fails is not kept
-	work := filepath.Join(t.TempDir(), "w")
-	gitT(t, filepath.Dir(work), "clone", "-q", repo, work)
-	os.WriteFile(filepath.Join(work, "fiddler-1", "seg000002.saz"), []byte("seg2"), 0o644)
-	gitT(t, work, "add", ".")
-	gitT(t, work, "commit", "-qm", "seg 2")
-	gitT(t, work, "push", "-q", "origin", "HEAD:main", "HEAD:hand")
-	hand2 := gitT(t, work, "rev-parse", "HEAD")
-	fddsLayerAnswer(t, repo, strings.TrimSpace(hand2)) // a remote decision of it: a layer after the base is made from it
+	// the next hand: a layer with no .lean file is not kept
+	hand2 := fddsLayerMore(t, repo, 1)
+	fddsLayerAnswer(t, repo, hand2) // a remote decision of it: a layer after the base is made from it
 	fddsSaz.mu.Lock()
 	fddsSaz.head = hand2
 	fddsSaz.mu.Unlock()
-	fddsLayerWrites(t, prompts, "#!/bin/sh\necho broken >&2\nexit 1\n")
+	fddsLayerWrites(t, prompts, map[string]string{"notes.md": "a page of text"})
 	fddsLayerTick()
 	fddsLayerUpdated()
 	if n, _ := fddsLayersNewest(dir); n != 1 {
-		t.Fatalf("a failed layer taken: newest %d", n)
+		t.Fatalf("a layer with no .lean taken: newest %d", n)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "2")); err == nil {
-		t.Fatalf("the failed layer's directory is left")
+		t.Fatalf("the layer not kept left its directory")
 	}
 	fddsLayerTick() // the same ref: not tried again
 	fddsLayerUpdated()
 	if len(*prompts) != 2 {
 		t.Fatalf("tried again for the same ref: %d", len(*prompts))
-	}
-
-	// past the deadline: not kept either
-	FddsShadowDeadline = 300 * time.Millisecond
-	fddsLayers.mu.Lock()
-	fddsLayers.failedFor = ""
-	fddsLayers.mu.Unlock()
-	fddsLayerWrites(t, prompts, "#!/bin/sh\nsleep 2\necho late\n")
-	fddsLayerTick()
-	fddsLayerUpdated()
-	if n, _ := fddsLayersNewest(dir); n != 1 {
-		t.Fatalf("a layer past its deadline taken: newest %d", n)
 	}
 }
 
@@ -528,23 +516,21 @@ func TestALockAKilledFetchLeftIsRemoved(t *testing.T) {
 	}
 }
 
-// A conversation that commits its layer in the layers' repository itself: kept when its infer runs
-// (the kernel's commit on top of it), and taken back with it — HEAD where it was before — when not:
-// the newest is read from HEAD, and a layer that failed is not one.
+// A conversation that commits its layer in the layers' repository itself: kept when it holds a .lean
+// file (the kernel's commit on top of it), and taken back with it — HEAD where it was before — when
+// not: the newest is read from HEAD, and a layer not kept is not one.
 func TestALayerItsConversationCommittedIsKeptOrTakenBack(t *testing.T) {
 	repo, _ := fddsLayerCapture(t)
 	dir, prompts := fddsLayerTest(t, repo)
 	now := time.Unix(5000, 0)
 	fddsSazNow = func() time.Time { return now }
-	commits := func(script string) {
+	commits := func(name string) {
 		var mu sync.Mutex
 		fddsLayerForkFn = func(p string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			*prompts = append(*prompts, p)
-			i := strings.Index(p, "write the layer in ")
-			d := strings.TrimSuffix(strings.Fields(p[i+len("write the layer in "):])[0], ",")
-			os.WriteFile(filepath.Join(d, "infer"), []byte(script), 0o755)
+			os.WriteFile(filepath.Join(fddsLayerDirOf(p), name), []byte("x"), 0o644)
 			gitT(t, dir, "add", "-A")
 			gitT(t, dir, "commit", "-qm", "the conversation's own")
 			return int64(len(*prompts)), nil
@@ -552,7 +538,7 @@ func TestALayerItsConversationCommittedIsKeptOrTakenBack(t *testing.T) {
 	}
 	h1 := fddsLayerMore(t, repo, 1)
 	fddsSaz = fddsSazState{head: h1, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
-	commits("#!/bin/sh\necho one\n")
+	commits("Hand.lean")
 	fddsLayerTick()
 	fddsLayerUpdated()
 	if n, upto := fddsLayersNewest(dir); n != 1 || upto != h1 {
@@ -564,11 +550,11 @@ func TestALayerItsConversationCommittedIsKeptOrTakenBack(t *testing.T) {
 	fddsSaz.mu.Lock()
 	fddsSaz.head = h2
 	fddsSaz.mu.Unlock()
-	commits("#!/bin/sh\nexit 4\n")
+	commits("notes.md")
 	fddsLayerTick()
 	fddsLayerUpdated()
 	if n, _ := fddsLayersNewest(dir); n != 1 {
-		t.Fatalf("a failed layer it committed is taken: newest %d", n)
+		t.Fatalf("a layer not kept it committed is taken: newest %d", n)
 	}
 	if got := strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD")); got != before {
 		t.Fatalf("HEAD %s, want it back at %s", got, before)

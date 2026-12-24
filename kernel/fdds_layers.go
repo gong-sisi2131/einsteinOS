@@ -1,26 +1,21 @@
 package kernel
 
-// fdds_layers.go — the layers: what the remote decisions of the hands played so far come to, made
-// on this machine, the one with the GPUs, between hands, and read by the conversations as a hint.
+// fdds_layers.go — the layers: the actions of the hands played so far, abstracted as Lean, made on
+// this machine between hands and read by the live conversations in the lobby, the newest first.
 //
 // A layer is a directory of a git repository on this machine (FddsLayersDir, in
-// /root/shared-storage): <n>/infer and what it reads, written by a conversation whose commands run
-// here (RoleFddsLayer: not one of RoleRunsInSandbox's, so the shadow runs them on this machine and
-// writes their real output back, as a dev unit's), and kept only when the kernel, running it here,
-// gets exit 0 and a line from it — as dev_verify keeps a unit by its return code and nothing a
-// conversation says.  Layer n is the one made after the n-th update; the newest committed is the one
-// run: the kernel judges no layer, it takes the newest (最新最强), and what a layer is made of is in
-// the template given to the conversation that makes it, by .format: every hand from the first, not
-// the last alone, so that the newest layer is the fullest.
+// /root/shared-storage): <n>/<Module>.lean, written by a conversation whose commands run here
+// (RoleFddsLayer: not one of RoleRunsInSandbox's, so the shadow runs them on this machine and writes
+// their real output back, as a dev unit's) — the theorize of the last hand, its records the
+// reference — and kept when it holds a .lean file: not proved, not sent to Axle.  No model is
+// trained: the decision is the live conversation's, the layers its input.  Layer n is the one made
+// after the n-th update; the newest committed is the newest (最新最强), and what a layer is made of
+// is in the template given to the conversation that makes it, by .format: every hand from the
+// first, not the last alone.
 //
 // When: the hand is over (no new commit of the hand's ref for three deadlines, as fddsSazReap takes
 // it) and the hand's ref has moved since the newest layer was made (its upto).  No decision waits
-// then.  In a hand, each commit of the hand's ref read is given to the newest layer's infer here —
-// KEEP_LAST(1), a commit read while one is computed waits and an older waiting one is passed over —
-// and its line pushed to FddsLayerBranch as "<sha> <n>:<line>", where the decoder reads it into the
-// state line as layer=<n>:<line>, beside greedy=: a hint the conversation's decision may take or
-// leave, never waited for (layer=- while it is not there).  The conversation's sandbox reaches this
-// machine only through GitHub, so the line goes there.
+// then.
 
 import (
 	"context"
@@ -371,10 +366,10 @@ func fddsLayerUpdate(n int, upto, head string) {
 	fddsLayerKeep(next, layerDir, records, head)
 }
 
-// fddsLayerKeep runs the layer written on the last hand's newest commit, here: exit 0 and a line keep
-// it — committed to the layers' repository with the hand's ref it was made up to — anything else
-// removes it, and the same ref makes no other until it moves.  What the conversation said of its
-// layer is not an input: as dev_verify keeps a unit by its build's and test's return codes.
+// fddsLayerKeep keeps the layer when its conversation wrote a .lean file in it — committed to the
+// layers' repository with the hand's ref it was made up to; with none it is removed, and the same ref
+// makes no other until it moves.  Not proved, not sent to Axle (lean_gate): the person, 12/23, the
+// action abstracted needs no proof.  What the conversation said of its layer is not an input.
 func fddsLayerKeep(n int, layerDir, records, head string) {
 	l := &fddsLayers
 	fail := func(why string) {
@@ -395,13 +390,9 @@ func fddsLayerKeep(n int, layerDir, records, head string) {
 		l.mu.Unlock()
 		log.Printf("[fdds_layers] layer %d not kept: %s; layer %d stays the newest", n, why, n-1)
 	}
-	if err := fddsLayerCheckout(records, head); err != nil {
-		fail(err.Error())
-		return
-	}
-	line, took, err := fddsLayerRun(layerDir, records, head)
-	if err != nil {
-		fail(err.Error())
+	mods := fddsLayerModules(layerDir)
+	if len(mods) == 0 {
+		fail("no .lean file in " + layerDir)
 		return
 	}
 	if err := os.WriteFile(filepath.Join(layerDir, "upto"), []byte(head+"\n"), 0o644); err != nil {
@@ -412,14 +403,29 @@ func fddsLayerKeep(n int, layerDir, records, head string) {
 		fail(err.Error())
 		return
 	}
-	if _, err := fddsLayerGit(FddsLayersDir, time.Minute, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("layer %d: the hand's ref up to %s; on it %s (%.1fs)", n, head, line, took.Seconds())); err != nil {
+	if _, err := fddsLayerGit(FddsLayersDir, time.Minute, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("layer %d: the hand's ref up to %s; %d module(s): %s", n, head, len(mods), strings.Join(mods, " "))); err != nil {
 		fail(err.Error())
 		return
 	}
 	l.mu.Lock()
 	l.made++
 	l.mu.Unlock()
-	log.Printf("[fdds_layers] layer %d kept: on %s it said %q in %.1fs; it is the newest", n, short7(head), line, took.Seconds())
+	log.Printf("[fdds_layers] layer %d kept: %d module(s) up to %s; it is the newest", n, len(mods), short7(head))
+}
+
+// fddsLayerModules: the .lean files under a layer's directory, by their paths in it, sorted.
+func fddsLayerModules(layerDir string) []string {
+	var mods []string
+	filepath.WalkDir(layerDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".lean") {
+			if r, e := filepath.Rel(layerDir, p); e == nil {
+				mods = append(mods, filepath.ToSlash(r))
+			}
+		}
+		return nil
+	})
+	sort.Strings(mods)
+	return mods
 }
 
 // fddsLayerCheckout puts the clone at sha.
