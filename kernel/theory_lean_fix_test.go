@@ -372,3 +372,39 @@ func TestAFailureKeptByAnEarlierRunIsNotPassedWhenAxleGivesNoAnswer(t *testing.T
 		t.Error("the kernel did not wait for Axle")
 	}
 }
+
+// 12/24 GenaiModel.lean's round 1 was refused for "decide failed to reduce … containsSubstr", and
+// round 2, shown only the file and its first errors, made the same answer. The next round is told
+// why the last round's answer of each file was not taken.
+func TestTheNextRoundIsToldWhyTheLastAnswerWasNotTaken(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	const second = "  · decide -- containsSubstr"
+	failing := failsWhileHolding(t, "· simp [propChecks")
+	decideFails := fakeAxleAt(t, second, "Tactic `decide` failed to reduce containsSubstr")
+	leanVerifyFn = func(p string) string {
+		if strings.Contains(p, second) {
+			return decideFails(p)
+		}
+		return failing(p)
+	}
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	Proofs.Reset()
+	var prompts []string
+	withFixRunner(t, func(p string) map[string]string {
+		prompts = append(prompts, p)
+		return map[string]string{"SchemaValidation.lean": strings.Replace(schemaValidationLean, objAPlainSimp, second, 1)}
+	})
+	_, err := theoryLeanPreflight(1, "r", "b", schemaValidationSection, 2)
+	if err == nil || len(prompts) != 2 {
+		t.Fatalf("%d round(s), err %v", len(prompts), err)
+	}
+	if strings.Contains(prompts[0], "was not taken") {
+		t.Errorf("round 1 is told of a round before it:\n%s", prompts[0])
+	}
+	if !strings.Contains(prompts[1], "round 1's answer of SchemaValidation.lean was not taken") || !strings.Contains(prompts[1], "`decide` failed to reduce containsSubstr") {
+		t.Errorf("round 2 is not told why round 1's answer was not taken")
+	}
+}

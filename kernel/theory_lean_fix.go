@@ -24,7 +24,7 @@ const (
 	// errors, %[5]s the file
 	theoryFixFileFmt = "### %[1]s\nfailing: %[2]s\naxle errors (%[3]s):\n%[4]s\nthe file:\n```lean\n%[5]s\n```\n\n"
 	// how the kernel reads the answer
-	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; a name written «name» is that name, and whitespace between tokens is not a change. A statement that names something Lean does not have is repaired by putting in a definition of it (a def, a theorem) before its first use, not by rewriting the statement; what is put in may not be an axiom, sorry, notation, syntax, macro, instance, attribute, set_option, namespace, section, end or open.\n"
+	theoryFixAnswerFact = "[ANSWER] the kernel reads the file of each name above that is left at /mnt/user-data/outputs/<name> (create_file), checks it whole through Axle, and takes it into the theory only when every line outside the theorems' proofs is the file's above, unchanged: each theorem's statement, every definition; the body of an instance of Decidable may be rewritten as a proof may; a name written «name» is that name, and whitespace between tokens is not a change. A statement that names something Lean does not have is repaired by putting in a definition of it (a def, a theorem) before its first use, not by rewriting the statement; what is put in may not be an axiom, sorry, notation, syntax, macro, instance, attribute, set_option, namespace, section, end or open.\n"
 	// %[1]d the round, %[2]d declarations, %[3]d files
 	theoryFixWhatFmt = "第 %[1]d 轮，Axle 拒绝了 %[3]d 个文件里的 %[2]d 个声明"
 	theoryFixWhere   = "理论里 Axle 拒绝的 .lean 文件"
@@ -37,6 +37,11 @@ const (
 	theoryFixStillWhyFmt   = "it does not check whole through Axle: %[1]s"
 	// %[1]s the failing declarations, %[2]s the line put in
 	theoryFixPutInWhyFmt = "a line put in outside the proofs of the theorems (%[1]s) changes how the file reads or leaves a proof open: %[2]q"
+	// %[1]d the round before, %[2]s the file, %[3]s why its answer was not taken
+	theoryFixBeforeFmt = "round %[1]d's answer of %[2]s was not taken: %[3]s\n\n"
+	theoryFixBeforeMax = 3000
+	// a version of a file Axle gave no answer on, where it had answered on the file as it was
+	theoryFixUnansweredHint = "Axle answered on the file as it was, and gave no answer on this version within the time it is given: a proof in it may cost Axle that time (decide, or simp unfolding a long string, on a large term)"
 	// %[1]s repo, %[2]d rounds, %[3]s the failing declarations by file
 	theoryLeanBlockedFmt = "dev_from_theorems: proof gate BLOCKED for %[1]s after %[2]d repair rounds — the theory's .lean files do not check in Lean: %[3]s"
 )
@@ -109,7 +114,7 @@ func leanSkeleton(text string, names []string) []string {
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimRight(lines[i], " \t")
 		m := leanDeclStartRe.FindStringSubmatch(l)
-		if m == nil || !want[m[1]] {
+		if m == nil || !(want[m[1]] || leanDecidableInstanceRe.MatchString(l)) {
 			out = append(out, l)
 			continue
 		}
@@ -130,6 +135,14 @@ func leanSkeleton(text string, names []string) []string {
 	}
 	return out
 }
+
+// leanDecidableInstanceRe: an instance of Decidable, whose body is held like a theorem's proof —
+// any two instances of Decidable p are equal, so how one decides changes nothing a theorem
+// states. 12/24 04:32 and 06:11 both repairs of StyleCopyright.lean were "not taken: a line
+// outside the proofs … changed: \"| nil => exact isTrue True.intro\" became …": the failing
+// lines were the body of "instance : Decidable (hasPrefix pre s) := by", whose induction
+// generalizing s no longer gives ih as a function in lean 4.35, and no repair could change them.
+var leanDecidableInstanceRe = regexp.MustCompile(`^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|scoped|local)\s+)*instance\b[^:]*:\s*Decidable(?:Pred|Rel|Eq)?\b`)
 
 // leanIdentRune: a character that, beside another such, Lean reads into the same token — so the
 // whitespace between two of them is meaningful and all other whitespace is not.
@@ -236,7 +249,10 @@ func theoryFixOutside(was, now string, failing []string) string {
 
 // dev_repair_theory_files: one round of repair of the failing files; it gives the theory with
 // every answer the kernel took.
-func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLeanCheck, attempt int) string {
+// It gives too why each file's answer was not taken, for the next round: 12/24 GenaiModel.lean's
+// round 1 (04:06) was refused for "decide failed to reduce … containsSubstr", and round 2 (05:28),
+// a new conversation shown only the file and its first errors, was refused for the same.
+func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLeanCheck, attempt int, before map[string]string) (string, map[string]string) {
 	secs := map[string]string{}
 	for _, s := range theoryLeanSections(theory) {
 		secs[s.path] = s.content
@@ -247,7 +263,11 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 		decls += len(c.Failed)
 		p.WriteString(fmt.Sprintf(theoryFixFileFmt, c.File, strings.Join(c.Failed, ", "), leanCheckEnvironment,
 			strings.Join(c.Errors, "\n"), secs[c.File]))
+		if why := before[c.File]; why != "" {
+			p.WriteString(fmt.Sprintf(theoryFixBeforeFmt, attempt-1, c.File, why))
+		}
 	}
+	whyNot := map[string]string{}
 	// the done line every theory conversation is given (theorizeFacts): 12/21 74305e2c had its
 	// files in place at round 1 and ran to max_rounds=15 (10:31-12:06), 676b7154 and the two
 	// Fast-DDS repairs to three idle rounds, none of them told how to end
@@ -265,16 +285,23 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 		now, ok := answers[c.File]
 		if !ok {
 			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt, theoryFixNoFileWhy)
+			whyNot[c.File] = theoryFixNoFileWhy
 			continue
 		}
 		was := secs[c.File]
 		if why := theoryFixOutside(was, now, TheoremNames(was)); why != "" {
 			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt, why)
+			whyNot[c.File] = why
 			continue
 		}
 		if chk := checkTheoryLeanFile(c.File, strings.TrimSpace(now)); !chk.OK {
 			log.Printf(theoryFixRejectedLogFmt, repo, c.File, attempt,
 				fmt.Sprintf(theoryFixStillWhyFmt, proofTrunc(strings.Join(chk.Errors, " | "), 600)))
+			why := strings.Join(chk.Errors, "\n")
+			if !chk.Usable {
+				why += "\n" + theoryFixUnansweredHint
+			}
+			whyNot[c.File] = fmt.Sprintf(theoryFixStillWhyFmt, proofTrunc(why, theoryFixBeforeMax))
 			continue
 		}
 		if i := strings.LastIndex(theory, was); i >= 0 && was != "" {
@@ -282,7 +309,7 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 			log.Printf(theoryFixPatchedLogFmt, repo, c.File, attempt, strings.Join(c.Failed, ", "))
 		}
 	}
-	return theory
+	return theory, whyNot
 }
 
 // theoryLeanPreflight: the theory's .lean files checked, the failing ones repaired up to
@@ -297,6 +324,7 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) (string, error) {
 	known := map[string]theoryLeanCheck{} // the failing checks Axle answered, by the text's SHA
 	waits := 0
+	var whyNot map[string]string // why the last round's answer of each file was not taken
 	for attempt := 0; ; {
 		var failed []theoryLeanCheck
 		unanswered := 0
@@ -334,7 +362,8 @@ func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) 
 		if attempt >= maxRepair {
 			return theory, fmt.Errorf(theoryLeanBlockedFmt, repo, maxRepair, strings.Join(theoryLeanFailedNames(failed), "; "))
 		}
-		patched := dev_repair_theory_files(pid, repo, theory, failed, attempt+1)
+		patched, why := dev_repair_theory_files(pid, repo, theory, failed, attempt+1, whyNot)
+		whyNot = why
 		if patched != theory {
 			theory = patched
 			theorem_replace_last(repo, theory)

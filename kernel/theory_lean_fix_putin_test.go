@@ -138,3 +138,81 @@ func TestWhatIsPutInMayNotChangeHowTheFileReads(t *testing.T) {
 		t.Errorf("a comment naming them is refused: %s", why)
 	}
 }
+
+// 12/24 04:32 and 06:11 the two repairs of StyleCopyright.lean were not taken: the failing lines
+// were the body of an instance of Decidable, held as a line outside the proofs.
+const styleCopyrightLean = `/-- ` + "`hasPrefix pre s`" + ` holds when ` + "`pre`" + ` appears as a leading segment of ` + "`s`" + `. -/
+def hasPrefix : List Char → List Char → Prop
+  | [],     _      => True
+  | _ :: _, []     => False
+  | a :: as, b :: bs => a = b ∧ hasPrefix as bs
+
+instance : Decidable (hasPrefix pre s) := by
+  induction pre generalizing s with
+  | nil => exact isTrue True.intro
+  | cons h t ih =>
+    cases s with
+    | nil => exact isFalse (fun x => nomatch x)
+    | cons sh st =>
+      by_cases hh : h = sh
+      · subst hh
+        cases ih st with
+        | isTrue  hp => exact isTrue  ⟨rfl, hp⟩
+        | isFalse hn => exact isFalse (fun ⟨_, ht⟩ => hn ht)
+      · exact isFalse (fun ⟨heq, _⟩ => hh heq)
+
+/-- The empty prefix is always satisfied. -/
+theorem hasPrefix_nil (s : List Char) : hasPrefix [] s := True.intro
+
+/-- Prepending ` + "`pre`" + ` to any ` + "`suf`" + ` satisfies the prefix check for ` + "`pre`" + `. -/
+theorem hasPrefix_prepend (pre suf : List Char) : hasPrefix pre (pre ++ suf) := by
+  induction pre with
+  | nil => exact True.intro
+  | cons h t ih => simp [hasPrefix, List.cons_append]; exact ⟨rfl, ih⟩
+`
+
+func TestTheBodyOfADecidableInstanceIsRepairedAsAProof(t *testing.T) {
+	failing := []string{"hasPrefix_prepend"}
+	body := `  induction pre generalizing s with
+  | nil => exact isTrue True.intro
+  | cons h t ih =>
+    cases s with
+    | nil => exact isFalse (fun x => nomatch x)
+    | cons sh st =>
+      by_cases hh : h = sh
+      · subst hh
+        cases ih st with
+        | isTrue  hp => exact isTrue  ⟨rfl, hp⟩
+        | isFalse hn => exact isFalse (fun ⟨_, ht⟩ => hn ht)
+      · exact isFalse (fun ⟨heq, _⟩ => hh heq)
+`
+	if !strings.Contains(styleCopyrightLean, body) {
+		t.Fatal("the instance's body is not in the file")
+	}
+	// 04:32 the line the repair changed
+	repaired := strings.Replace(styleCopyrightLean, "  | nil => exact isTrue True.intro\n  | cons h t ih =>", "  | nil => simp [hasPrefix, List.isPrefixOf]\n  | cons h t ih =>", 1)
+	if why := theoryFixOutside(styleCopyrightLean, repaired, failing); why != "" {
+		t.Fatalf("a repair of the instance's body is refused: %s", why)
+	}
+	// the body decided another way, whole
+	other := strings.Replace(styleCopyrightLean, body, "  unfold hasPrefix\n  exact inferInstance\n", 1)
+	if why := theoryFixOutside(styleCopyrightLean, other, failing); why != "" {
+		t.Fatalf("an instance decided another way is refused: %s", why)
+	}
+	// what it decides is not the instance's to change
+	retyped := strings.Replace(styleCopyrightLean, "instance : Decidable (hasPrefix pre s) := by", "instance : Decidable (hasPrefix s pre) := by", 1)
+	if why := theoryFixOutside(styleCopyrightLean, retyped, failing); !strings.Contains(why, "hasPrefix s pre") {
+		t.Fatalf("the instance's type changed and was taken: %q", why)
+	}
+	// an instance of anything else is still held line by line
+	inh := strings.Replace(styleCopyrightLean, "instance : Decidable (hasPrefix pre s) := by\n"+body, "instance : Inhabited Nat := ⟨0⟩\n", 1)
+	inh2 := strings.Replace(inh, "⟨0⟩", "⟨1⟩", 1)
+	if why := theoryFixOutside(inh, inh2, failing); !strings.Contains(why, "Inhabited") {
+		t.Fatalf("the body of an instance of Inhabited changed and was taken: %q", why)
+	}
+	// the definition beside it is still the theory's
+	redef := strings.Replace(repaired, "  | [],     _      => True", "  | [],     _      => False", 1)
+	if why := theoryFixOutside(styleCopyrightLean, redef, failing); !strings.Contains(why, "False") {
+		t.Fatalf("a changed definition was taken: %q", why)
+	}
+}
