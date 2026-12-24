@@ -138,9 +138,10 @@ func TestALayerIsMadeWhenTheHandIsOverFromEveryHand(t *testing.T) {
 		t.Fatalf("the hand over: %d conversations, want 1", len(*prompts))
 	}
 	p := (*prompts)[0]
-	for _, want := range []string{"saz layer=1 prev_layer=0", "its GPUs 0,1", "in " + filepath.Join(dir, "1"),
+	for _, want := range []string{"saz layer=1 prev_layer=0", "in " + filepath.Join(dir, "1"),
 		"records: every hand from the first to now", dir + ".records", "last: the last hand, hand -.." + hand,
-		"infer: " + filepath.Join(dir, "1") + "/infer CHECKOUT SHA", "within 10s"} {
+		"lean: the last hand's actions as Lean, " + filepath.Join(dir, "1") + "/<Module>.lean — not proved, no Axle",
+		"kept: when this conversation ends the kernel keeps the layer when " + filepath.Join(dir, "1") + " holds a .lean file"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("the message lacks %q:\n%s", want, p)
 		}

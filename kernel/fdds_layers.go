@@ -53,12 +53,12 @@ const RoleFddsLayer = "fdds_layer"
 // FddsLayerTemplate is the message of the conversation that makes the next layer; each {field} is
 // put in by .format.
 var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effort}\n" +
-	"machine: this one, its GPUs {gpus}, its toolchain {toolchain}; write the layer in {layer_dir}, the layers before it in {layers_dir} ({prev_dir} the newest)\n" +
-	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} each commit's line of the layer of its time; decoder={decoder}\n" +
+	"machine: this one, its toolchain {toolchain}; write the layer in {layer_dir}, the layers before it in {layers_dir} ({prev_dir} the newest)\n" +
+	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} the layers; decoder={decoder}\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, {answered} of its commits answered on {answer_branch} (the remote decisions); its actions are failed when it was lost (its settlement is in its segments)\n" +
-	"infer: {layer_dir}/infer CHECKOUT SHA — one line, the layer's for the commit SHA of the checkout, exit 0, within {deadline}; run here on each commit of a hand, the line put in the state line as layer={layer}:<line>\n" +
-	"decoder here: {decoder_here} — the decoder above, on this machine, its sha256 checked; the kernel runs infer with it as EINSTEINOS_FDDS_DECODER\n" +
-	"kept: when this conversation ends the kernel runs {layer_dir}/infer {records_dir} {last_to}: exit 0 and a line keep the layer, anything else removes it\n"
+	"lean: the last hand's actions as Lean, {layer_dir}/<Module>.lean — not proved, no Axle\n" +
+	"decoder here: {decoder_here} — the decoder above, on this machine, its sha256 checked\n" +
+	"kept: when this conversation ends the kernel keeps the layer when {layer_dir} holds a .lean file\n"
 
 // fddsLayers is the layers' state.
 var fddsLayers struct {
@@ -344,7 +344,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	}
 	content := fddsFormat(FddsLayerTemplate, map[string]string{
 		"layer": strconv.Itoa(next), "prev_layer": strconv.Itoa(n), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
-		"gpus": fddsLayerGPUsFn(), "toolchain": toolchainPATH(),
+		"toolchain": toolchainPATH(),
 		"layer_dir": layerDir, "layers_dir": FddsLayersDir, "prev_dir": fddsLayerPrevDir(n),
 		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
