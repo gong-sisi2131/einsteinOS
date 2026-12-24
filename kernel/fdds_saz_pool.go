@@ -42,6 +42,24 @@ var FddsSazPhases = "lobby: this first message comes in the lobby, no decision w
 var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
 	"repo={saz_url} branch={saz_branch} sha={pointer} prev={prev}\n"
 
+// FddsSazLobbyMessage is the message the pool's conversations waiting are sent when a layer was made
+// between hands (fddsSazLobby): the lobby's line and the layers, the newest first, by .format.
+var FddsSazLobbyMessage = "saz lobby layer={layer} effort={effort}\n" +
+	FddsSazPhases +
+	FddsLayerHints
+
+// fddsSazLobby sends the pool's conversations waiting the lobby's message; false with no pool.
+func fddsSazLobby() bool {
+	fddsSaz.mu.Lock()
+	p := fddsSazPool
+	fddsSaz.mu.Unlock()
+	if p == nil {
+		return false
+	}
+	p.Lobby(FddsSazLobbyMessage)
+	return true
+}
+
 // fddsSazPool is the pool, when there is one.
 var fddsSazPool *LiveStream
 

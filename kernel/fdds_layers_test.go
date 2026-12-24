@@ -87,6 +87,14 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 		FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir, fddsLayerConvFn = oldDec, oldDecSum, oldEOS, oldConv
 	})
 	fddsLayerConvFn = func(pid int64) string { return fmt.Sprintf("conv%d-0123456789abcdef", pid) }
+	oldLobby := fddsLayerLobbyFn
+	t.Cleanup(func() {
+		fddsLayerLobbyFn = oldLobby
+		fddsLayers.mu.Lock()
+		fddsLayers.lobby, fddsLayers.listHead, fddsLayers.list = false, "", ""
+		fddsLayers.mu.Unlock()
+	})
+	fddsLayerLobbyFn = func() {}
 	FddsSazDecoderSHA256 = "" // no decoder to fetch unless a test gives one
 	fddsLayerDecoder.mu.Lock()
 	fddsLayerDecoder.path, fddsLayerDecoder.failed = "", ""
@@ -709,3 +717,42 @@ func TestThePinnedDecoderIsPutHereAndGivenToInfer(t *testing.T) {
 }
 
 func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// A layer kept: the pool's conversations waiting are told at the next read with no hand played — one
+// kept while a hand began, when it is over — once; the message the lobby's line and the layers, the
+// newest first.
+func TestTheConversationsInTheLobbyAreToldOfALayerKept(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	_, prompts := fddsLayerTest(t, repo)
+	told := 0
+	fddsLayerLobbyFn = func() { told++ }
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: hand, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	fddsLayerWrites(t, prompts, map[string]string{"Hand.lean": "def a := 1\n"})
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if told != 0 {
+		t.Fatalf("told before the layer was kept")
+	}
+	fddsSaz.mu.Lock()
+	fddsSaz.newAt = now // a hand began
+	fddsSaz.mu.Unlock()
+	fddsLayerTick()
+	if told != 0 {
+		t.Fatalf("told in a hand")
+	}
+	now = now.Add(time.Minute) // over
+	fddsLayerTick()
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if told != 1 {
+		t.Fatalf("told %d times, want once", told)
+	}
+	msg := fddsFormat(FddsSazLobbyMessage, fddsLayerFields())
+	for _, want := range []string{"saz lobby layer=1", "lobby: this first message comes in the lobby", "从新的往旧的读：\n  layer 1: hand -.." + hand[:7] + ", layers:.einsteinOS/theory/" + hand[:12] + "/"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("the lobby's message lacks %q:\n%s", want, msg)
+		}
+	}
+}

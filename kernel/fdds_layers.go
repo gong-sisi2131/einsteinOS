@@ -75,6 +75,7 @@ var fddsLayers struct {
 	passed     int // commits passed over for a newer one
 	lastTook   time.Duration
 	lastErr    string
+	lobby      bool   // a layer kept the pool's conversations waiting are not yet told of
 	listHead   string // the layers' repository's HEAD {layers} was read at
 	list       string // {layers}
 }
@@ -273,6 +274,14 @@ func fddsLayerTick() {
 	}
 	l := &fddsLayers
 	l.mu.Lock()
+	// a layer kept: the conversations waiting in the lobby are told, here where no hand is played —
+	// one kept while a hand began waits for it to be over
+	if l.lobby {
+		l.lobby = false
+		l.mu.Unlock()
+		fddsLayerLobbyFn()
+		l.mu.Lock()
+	}
 	if l.updating || l.failedFor == head || fddsSazNow().Before(l.syncWait) {
 		l.mu.Unlock()
 		return
@@ -424,9 +433,13 @@ func fddsLayerKeep(n int, layerDir, from, head, conv string) {
 	}
 	l.mu.Lock()
 	l.made++
+	l.lobby = true
 	l.mu.Unlock()
 	log.Printf("[fdds_layers] layer %d kept: %d module(s) up to %s; it is the newest", n, len(mods), short7(head))
 }
+
+// fddsLayerLobbyFn tells the pool's conversations waiting of the layers (fddsSazLobby).
+var fddsLayerLobbyFn = func() { fddsSazLobby() }
 
 // fddsLayerConvFn: the conversation a pid was, once it ended ("" when not known).
 var fddsLayerConvFn = func(pid int64) string {

@@ -212,6 +212,28 @@ func (s *LiveStream) Dispatch(pointer string) {
 	s.pending = p
 }
 
+// Lobby is a message for the conversations whose round is over, with no pointer — what came while no
+// decision waits (a layer made between hands): each waiting is sent it, by the template .format as the
+// prompts are, and comes back to the line when it has answered; none is sent it twice, and the
+// conversations at work are not waited for.  It returns how many were sent it.
+func (s *LiveStream) Lobby(tmpl string) int {
+	text := s.format(tmpl, nil)
+	s.mu.Lock()
+	ws := s.waiters
+	s.waiters = nil
+	stopped := s.stopped
+	if stopped {
+		s.waiters = ws
+		ws = nil
+	}
+	s.mu.Unlock()
+	for _, w := range ws {
+		w.ch <- liveMsg{text: text, ok: true}
+	}
+	log.Printf("[live %s] lobby: %d waiting conversation(s) sent it", s.Name, len(ws))
+	return len(ws)
+}
+
 // Seed is the pointer that was there before the stream's activity: no conversation is sent it, and
 // it is the prev of the first one dispatched.  A stream that has dispatched one is not seeded.
 func (s *LiveStream) Seed(pointer string) {

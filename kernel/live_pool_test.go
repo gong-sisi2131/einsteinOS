@@ -221,3 +221,42 @@ func TestALiveStreamIsSeededWithThePointerThatWasThereBefore(t *testing.T) {
 		t.Fatalf("after a late seed: %q", m)
 	}
 }
+
+// The lobby's message goes to each conversation waiting, once, by .format with the owner's fields — no
+// round counted, no pointer — and they come back to the line: the next pointer goes to one of them.
+func TestALiveStreamSendsTheLobbyToEachWaiting(t *testing.T) {
+	s := &LiveStream{Name: "bus", Role: "live_test_lobby", N: 2, Deadline: 10 * time.Second,
+		Message: "round={round} ptr={pointer}",
+		Fields:  func() map[string]string { return map[string]string{"layers": "L2 L1"} }}
+	out := make(chan string, 8)
+	ask := func() { go func() { m, _ := s.Next(); out <- m }() }
+	recv := func() string {
+		select {
+		case m := <-out:
+			return m
+		case <-time.After(time.Second):
+			t.Fatalf("no message")
+			return ""
+		}
+	}
+	if n := s.Lobby("lobby {layers}"); n != 0 {
+		t.Fatalf("none waiting, %d sent", n)
+	}
+	ask()
+	ask()
+	time.Sleep(40 * time.Millisecond)
+	if n := s.Lobby("lobby {layers}"); n != 2 {
+		t.Fatalf("2 waiting, %d sent", n)
+	}
+	for i := 0; i < 2; i++ {
+		if m := recv(); m != "lobby L2 L1" {
+			t.Fatalf("the lobby's message: %q", m)
+		}
+	}
+	ask()
+	time.Sleep(20 * time.Millisecond)
+	s.Dispatch("p1")
+	if m := recv(); m != "round=1 ptr=p1" {
+		t.Fatalf("the pointer after the lobby: %q", m)
+	}
+}
