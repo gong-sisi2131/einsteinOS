@@ -333,3 +333,42 @@ func TestAFileAxleFoundFailingIsNotPassedWhenAxleStopsAnswering(t *testing.T) {
 		t.Errorf("waited %d time(s), want %d", waited, theoryLeanAxleWaits)
 	}
 }
+
+// 12/24 01:56 the run restarted after the five files of commit 11 had failed at 23:30:01, and at
+// 02:18 Axle answered none of them: a failure kept by the earlier run keeps them failing.
+func TestAFailureKeptByAnEarlierRunIsNotPassedWhenAxleGivesNoAnswer(t *testing.T) {
+	withLeanCheckDir(t)
+	old := leanVerifyFn
+	defer func() { leanVerifyFn = old }()
+	failing := failsWhileHolding(t, "· simp [propChecks")
+	SetAxleVerifier(func(string) string { return "" })
+	defer SetAxleVerifier(nil)
+	oldS := theoryLeanSleep
+	defer func() { theoryLeanSleep = oldS }()
+	waited := 0
+	theoryLeanSleep = func(time.Duration) { waited++ }
+	Proofs.Reset()
+	// the earlier run: Axle answers, the file fails, and that is kept
+	leanVerifyFn = failing
+	cs := checkTheoryLean("r", schemaValidationSection)
+	if len(cs) != 1 {
+		t.Fatalf("%d checks", len(cs))
+	}
+	c := cs[0]
+	if !c.Usable || c.OK {
+		t.Fatalf("the earlier check: %+v", c)
+	}
+	if k, ok := theoryLeanStoredFailed(c.SHA); !ok || strings.Join(k.Failed, ",") != strings.Join(c.Failed, ",") {
+		t.Fatalf("not kept: %+v %v", k, ok)
+	}
+	// the restarted run: Axle answers nothing
+	leanVerifyFn = func(string) string { return "" }
+	withFixRunner(t, func(string) map[string]string { return nil })
+	_, err := theoryLeanPreflight(1, "r", "b", schemaValidationSection, 1)
+	if err == nil || !strings.Contains(err.Error(), "SchemaValidation.lean: objA_plain") {
+		t.Fatalf("the kept failure passed: %v", err)
+	}
+	if waited == 0 {
+		t.Error("the kernel did not wait for Axle")
+	}
+}

@@ -670,6 +670,11 @@ func axleExecWithRetry(payload, session, csrf string) string {
 	// the Go path useless on a network that can only reach Axle through its proxy.
 	direct := round{"direct", true, 2, 15 * time.Second}
 	viaProxy := round{"proxy", false, 2, 20 * time.Second}
+	// the request asks Axle for up to timeout_seconds of checking: waited for whole, once a
+	// path, not cut at 15s and sent again (axleGuard)
+	if g, long := axleGuard(payload, direct.guard); long {
+		direct, viaProxy = round{"direct", true, 1, g}, round{"proxy", false, 1, g}
+	}
 	rounds := []round{direct, viaProxy, direct}
 	if !axleDirectPreferred.Load() {
 		rounds = []round{viaProxy, direct, viaProxy}
@@ -709,6 +714,29 @@ func axleExecWithRetry(payload, session, csrf string) string {
 	log.Printf("[shadow] axle: all %d attempts exhausted", attempts)
 	return ""
 }
+
+// axleGuard: how long one request to Axle is waited for — the timeout_seconds the payload asks
+// Axle for and axleGuardMargin — and whether that is longer than base. 12/24 02:18 the kernel's
+// check of five theory files of 262 to 297 theorems each (timeout_seconds 120) was cut at 15s and
+// 20s, six times each and twice over, every attempt logged "no response"; at 23:29:41 the same
+// files had been answered after 15s, and 00:19 to 00:37 the four repairs of them were cut the
+// same way and not taken "for no answer from Axle".
+func axleGuard(payload string, base time.Duration) (time.Duration, bool) {
+	var p struct {
+		TimeoutSeconds float64 `json:"timeout_seconds"`
+	}
+	if json.Unmarshal([]byte(payload), &p) != nil || p.TimeoutSeconds <= 0 {
+		return base, false
+	}
+	g := time.Duration(p.TimeoutSeconds*float64(time.Second)) + axleGuardMargin
+	if g <= base {
+		return base, false
+	}
+	return g, true
+}
+
+// axleGuardMargin: the time beyond Axle's own limit a request is given (upload, queue, answer)
+const axleGuardMargin = 30 * time.Second
 
 // axleHTTPOnce sends a single Axle verification request via Go net/http.
 func axleHTTPOnce(payload, session, csrf string, directNoProxy bool, timeout time.Duration) string {

@@ -287,8 +287,9 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 
 // theoryLeanPreflight: the theory's .lean files checked, the failing ones repaired up to
 // maxRepair rounds; an error names what still fails. A file Axle never answered on does not
-// block: an outage is not evidence that a proof is wrong. But a file Axle found failing stays
-// failing while Axle gives no answer on the same text, and the kernel waits for Axle before it
+// block: an outage is not evidence that a proof is wrong. But a file Axle found failing — in this
+// run or, kept on disk, an earlier one — stays failing while Axle gives no answer on the same
+// text, and the kernel waits for Axle before it
 // spends a repair round on it. 12/24 00:19–00:37 Axle answered nothing: the four repairs of
 // GenaiModel, HttprrCore, HttprrRoundtrip and HttprrTrace could not be checked and were not
 // taken, the files that had failed at 23:30:01 came back "could not be checked", and the
@@ -305,7 +306,15 @@ func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) 
 				known[c.SHA] = c
 				failed = append(failed, c)
 			case !c.Usable:
-				if k, ok := known[c.SHA]; ok {
+				k, ok := known[c.SHA]
+				if !ok {
+					// a failure of the same text kept by an earlier run (theoryLeanStoreFailed)
+					if k, ok = theoryLeanStoredFailed(c.SHA); ok {
+						k.File = c.File
+						known[c.SHA] = k
+					}
+				}
+				if ok {
 					log.Printf(theoryLeanStillFailingLogFmt, repo, c.File, strings.Join(k.Failed, ", "))
 					failed = append(failed, k)
 					unanswered++

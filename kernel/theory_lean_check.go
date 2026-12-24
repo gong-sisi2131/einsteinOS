@@ -190,6 +190,38 @@ func theoryLeanStore(sha, file string) {
 	os.WriteFile(filepath.Join(d, sha+".ok"), []byte(file+"\n"), 0o644)
 }
 
+// theoryLeanStoreFailed keeps a check Axle answered with errors, by the text's sha, so a
+// restart that gets no answer from Axle on the same text does not take it for unchecked. 12/24
+// 01:56 the run restarted after the five files of commit 11 had failed at 23:30:01; at 02:18 Axle
+// answered none of them, and with no failure of theirs in the restarted process they would have
+// gone to the units as at 00:37.
+func theoryLeanStoreFailed(c theoryLeanCheck) {
+	d := theoryLeanChecksDir()
+	if d == "" || os.MkdirAll(d, 0o755) != nil {
+		return
+	}
+	if b, err := json.Marshal(c); err == nil {
+		os.WriteFile(filepath.Join(d, c.SHA+".fail"), b, 0o644)
+	}
+}
+
+// theoryLeanStoredFailed: the failing check kept for the text's sha
+func theoryLeanStoredFailed(sha string) (theoryLeanCheck, bool) {
+	d := theoryLeanChecksDir()
+	if d == "" {
+		return theoryLeanCheck{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(d, sha+".fail"))
+	if err != nil {
+		return theoryLeanCheck{}, false
+	}
+	var c theoryLeanCheck
+	if json.Unmarshal(b, &c) != nil || c.SHA != sha || !c.Usable || c.OK {
+		return theoryLeanCheck{}, false
+	}
+	return c, true
+}
+
 // checkTheoryLeanFile checks one section's text.
 func checkTheoryLeanFile(file, text string) theoryLeanCheck {
 	c := theoryLeanCheck{File: file, SHA: leanTextSHA(text)}
@@ -228,6 +260,7 @@ func checkTheoryLeanFile(file, text string) theoryLeanCheck {
 		c.Errors = []string{msg}
 	}
 	c.Failed = leanFailedDecls(text+"\n\ntheorem "+leanCheckName+" : True := trivial\n", resp, c.Errors)
+	theoryLeanStoreFailed(c)
 	return c
 }
 
