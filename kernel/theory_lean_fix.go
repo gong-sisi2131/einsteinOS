@@ -112,7 +112,7 @@ func leanSkeleton(text string, names []string) []string {
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimRight(lines[i], " \t")
 		m := leanDeclStartRe.FindStringSubmatch(l)
-		if m == nil || !(want[m[1]] || leanDecidableInstanceRe.MatchString(l)) {
+		if m == nil || !(want[m[1]] || leanDecidableInstance(l)) {
 			out = append(out, l)
 			continue
 		}
@@ -140,7 +140,36 @@ func leanSkeleton(text string, names []string) []string {
 // outside the proofs … changed: \"| nil => exact isTrue True.intro\" became …": the failing
 // lines were the body of "instance : Decidable (hasPrefix pre s) := by", whose induction
 // generalizing s no longer gives ih as a function in lean 4.35, and no repair could change them.
-var leanDecidableInstanceRe = regexp.MustCompile(`^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|scoped|local)\s+)*instance\b[^:]*:\s*Decidable(?:Pred|Rel|Eq)?\b`)
+var leanDecidableInstanceRe = regexp.MustCompile(`^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|scoped|local)\s+)*instance\b`)
+
+// leanDecidableTypeRe: a type that is an instance of Decidable
+var leanDecidableTypeRe = regexp.MustCompile(`^\s*Decidable(?:Pred|Rel|Eq)?(?:[^A-Za-z0-9_'.!?]|$)`)
+
+// leanDecidableInstance: the line starts an instance whose type — after the first ":" outside its
+// binders' brackets — is Decidable. 12/25 02:13 StyleCopyright.lean's repair was "not taken: …
+// \"instance (headerChars content : List Char) : Decidable (HasHeader headerChars content) :=\"
+// became … := by\"": the first ":" of the line is its binder's, and the instance was not taken
+// for one of Decidable.
+func leanDecidableInstance(l string) bool {
+	loc := leanDecidableInstanceRe.FindStringIndex(l)
+	if loc == nil {
+		return false
+	}
+	rest, depth := l[loc[1]:], 0
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ':':
+			if depth == 0 && !strings.HasPrefix(rest[i:], ":=") {
+				return leanDecidableTypeRe.MatchString(rest[i+1:])
+			}
+		}
+	}
+	return false
+}
 
 // leanIdentRune: a character that, beside another such, Lean reads into the same token — so the
 // whitespace between two of them is meaningful and all other whitespace is not.

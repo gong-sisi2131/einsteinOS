@@ -216,3 +216,38 @@ func TestTheBodyOfADecidableInstanceIsRepairedAsAProof(t *testing.T) {
 		t.Fatalf("a changed definition was taken: %q", why)
 	}
 }
+
+// 12/25 02:13 the HasHeader instance, whose binders hold a ":", was not taken for one of Decidable.
+func TestADecidableInstanceWithBindersIsRepairedAsAProof(t *testing.T) {
+	const was = `def HasHeader (headerChars : List Char) (content : List Char) : Prop :=
+  hasPrefix headerChars content
+
+/-- ` + "`hasCopyrightHeader`" + ` is a decidable predicate. -/
+instance (headerChars content : List Char) : Decidable (HasHeader headerChars content) :=
+  inferInstance  -- follows from the Decidable instance on hasPrefix
+
+theorem hasHeader_nil (s : List Char) : HasHeader [] s := True.intro
+`
+	now := strings.Replace(was, "Decidable (HasHeader headerChars content) :=\n  inferInstance  -- follows from the Decidable instance on hasPrefix",
+		"Decidable (HasHeader headerChars content) := by\n  unfold HasHeader; exact inferInstance", 1)
+	if why := theoryFixOutside(was, now, []string{"hasHeader_nil"}); why != "" {
+		t.Fatalf("not taken: %s", why)
+	}
+	for _, c := range []struct {
+		line string
+		want bool
+	}{
+		{"instance (headerChars content : List Char) : Decidable (HasHeader headerChars content) :=", true},
+		{"instance : Decidable (hasPrefix pre s) := by", true},
+		{"instance {α : Type} [DecidableEq α] (l : List α) : DecidablePred (· ∈ l) := by", true},
+		{"@[simp] instance foo (n : Nat) : DecidableEq (Fin n) := inferInstance", true},
+		{"instance (d : Decidable p) : Inhabited Foo := ⟨⟩", false},
+		{"instance : Inhabited (Decidable p) := ⟨isTrue trivial⟩", false},
+		{"instance : DecidableFoo x := ⟨⟩", false},
+		{"theorem t : Decidable p := inferInstance", false},
+	} {
+		if got := leanDecidableInstance(c.line); got != c.want {
+			t.Errorf("leanDecidableInstance(%q) = %v", c.line, got)
+		}
+	}
+}
