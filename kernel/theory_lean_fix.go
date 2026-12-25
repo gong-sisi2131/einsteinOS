@@ -231,6 +231,24 @@ func leanCodePart(l string, depth int) (string, int) {
 	return b.String(), depth
 }
 
+// leanCodeLines: the lines as Lean reads them for what they declare — each without its comments,
+// and those that hold nothing else left out. 12/25 02:13 GenaiModel.lean was not taken, as at
+// 12/24 04:06 and 05:28, with "unexpected token '/--'; expected 'lemma'" at line 101: the doc
+// comment "/-- `Scrub` compacts the JSON body …-/" of lines 97–99 documents nothing, and the
+// one repair of it, making it a plain comment, is a change of a line outside the proofs.
+func leanCodeLines(lines []string) []string {
+	var out []string
+	depth := 0
+	for _, l := range lines {
+		var code string
+		code, depth = leanCodePart(l, depth)
+		if strings.TrimSpace(code) != "" {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
 // theoryFixOutside: why the answer changes more than the proofs of the failing declarations
 // ("" when it does not). Every line of the file outside those proofs is in the answer, in its
 // order, as Lean reads it (leanLineKey); between them the answer may put in declarations of its
@@ -241,7 +259,7 @@ func leanCodePart(l string, depth int) (string, int) {
 // the statement instead, rightly not taken. What is put in may not be a command that changes
 // how the lines already there read (leanCommandChangesReadingRe) or leave a proof open (leanHoleRe).
 func theoryFixOutside(was, now string, failing []string) string {
-	a, b := leanSkeleton(was, failing), leanSkeleton(now, failing)
+	a, b := leanCodeLines(leanSkeleton(was, failing)), leanCodeLines(leanSkeleton(now, failing))
 	names := proofTrunc(strings.Join(failing, ", "), 200)
 	// first every line of the file found in the answer, in order: a line not found is a change,
 	// and the lines after it are not taken for lines put in

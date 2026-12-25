@@ -251,3 +251,48 @@ theorem hasHeader_nil (s : List Char) : HasHeader [] s := True.intro
 		}
 	}
 }
+
+// 12/25 02:13 GenaiModel.lean: a doc comment that documents nothing does not parse, and the one
+// repair of it — making it a plain comment — was a change of a line outside the proofs.
+func TestARepairMayChangeTheCommentsOutsideTheProofs(t *testing.T) {
+	const was = `theorem scrub_keeps (h : True) : True := by
+  exact h
+
+/-- ` + "`Scrub`" + ` compacts the JSON body so that random whitespace from the protobuf
+    encoder does not produce different lookup keys across runs.
+    Source: ` + "`json.Compact(&buf, b.Data)`" + ` -/
+
+/-- A compacted JSON string has no leading or trailing whitespace. -/
+structure JsonCanon where
+  value     : String
+  -- the field the server reads
+  trimmed   : value.trim = value
+`
+	failing := []string{"scrub_keeps"}
+	for name, now := range map[string]string{
+		"the doc comment made a plain one": strings.Replace(was, "/-- `Scrub`", "/- `Scrub`", 1),
+		"the doc comment taken out":        strings.Replace(was, "/-- `Scrub` compacts the JSON body so that random whitespace from the protobuf\n    encoder does not produce different lookup keys across runs.\n    Source: `json.Compact(&buf, b.Data)` -/\n", "", 1),
+		"a line comment changed":           strings.Replace(was, "-- the field the server reads", "-- read by the server", 1),
+	} {
+		if why := theoryFixOutside(was, now, failing); why != "" {
+			t.Errorf("%s: not taken: %s", name, why)
+		}
+	}
+	// what the lines declare is still the theory's, beside a comment or not
+	for name, now := range map[string]string{
+		"a field's type":            strings.Replace(was, "value     : String", "value     : List Char", 1),
+		"code put into a comment":   strings.Replace(was, "  trimmed   : value.trim = value\n", "  -- trimmed   : value.trim = value\n", 1),
+		"a comment ends code early": strings.Replace(was, "trimmed   : value.trim = value", "trimmed   : value.trim = value -- = value.trim", 1),
+	} {
+		why := theoryFixOutside(was, now, failing)
+		if name == "a comment ends code early" {
+			if why != "" {
+				t.Errorf("%s: not taken: %s", name, why)
+			}
+			continue
+		}
+		if why == "" {
+			t.Errorf("%s: taken", name)
+		}
+	}
+}
