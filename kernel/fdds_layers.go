@@ -348,7 +348,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	}
 	content := fddsFormat(FddsLayerTemplate, map[string]string{
 		"layer": strconv.Itoa(next), "prev_layer": strconv.Itoa(n), "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"),
-		"toolchain": toolchainPATH(),
+		"toolchain": fddsLayerToolchainHere(),
 		"layer_dir": layerDir, "layers_dir": FddsLayersDir, "prev_dir": fddsLayerPrevDir(n),
 		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
@@ -573,6 +573,22 @@ func fddsURLWithoutCredentials(u string) string {
 	}
 	p.User = nil
 	return p.String()
+}
+
+// fddsLayerToolchainHere: the toolchain's directories that are on this machine, "-" when none is —
+// not the configured ones as if they were (12/28 tokyo-a1, no accelerator: the message said
+// /usr/local/corex/bin, which is not there).
+func fddsLayerToolchainHere() string {
+	var here []string
+	for _, d := range toolchainDirs {
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			here = append(here, d)
+		}
+	}
+	if len(here) == 0 {
+		return "-"
+	}
+	return strings.Join(here, ":")
 }
 
 // fddsLayerPrevDir: the newest layer's directory, "-" when there is none.

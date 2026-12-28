@@ -174,7 +174,7 @@ func TestALayerIsMadeWhenTheHandIsOverFromEveryHand(t *testing.T) {
 }
 
 // The layer's message names the repository with no credential in it — the kernel's own git on this
-// machine reads and pushes.
+// machine reads and pushes — and the toolchain only where it is on this machine.
 func TestTheLayersMessageHoldsNoCredentialAndNoToolchainNotHere(t *testing.T) {
 	repo, hand := fddsLayerCapture(t)
 	_, prompts := fddsLayerTest(t, repo)
@@ -197,6 +197,9 @@ func TestTheLayersMessageHoldsNoCredentialAndNoToolchainNotHere(t *testing.T) {
 	}
 	if !strings.Contains(p, "https://github.com/o/r.git") {
 		t.Fatalf("the repository not named:\n%s", p)
+	}
+	if strings.Contains(p, "no-such-toolchain") || !strings.Contains(p, "its toolchain -;") {
+		t.Fatalf("a toolchain not on this machine named:\n%s", p)
 	}
 }
 
