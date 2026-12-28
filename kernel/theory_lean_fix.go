@@ -365,7 +365,8 @@ func dev_repair_theory_files(pid int64, repo, theory string, failed []theoryLean
 func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) (string, error) {
 	known := map[string]theoryLeanCheck{} // the failing checks Axle answered, by the text's SHA
 	waits := 0
-	var whyNot map[string]string // why the last round's answer of each file was not taken
+	var whyNot map[string]string  // why the last round's answer of each file was not taken
+	escTried := map[string]bool{} // the texts the kernel has escaped keywords in (theoryLeanEscapeKeywords)
 	for attempt := 0; ; {
 		var failed []theoryLeanCheck
 		unanswered := 0
@@ -400,6 +401,13 @@ func theoryLeanPreflight(pid int64, repo, branch, theory string, maxRepair int) 
 			continue
 		}
 		waits = 0
+		if t, f := theoryLeanEscapeKeywords(repo, theory, failed, escTried); t != theory {
+			theory, failed = t, f
+			theoryLeanStoreChanged(repo, branch, theory)
+			if len(failed) == 0 {
+				return theory, nil
+			}
+		}
 		if attempt >= maxRepair {
 			return theory, fmt.Errorf(theoryLeanBlockedFmt, repo, maxRepair, strings.Join(theoryLeanFailedNames(failed), "; "))
 		}

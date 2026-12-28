@@ -1,7 +1,10 @@
 package kernel
 
 import (
+	"log"
 	"regexp"
+	"slices"
+	"strings"
 	"unicode"
 )
 
@@ -141,4 +144,97 @@ func leanCharLiteralEnd(rs []rune, i int) int {
 		return j + 1
 	}
 	return 0
+}
+
+const (
+	// leanKeywordRounds: how many times one file is escaped and checked again — Lean stops at the
+	// first keyword in a declaration, so a second may be named only once the first is escaped
+	leanKeywordRounds = 4
+	// %[1]s repo, %[2]s the file, %[3]s the keywords, %[4]s what the check found
+	leanKeywordTakenLogFmt = "dev_proof_preflight: %[1]s %[2]s: the kernel wrote %[3]s, keyword(s) Axle found where a name goes, as «name» — the same names to Lean; %[4]s"
+	// %[1]s repo, %[2]s the file, %[3]s the keywords, %[4]s why
+	leanKeywordNotTakenLogFmt = "dev_proof_preflight: %[1]s %[2]s: %[3]s written as «name» not taken: %[4]s"
+)
+
+// theoryLeanEscapeKeywords: each failing theory file whose Axle errors name a keyword where a
+// name goes is written with that keyword escaped (leanEscapeKeyword) and checked again, before
+// any repair round is spent on it — a repair may not change a statement, and the keyword in
+// one is no proof's to fix: 12/25 02:13 and 02:53 neither repair of HttprrCore.lean wrote
+// «matches», and commit 11 of gong-sisi2131/einsteinOS was blocked at 12/24 04:06, 05:28 and
+// 12/25 02:54. The escaped text is the theory's when Axle answers on it, names none of the
+// escaped keywords, and fails no declaration the file did not fail before. It gives the theory
+// and the checks still failing.
+func theoryLeanEscapeKeywords(repo, theory string, failed []theoryLeanCheck, tried map[string]bool) (string, []theoryLeanCheck) {
+	secs := map[string]string{}
+	for _, s := range theoryLeanSections(theory) {
+		secs[s.path] = s.content
+	}
+	var out []theoryLeanCheck
+	for _, c := range failed {
+		was := secs[c.File]
+		if was == "" || tried[c.SHA] || len(leanKeywordsAsNames(c.Errors)) == 0 {
+			out = append(out, c)
+			continue
+		}
+		tried[c.SHA] = true
+		before := map[string]bool{}
+		for _, n := range c.Failed {
+			before[n] = true
+		}
+		now, chk := was, c
+		var escaped []string
+		for round := 0; round < leanKeywordRounds && !chk.OK; round++ {
+			var fresh []string
+			for _, k := range leanKeywordsAsNames(chk.Errors) {
+				if !slices.Contains(escaped, k) {
+					fresh = append(fresh, k)
+				}
+			}
+			cand := now
+			for _, k := range fresh {
+				cand = leanEscapeKeyword(cand, k)
+			}
+			if len(fresh) == 0 || cand == now {
+				break
+			}
+			names := append(append([]string{}, escaped...), fresh...)
+			nc := checkTheoryLeanFile(c.File, cand)
+			why := ""
+			switch {
+			case !nc.Usable:
+				why = strings.Join(nc.Errors, "; ")
+			case len(leanKeywordsAsNames(nc.Errors)) > 0 && slices.ContainsFunc(leanKeywordsAsNames(nc.Errors), func(k string) bool { return slices.Contains(names, k) }):
+				why = "Axle still finds " + strings.Join(leanKeywordsAsNames(nc.Errors), ", ") + " where a name goes"
+			default:
+				for _, n := range nc.Failed {
+					if !before[n] {
+						why = "it fails " + n + ", which did not fail before"
+						break
+					}
+				}
+			}
+			if why != "" {
+				log.Printf(leanKeywordNotTakenLogFmt, repo, c.File, strings.Join(fresh, ", "), why)
+				break
+			}
+			now, chk, escaped = cand, nc, names
+		}
+		if now == was {
+			out = append(out, c)
+			continue
+		}
+		if i := strings.LastIndex(theory, was); i >= 0 {
+			theory = theory[:i] + now + theory[i+len(was):]
+		}
+		found := "it checks"
+		if !chk.OK {
+			found = "still failing: " + strings.Join(chk.Failed, ", ")
+		}
+		log.Printf(leanKeywordTakenLogFmt, repo, c.File, strings.Join(escaped, ", "), found)
+		chk = theoryLeanRecordCheck(repo, now, chk)
+		if !chk.OK {
+			out = append(out, chk)
+		}
+	}
+	return theory, out
 }
