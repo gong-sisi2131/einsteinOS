@@ -306,28 +306,34 @@ func checkTheoryLean(repo, theory string) []theoryLeanCheck {
 	}
 	wg.Wait()
 	for i, c := range out {
-		theorems := TheoremNames(secs[i].content)
-		c.Theorems = len(theorems)
-		out[i] = c
-		theoryLeanChecks.Lock()
-		theoryLeanChecks.m[c.File] = c
-		theoryLeanChecks.Unlock()
-		Proofs.RecordFileCheck(theorems, c)
-		switch {
-		case !c.Usable:
-			log.Printf(theoryLeanUncheckedLogFmt, repo, c.File, strings.Join(c.Errors, "; "))
-		case c.OK:
-			note := ""
-			if c.Stored {
-				note = theoryLeanStoredNote
-			}
-			log.Printf(theoryLeanOKLogFmt, repo, c.File, leanCheckEnvironment, len(theorems), note)
-		default:
-			log.Printf(theoryLeanFailedLogFmt, repo, c.File, leanCheckEnvironment, len(theorems),
-				strings.Join(c.Failed, ", "), proofTrunc(strings.Join(c.Errors, " | "), 1200))
-		}
+		out[i] = theoryLeanRecordCheck(repo, secs[i].content, c)
 	}
 	return out
+}
+
+// theoryLeanRecordCheck: the check of a theory file's text is the kernel's latest check of that
+// file, recorded in the proof ledger and logged; it gives the check with its theorems counted
+func theoryLeanRecordCheck(repo, text string, c theoryLeanCheck) theoryLeanCheck {
+	theorems := TheoremNames(text)
+	c.Theorems = len(theorems)
+	theoryLeanChecks.Lock()
+	theoryLeanChecks.m[c.File] = c
+	theoryLeanChecks.Unlock()
+	Proofs.RecordFileCheck(theorems, c)
+	switch {
+	case !c.Usable:
+		log.Printf(theoryLeanUncheckedLogFmt, repo, c.File, strings.Join(c.Errors, "; "))
+	case c.OK:
+		note := ""
+		if c.Stored {
+			note = theoryLeanStoredNote
+		}
+		log.Printf(theoryLeanOKLogFmt, repo, c.File, leanCheckEnvironment, len(theorems), note)
+	default:
+		log.Printf(theoryLeanFailedLogFmt, repo, c.File, leanCheckEnvironment, len(theorems),
+			strings.Join(c.Failed, ", "), proofTrunc(strings.Join(c.Errors, " | "), 1200))
+	}
+	return c
 }
 
 // theoryLeanFailedNames: the declarations the checks found failing, as file: names
