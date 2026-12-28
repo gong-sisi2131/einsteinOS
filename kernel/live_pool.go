@@ -169,9 +169,41 @@ func (s *LiveStream) run() {
 		s.wait(pid)
 		log.Printf("[live %s] conversation %d (pid %d) ended", s.Name, n, pid)
 	}
+	s.gone()
+}
+
+// atWork: the conversations alive whose round runs — alive, less those waiting in the line.  s.mu held.
+func (s *LiveStream) atWork() int { return s.live - len(s.waiters) }
+
+// gone is a conversation of the pool ended.  With Stream, when it leaves none at work the one that
+// read the stream was it — ended without asking for its next message (starved, a retry failed, its
+// termination), which a round's end would have done — and the newest pointer kept, within its
+// deadline, goes to the one waiting longest, whose round reads on: no reading flag left on a
+// conversation that is no more, every pointer after it kept for no one.
+func (s *LiveStream) gone() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.live--
-	s.mu.Unlock()
+	if !s.Stream || !s.reading || s.atWork() > 0 {
+		return
+	}
+	s.reading = false
+	log.Printf("[live %s] the reading conversation ended without asking (%d pointers read in its round)", s.Name, s.read)
+	p := s.pending
+	if p == nil || len(s.waiters) == 0 || s.stopped {
+		return
+	}
+	s.pending = nil
+	if age := liveNow().Sub(p.at); s.Deadline > 0 && age > s.Deadline {
+		s.dropped++
+		log.Printf("[live %s] pointer %s dropped: %.1fs old when the reader ended, past %s (%d dropped)", s.Name, short7(p.id), age.Seconds(), s.Deadline, s.dropped)
+		return
+	}
+	w := s.waiters[0]
+	s.waiters = s.waiters[1:]
+	w.ch <- liveMsg{text: s.message(p), ok: true}
+	s.reading = true
+	log.Printf("[live %s] pointer %s (prev %s) -> waiter #%d, round %d: reads on after the reader ended", s.Name, short7(p.id), short7(p.prev), w.id, s.sent)
 }
 
 // Stat is the pool's state, one line.
@@ -180,7 +212,7 @@ func (s *LiveStream) Stat() string {
 	defer s.mu.Unlock()
 	st := fmt.Sprintf("live %s: %d of %d conversations, %d started, %d messages sent, %d pointers dropped", s.Name, s.live, s.N, s.forks, s.sent, s.dropped)
 	if s.Stream {
-		st += fmt.Sprintf(", %d read in a round (reading: %v)", s.read, s.reading)
+		st += fmt.Sprintf(", %d read in a round (reading: %v, %d at work)", s.read, s.reading, s.atWork())
 	}
 	return st
 }
@@ -208,10 +240,14 @@ func (s *LiveStream) Dispatch(pointer string) {
 	}
 	s.prev, s.last = s.last, pointer
 	p := &livePointer{id: pointer, prev: s.prev, at: liveNow()}
-	if s.Stream && s.reading { // the round at work reads it itself: kept for the one whose round ends
-		s.read++
-		s.pending = p
-		return
+	if s.Stream && s.reading {
+		if s.atWork() > 0 { // the round at work reads it itself: kept for the one whose round ends
+			s.read++
+			s.pending = p
+			return
+		}
+		s.reading = false // no conversation at work: the one that read is gone
+		log.Printf("[live %s] the reading conversation is gone (none at work, %d waiting): %s goes to a waiting one", s.Name, len(s.waiters), short7(pointer))
 	}
 	if len(s.waiters) > 0 {
 		w := s.waiters[0]

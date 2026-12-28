@@ -273,6 +273,7 @@ func TestALiveStreamReadInARoundSendsNoMessagePerPointer(t *testing.T) {
 	liveNow = func() time.Time { nmu.Lock(); defer nmu.Unlock(); return now }
 	s := &LiveStream{Name: "bus", Role: "live_test_stream", N: 3, Deadline: 10 * time.Second, Stream: true,
 		Message: "round={round} ptr={pointer} prev={prev}"}
+	s.live = 3 // three conversations alive
 	type got struct {
 		who int
 		msg string
@@ -309,7 +310,7 @@ func TestALiveStreamReadInARoundSendsNoMessagePerPointer(t *testing.T) {
 		s.Dispatch(p)
 	}
 	none()
-	if st := s.Stat(); !strings.Contains(st, "1 messages sent, 0 pointers dropped, 3 read in a round (reading: true)") {
+	if st := s.Stat(); !strings.Contains(st, "1 messages sent, 0 pointers dropped, 3 read in a round (reading: true, 1 at work)") {
 		t.Fatalf("stat: %s", st)
 	}
 	ask(1) // its round ended (its tool calls' limit, say): it goes on from the newest
@@ -320,5 +321,56 @@ func TestALiveStreamReadInARoundSendsNoMessagePerPointer(t *testing.T) {
 	none()
 	if st := s.Stat(); !strings.Contains(st, "2 messages sent, 0 pointers dropped") || !strings.Contains(st, "reading: true") {
 		t.Fatalf("stat: %s", st)
+	}
+}
+
+// The conversation reading the stream ends without asking for its next message (starved, a retry
+// failed): with none left at work the newest pointer kept goes to the one waiting longest, which
+// reads on — not every pointer after it kept for a reader that is no more; and a pointer that comes
+// with none at work goes to a waiting one.
+func TestALiveStreamsReaderEndedHandsTheNewestToAWaitingOne(t *testing.T) {
+	oldNow := liveNow
+	defer func() { liveNow = oldNow }()
+	now := time.Unix(1000, 0)
+	liveNow = func() time.Time { return now }
+	s := &LiveStream{Name: "bus", Role: "live_test_stream2", N: 3, Deadline: 10 * time.Second, Stream: true,
+		Message: "round={round} ptr={pointer} prev={prev}"}
+	s.live = 3
+	type got struct {
+		who int
+		msg string
+	}
+	out := make(chan got, 8)
+	ask := func(who int) { go func() { m, _ := s.Next(); out <- got{who, m} }() }
+	recv := func() got {
+		select {
+		case g := <-out:
+			return g
+		case <-time.After(time.Second):
+			t.Fatalf("no message")
+			return got{}
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		ask(i)
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.Dispatch("p1")
+	if g := recv(); g.who != 1 {
+		t.Fatalf("the first: %+v", g)
+	}
+	s.Dispatch("p2")
+	s.Dispatch("p3")
+	s.gone() // 1's conversation ends without asking: none at work
+	if g := recv(); g.who != 2 || g.msg != "round=2 ptr=p3 prev=p2" {
+		t.Fatalf("after the reader ended: %+v", g)
+	}
+	if st := s.Stat(); !strings.Contains(st, "reading: true, 1 at work") {
+		t.Fatalf("stat: %s", st)
+	}
+	s.gone() // 2's ends too, with no pointer kept: the next goes to the one waiting
+	s.Dispatch("p4")
+	if g := recv(); g.who != 3 || g.msg != "round=3 ptr=p4 prev=p3" {
+		t.Fatalf("a pointer with none at work: %+v", g)
 	}
 }
