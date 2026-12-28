@@ -260,3 +260,65 @@ func TestALiveStreamSendsTheLobbyToEachWaiting(t *testing.T) {
 		t.Fatalf("the pointer after the lobby: %q", m)
 	}
 }
+
+// A stream read in a round: the pointer goes to one conversation, whose round reads the stream on
+// itself — the pointers that come while it runs are sent to no other conversation and none is dropped
+// for it; when that round ends, the conversation that asks is sent the newest, within its deadline,
+// and its round reads on.
+func TestALiveStreamReadInARoundSendsNoMessagePerPointer(t *testing.T) {
+	oldNow := liveNow
+	defer func() { liveNow = oldNow }()
+	now := time.Unix(1000, 0)
+	var nmu sync.Mutex
+	liveNow = func() time.Time { nmu.Lock(); defer nmu.Unlock(); return now }
+	s := &LiveStream{Name: "bus", Role: "live_test_stream", N: 3, Deadline: 10 * time.Second, Stream: true,
+		Message: "round={round} ptr={pointer} prev={prev}"}
+	type got struct {
+		who int
+		msg string
+	}
+	out := make(chan got, 8)
+	ask := func(who int) { go func() { m, _ := s.Next(); out <- got{who, m} }() }
+	recv := func() got {
+		select {
+		case g := <-out:
+			return g
+		case <-time.After(time.Second):
+			t.Fatalf("no message")
+			return got{}
+		}
+	}
+	none := func() {
+		select {
+		case g := <-out:
+			t.Fatalf("a message per pointer: %+v", g)
+		case <-time.After(60 * time.Millisecond):
+		}
+	}
+	ask(1)
+	time.Sleep(20 * time.Millisecond)
+	ask(2)
+	time.Sleep(20 * time.Millisecond)
+	ask(3)
+	time.Sleep(20 * time.Millisecond)
+	s.Dispatch("p1")
+	if g := recv(); g.who != 1 || g.msg != "round=1 ptr=p1 prev=" {
+		t.Fatalf("the first: %+v", g)
+	}
+	for _, p := range []string{"p2", "p3", "p4"} { // read in 1's round: no one else is sent them
+		s.Dispatch(p)
+	}
+	none()
+	if st := s.Stat(); !strings.Contains(st, "1 messages sent, 0 pointers dropped, 3 read in a round (reading: true)") {
+		t.Fatalf("stat: %s", st)
+	}
+	ask(1) // its round ended (its tool calls' limit, say): it goes on from the newest
+	if g := recv(); g.who != 1 || g.msg != "round=2 ptr=p4 prev=p3" {
+		t.Fatalf("going on: %+v", g)
+	}
+	s.Dispatch("p5")
+	none()
+	if st := s.Stat(); !strings.Contains(st, "2 messages sent, 0 pointers dropped") || !strings.Contains(st, "reading: true") {
+		t.Fatalf("stat: %s", st)
+	}
+}

@@ -25,6 +25,12 @@ type LiveStream struct {
 	Prime    string     // .format template of that first message: {name} {n} {deadline} and the owner's Fields
 	Message  string     // .format template of the message for each pointer: {round} {pointer} {prev} {deadline} and the owner's Fields
 	Deadline time.Duration
+	// Stream: the conversation sent a pointer reads the stream on itself, in that one round — the
+	// pointers that come while its round runs are not sent to the others (each message a request of
+	// the account's window: 12/28 the proxy refused the second within 2 s); the newest is kept, and
+	// given to the conversation whose round ends, to go on from.  12/21 the person: 不是每个对话一个
+	// 决策，而是流线跑监测.
+	Stream bool
 	// Fields are the owner's {fields} for the templates (the stream's address, its branch, …)
 	Fields func() map[string]string
 
@@ -44,6 +50,8 @@ type LiveStream struct {
 	asked   int           // conversations that asked for a message: the next waiter\'s id
 	sent    int           // messages sent
 	dropped int           // pointers no one was sent: an older one while a newer came, or past its deadline
+	reading bool          // Stream: a conversation's round reads the stream since a pointer was sent to it
+	read    int           // Stream: pointers that came while a conversation's round was reading them
 }
 
 type livePointer struct {
@@ -170,7 +178,11 @@ func (s *LiveStream) run() {
 func (s *LiveStream) Stat() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fmt.Sprintf("live %s: %d of %d conversations, %d started, %d messages sent, %d pointers dropped", s.Name, s.live, s.N, s.forks, s.sent, s.dropped)
+	st := fmt.Sprintf("live %s: %d of %d conversations, %d started, %d messages sent, %d pointers dropped", s.Name, s.live, s.N, s.forks, s.sent, s.dropped)
+	if s.Stream {
+		st += fmt.Sprintf(", %d read in a round (reading: %v)", s.read, s.reading)
+	}
+	return st
 }
 
 // message is the text for a pointer by the stream's template, .format as the prompts are; the
@@ -196,10 +208,16 @@ func (s *LiveStream) Dispatch(pointer string) {
 	}
 	s.prev, s.last = s.last, pointer
 	p := &livePointer{id: pointer, prev: s.prev, at: liveNow()}
+	if s.Stream && s.reading { // the round at work reads it itself: kept for the one whose round ends
+		s.read++
+		s.pending = p
+		return
+	}
 	if len(s.waiters) > 0 {
 		w := s.waiters[0]
 		s.waiters = s.waiters[1:]
 		w.ch <- liveMsg{text: s.message(p), ok: true}
+		s.reading = s.Stream
 		log.Printf("[live %s] pointer %s (prev %s) -> waiter #%d, round %d; %d still waiting", s.Name, short7(pointer), short7(p.prev), w.id, s.sent, len(s.waiters))
 		return
 	}
@@ -264,11 +282,16 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 	}
 	s.asked++
 	id := s.asked
+	if s.reading { // the round that read the stream is over: whoever goes on is sent the newest
+		s.reading = false
+		log.Printf("[live %s] the reading round ended (%d pointers read in it); waiter #%d asks", s.Name, s.read, id)
+	}
 	if p := s.pending; p != nil {
 		s.pending = nil
 		age := liveNow().Sub(p.at)
 		if s.Deadline <= 0 || age <= s.Deadline {
 			msg := s.message(p)
+			s.reading = s.Stream
 			log.Printf("[live %s] waiter #%d takes the pointer %s kept for it (%.1fs old), round %d", s.Name, id, short7(p.id), age.Seconds(), s.sent)
 			s.mu.Unlock()
 			return msg, true
