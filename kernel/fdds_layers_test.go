@@ -682,6 +682,7 @@ func TestThePinnedDecoderIsPutHere(t *testing.T) {
 	gitT(t, eos, "commit", "-qm", "fdds-bin")
 	c := strings.TrimSpace(gitT(t, eos, "rev-parse", "HEAD"))
 	fddsLayerEOSDir = eos
+	fddsLayerArch = fddsLayerPinnedArch
 	FddsSazDecoder = "https://127.0.0.1:1/o/einsteinOS/" + c + "/fddsgame"
 	FddsSazDecoderSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 	if got := fddsLayerDecoderHere(); got != "-" {
@@ -700,6 +701,46 @@ func TestThePinnedDecoderIsPutHere(t *testing.T) {
 	}
 	if b2, _ := os.ReadFile(got); string(b2) != "the decoder\n" {
 		t.Fatalf("its content: %q", b2)
+	}
+}
+
+// On a machine the pin does not run on (12/28 tokyo-a1, aarch64, the pin an ELF x86-64), the decoder
+// is built here from the source commit the pin's fdds-bin commit names — not the pin's bytes — kept
+// beside the layers as fddsgame-<pin 12>-<os>-<arch>, and runs here.
+func TestTheDecoderIsBuiltHereWhereThePinDoesNotRun(t *testing.T) {
+	repo, _ := fddsLayerCapture(t)
+	dir, _ := fddsLayerTest(t, repo)
+	eos := filepath.Join(t.TempDir(), "eos")
+	gitT(t, filepath.Dir(eos), "init", "-q", eos)
+	os.MkdirAll(filepath.Join(eos, "cmd", "fddsgame"), 0o755)
+	os.WriteFile(filepath.Join(eos, "go.mod"), []byte("module example.com/eos\n\ngo 1.21\n"), 0o644)
+	os.WriteFile(filepath.Join(eos, "cmd", "fddsgame", "main.go"), []byte("package main\n\nfunc main() { println(\"built from the source\") }\n"), 0o644)
+	gitT(t, eos, "add", ".")
+	gitT(t, eos, "commit", "-qm", "the source")
+	src := strings.TrimSpace(gitT(t, eos, "rev-parse", "HEAD"))
+	gitT(t, eos, "checkout", "-q", "--orphan", "fdds-bin")
+	gitT(t, eos, "rm", "-rqf", ".")
+	os.WriteFile(filepath.Join(eos, "fddsgame"), []byte("an x86-64 binary\n"), 0o755)
+	gitT(t, eos, "add", "fddsgame")
+	gitT(t, eos, "commit", "-qm", "fddsgame built from pc1-live-continue "+src+": the pin")
+	c := strings.TrimSpace(gitT(t, eos, "rev-parse", "HEAD"))
+	gitT(t, eos, "checkout", "-q", src)
+	fddsLayerEOSDir = eos
+	fddsLayerArch = "linux/arm64"
+	t.Cleanup(func() { fddsLayerArch = fddsLayerPinnedArch })
+	FddsSazDecoder = "https://127.0.0.1:1/o/einsteinOS/" + c + "/fddsgame"
+	FddsSazDecoderSHA256 = sha256Hex([]byte("an x86-64 binary\n"))
+	got := fddsLayerDecoderHere()
+	want := filepath.Join(dir+".decoder", "fddsgame-"+FddsSazDecoderSHA256[:12]+"-linux-arm64")
+	if got != want {
+		t.Fatalf("the decoder here: %q, want %q", got, want)
+	}
+	out, err := exec.Command(got).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "built from the source") {
+		t.Fatalf("it does not run as the source's build: %v %q", err, out)
+	}
+	if again := fddsLayerDecoderHere(); again != got {
+		t.Fatalf("not kept: %q", again)
 	}
 }
 

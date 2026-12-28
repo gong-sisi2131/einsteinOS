@@ -21,6 +21,7 @@ package kernel
 // greedy= as layer=<n>:<place>.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -32,6 +33,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -817,6 +819,9 @@ func fddsLayerDecoderHere() string {
 	if FddsLayersDir == "" || len(want) < 12 {
 		return "-"
 	}
+	if fddsLayerArch != fddsLayerPinnedArch {
+		return fddsLayerDecoderBuilt(want)
+	}
 	path := filepath.Join(FddsLayersDir+".decoder", "fddsgame-"+want[:12])
 	fddsLayerDecoder.mu.Lock()
 	defer fddsLayerDecoder.mu.Unlock()
@@ -861,6 +866,93 @@ func fddsLayerDecoderHere() string {
 		return "-"
 	}
 	log.Printf("[fdds_layers] the decoder is here: %s", path)
+	fddsLayerDecoder.path, fddsLayerDecoder.failed = path, ""
+	return path
+}
+
+// fddsLayerPinnedArch is what the pinned decoder runs on (fdds-bin is built for the conversation's
+// sandbox), fddsLayerArch this machine.  12/28 tokyo-a1 (aarch64): fddsgame-f650c560a0bd, the pin
+// put here, is an ELF x86-64 this machine cannot run.
+var (
+	fddsLayerPinnedArch = "linux/amd64"
+	fddsLayerArch       = runtime.GOOS + "/" + runtime.GOARCH
+)
+
+// fddsLayerBuiltFromRe: the source commit fdds-bin's commit message says the pin was built from
+// ("fddsgame built from <branch> <sha>").
+var fddsLayerBuiltFromRe = regexp.MustCompile(`built from \S+ ([0-9a-f]{40})`)
+
+// fddsLayerDecoderBuilt is the decoder on a machine the pin does not run on: built here, by go build
+// of cmd/fddsgame in the source commit the pin's fdds-bin commit names — the same code, for this
+// machine — kept beside the layers as fddsgame-<pin's sha256 12>-<os>-<arch>; "-" when it cannot be
+// had, not tried again for a while.
+func fddsLayerDecoderBuilt(want string) string {
+	path := filepath.Join(FddsLayersDir+".decoder", "fddsgame-"+want[:12]+"-"+strings.ReplaceAll(fddsLayerArch, "/", "-"))
+	fddsLayerDecoder.mu.Lock()
+	defer fddsLayerDecoder.mu.Unlock()
+	if _, err := os.Stat(path); err == nil {
+		fddsLayerDecoder.path = path
+		return path
+	}
+	if fddsLayerDecoder.failed == path && time.Since(fddsLayerDecoder.at) < fddsLayerDecoderRetry {
+		return "-"
+	}
+	fddsLayerDecoder.failed, fddsLayerDecoder.at = path, time.Now()
+	fail := func(why string) string {
+		log.Printf("[fdds_layers] the decoder could not be built here (%s): %s", fddsLayerArch, why)
+		return "-"
+	}
+	m := fddsLayerDecoderURLRe.FindStringSubmatch(FddsSazDecoder)
+	if m == nil {
+		return fail("no commit in " + FddsSazDecoder)
+	}
+	have := func(c string) bool {
+		return exec.Command("git", "-C", fddsLayerEOSDir, "cat-file", "-e", c+"^{commit}").Run() == nil
+	}
+	fetch := func(c string) {
+		if !have(c) {
+			exec.Command("git", "-C", fddsLayerEOSDir, "fetch", "-q", "--depth", "1", "origin", c).Run()
+		}
+	}
+	fetch(m[1])
+	msg, err := exec.Command("git", "-C", fddsLayerEOSDir, "log", "-1", "--format=%B", m[1]).Output()
+	if err != nil {
+		return fail("the pin's commit " + m[1][:12] + " is not in " + fddsLayerEOSDir)
+	}
+	src := fddsLayerBuiltFromRe.FindSubmatch(msg)
+	if src == nil {
+		return fail("the pin's commit " + m[1][:12] + " names no source it was built from")
+	}
+	from := string(src[1])
+	fetch(from)
+	tmp, err := os.MkdirTemp("", "fddsgame-src-")
+	if err != nil {
+		return fail(err.Error())
+	}
+	defer os.RemoveAll(tmp)
+	tar, err := exec.Command("git", "-C", fddsLayerEOSDir, "archive", "--format=tar", from).Output()
+	if err != nil {
+		return fail("git archive " + from[:12] + ": " + err.Error())
+	}
+	x := exec.Command("tar", "-x", "-C", tmp)
+	x.Stdin = bytes.NewReader(tar)
+	if out, err := x.CombinedOutput(); err != nil {
+		return fail("tar: " + strings.TrimSpace(string(out)))
+	}
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	b := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", path+".tmp", "./cmd/fddsgame")
+	b.Dir = tmp
+	b.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := b.CombinedOutput(); err != nil {
+		return fail("go build: " + strings.TrimSpace(string(out)))
+	}
+	if os.Rename(path+".tmp", path) != nil {
+		return fail("rename")
+	}
+	log.Printf("[fdds_layers] the decoder is built here: %s (from %s, the source of the pin %s…, which is %s and this machine %s)",
+		path, from[:12], want[:8], fddsLayerPinnedArch, fddsLayerArch)
 	fddsLayerDecoder.path, fddsLayerDecoder.failed = path, ""
 	return path
 }
