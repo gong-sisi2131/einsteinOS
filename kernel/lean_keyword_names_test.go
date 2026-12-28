@@ -26,3 +26,31 @@ func TestTheKeywordAxleNamesWhereANameGoesIsRead(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// A keyword standing as a name is written «keyword» wherever it stands as one, and nowhere else:
+// not in a comment, a string, a character, a dotted name's field or a longer name.
+func TestAKeywordStandingAsANameIsEscaped(t *testing.T) {
+	was := "/-- `Open` calls `create` iff `Recording(file)` returns true; matches it -/\n" +
+		"theorem open_routes_to_create_iff (flag : String) (matches : Bool) :\n" +
+		"    route flag matches = (if matches then \"create matches\" else \"open\") := by\n" +
+		"  -- matches decides\n" +
+		"  cases matches <;> simp [route, x.matches, matches_count, «matches»] /- matches /- matches -/ -/\n" +
+		"def c : Char := 'm'\n"
+	want := "/-- `Open` calls `create` iff `Recording(file)` returns true; matches it -/\n" +
+		"theorem open_routes_to_create_iff (flag : String) («matches» : Bool) :\n" +
+		"    route flag «matches» = (if «matches» then \"create matches\" else \"open\") := by\n" +
+		"  -- matches decides\n" +
+		"  cases «matches» <;> simp [route, x.matches, matches_count, «matches»] /- matches /- matches -/ -/\n" +
+		"def c : Char := 'm'\n"
+	got := leanEscapeKeyword(was, "matches")
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if leanUnescapeIdents(got) != leanUnescapeIdents(was) {
+		t.Fatal("the escaped text does not read as the same names")
+	}
+	// 12/21 AgentInvocationContext.lean: the constructor's parameter, and h' beside it
+	if got := leanEscapeKeyword("  | transfer (to : String) (h' : to ≠ \"\")\n", "to"); got != "  | transfer («to» : String) (h' : «to» ≠ \"\")\n" {
+		t.Fatalf("got %q", got)
+	}
+}
