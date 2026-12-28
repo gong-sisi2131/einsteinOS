@@ -27,16 +27,18 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] [-choice <a tile|pong|pass>] REPOSITORY\n" +
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
-	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit with the decoder and pushes a better one; each message after this one names a commit (sha=, prev=) and is answered within the deadline of it\n" +
+	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit with the decoder and pushes a better one; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
 	FddsSazPhases +
 	FddsLayerHints
 
-// FddsSazPhases is the line of the priming message on the lobby and the hand: 12/22 18:24-18:44 on
+// FddsSazPhases is the line of the priming message on the lobby and the hand — the hand read in one
+// round (LiveStream.Stream): 12/28 a message per commit, each a request, the proxy refused the second
+// within 2 s; 12/21 the person: 不是每个对话一个决策，而是流线跑监测 — and 12/22 18:24-18:44 on
 // linux1 the three primed conversations, in the lobby, spent 34 to 50 tool calls each (one at the
 // sandbox's limit) on watch loops with sleep, left running with setsid, which died and were written
 // again; then waited 2h30 for a hand that was not played and were ended by the idle limit
 var FddsSazPhases = "lobby: this first message comes in the lobby, no decision waiting — the tools made and tried on the sample, then the round ends; nothing left running in the background, no loop, no sleep\n" +
-	"hand: from the first message naming a commit, no call that waits — no sleep, no loop, no timeout — each message answered with the tools made, then the round ends\n"
+	"hand: the message naming a commit begins the hand — in that one round read the newest commit again and again with the tools made and answer each decision as it comes, each call returning at once — no sleep, no timeout, nothing in the background — until the hand's settlement is in its segments, then the round ends; a message naming a commit after a round ended: read on from it the same way\n"
 
 // FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
 var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
@@ -102,6 +104,7 @@ func FddsSazStartPool() error {
 		Message:  FddsSazPoolMessage,
 		Deadline: FddsShadowDeadline,
 		Fields:   fddsSazPoolFields(name),
+		Stream:   true, // the hand read in one round, not a message per commit
 	}
 	RegisterLiveStream(p)
 	fddsSaz.mu.Lock()
