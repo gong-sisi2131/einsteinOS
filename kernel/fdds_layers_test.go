@@ -173,6 +173,33 @@ func TestALayerIsMadeWhenTheHandIsOverFromEveryHand(t *testing.T) {
 	}
 }
 
+// The layer's message names the repository with no credential in it — the kernel's own git on this
+// machine reads and pushes.
+func TestTheLayersMessageHoldsNoCredentialAndNoToolchainNotHere(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	_, prompts := fddsLayerTest(t, repo)
+	oldURL, oldTC := FddsSazURL, toolchainDirs
+	t.Cleanup(func() { FddsSazURL, toolchainDirs = oldURL, oldTC })
+	FddsSazURL = "https://x-access-token:ghp_NotARealTokenNotARealTokenNotARealTo@github.com/o/r.git"
+	toolchainDirs = []string{filepath.Join(t.TempDir(), "no-such-toolchain")}
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: hand, newAt: now, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	now = now.Add(30 * time.Second)
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if len(*prompts) != 1 {
+		t.Fatalf("%d conversations, want 1", len(*prompts))
+	}
+	p := (*prompts)[0]
+	if strings.Contains(p, "ghp_") || strings.Contains(p, "x-access-token") {
+		t.Fatalf("a credential in the message:\n%s", p)
+	}
+	if !strings.Contains(p, "https://github.com/o/r.git") {
+		t.Fatalf("the repository not named:\n%s", p)
+	}
+}
+
 // The layer's conversation pushes nothing — the kernel keeps its layer — so a `git push` is not its
 // end, as the default role's is; text rounds are.
 func TestTheLayersConversationEndsByItsTextRounds(t *testing.T) {

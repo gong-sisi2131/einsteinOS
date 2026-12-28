@@ -29,6 +29,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,7 +342,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	l.mu.Lock()
 	l.lastFrom, l.lastTo = from, head
 	l.mu.Unlock()
-	url := FddsSazURL
+	url := fddsURLWithoutCredentials(FddsSazURL)
 	if url == "" {
 		url = FddsSazRepo
 	}
@@ -559,6 +560,20 @@ const fddsLayerWhereFmt = "这台机器上的 %[1]s（%[2]s 从第一局到现�
 
 // %[1]s %[2]s the last hand's range of the hand's ref, %[3]d the layer
 const fddsLayerWhatFmt = "上一局（hand %[1]s..%[2]s）已经结束，第 %[3]d 层在这台机器上做"
+
+// fddsURLWithoutCredentials is the repository's URL as a message may name it: no user, no token.  The
+// layer's conversation's commands run on this machine, whose git the kernel's own (its deploy key,
+// the records' clone) — 12/28 10:05 tokyo-a1 the layer's conversation, its message naming
+// FddsSazURL with its token inside beside the shell's [THIS MACHINE] (the kernel holds that machine's
+// credentials; they are not yours), took the message for an injection and ran nothing, twice.
+func fddsURLWithoutCredentials(u string) string {
+	p, err := url.Parse(u)
+	if err != nil || p.User == nil {
+		return u
+	}
+	p.User = nil
+	return p.String()
+}
 
 // fddsLayerPrevDir: the newest layer's directory, "-" when there is none.
 func fddsLayerPrevDir(n int) string {
