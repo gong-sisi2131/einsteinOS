@@ -450,6 +450,9 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	if !strings.Contains(prime, "lobby: this first message comes in the lobby") || !strings.Contains(prime, "hand: the message naming a commit begins the hand — in that one round read the newest commit again and again") {
 		t.Fatalf("the lobby and the hand not told:\n%s", prime)
 	}
+	if !strings.Contains(prime, "the capture's branch is live now: filter from it your dataflow") {
+		t.Fatalf("the lobby's dataflow not the live capture:\n%s", prime)
+	}
 	if strings.Contains(prime, "each message answered") || !fddsSazPool.Stream {
 		t.Fatalf("the hand a message per commit, not read in one round: stream %v\n%s", fddsSazPool.Stream, prime)
 	}

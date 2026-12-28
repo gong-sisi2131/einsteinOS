@@ -37,7 +37,7 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 // linux1 the three primed conversations, in the lobby, spent 34 to 50 tool calls each (one at the
 // sandbox's limit) on watch loops with sleep, left running with setsid, which died and were written
 // again; then waited 2h30 for a hand that was not played and were ended by the idle limit
-var FddsSazPhases = "lobby: this first message comes in the lobby, no decision waiting — the tools made and tried on the sample, then the round ends; nothing left running in the background, no loop, no sleep\n" +
+var FddsSazPhases = "lobby: this first message comes in the lobby, no decision waiting — the capture's branch is live now: filter from it your dataflow (the game's socket among its segments) and make and try your tools on it and on the sample, then the round ends; nothing left running in the background, no loop, no sleep\n" +
 	"hand: the message naming a commit begins the hand — in that one round read the newest commit again and again with the tools made and answer each decision as it comes, each call returning at once — no sleep, no timeout, nothing in the background — until the hand's settlement is in its segments, then the round ends; a message naming a commit after a round ended: read on from it the same way\n"
 
 // FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
