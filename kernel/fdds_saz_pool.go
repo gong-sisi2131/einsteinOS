@@ -41,7 +41,7 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 // action … 有工具调用需要使用吗.  12/29 06:46-06:48 1cf627c0 wrote in the lobby a script of the shanten rule of main's old
 // layers/1/infer and ran it once for the hand: its 8 answers, 2-3 s after their commits, were the
 // script's, a greedy moved from linux1 into the sandbox — the person, 12/21: 本地只是作为.format(arg).
-var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; greedy= and layer= are hints beside it; the answer is a line of your text, einsteinos fdds answer <sha> <choice>, taken by the kernel as you write it and put on {answer_branch} by it; no script of yours chooses or pushes\n"
+var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; layer= is the hint beside it; the answer is a line of your text, einsteinos fdds answer <sha> <choice>, taken by the kernel as you write it and put on {answer_branch} by it; no script of yours chooses or pushes\n"
 
 // FddsSazBranchesNotYours is the line of the priming message on where the conversation writes: its
 // -choice to the answers branch and nothing else, the capture's branch PC1's alone.  12/22 18:24-19:23

@@ -721,3 +721,11 @@ func TestFddsSazAnAnswerTheDecoderDidNotPushIsNotTakenAsPut(t *testing.T) {
 		t.Fatalf("logged: %s", logs.String())
 	}
 }
+
+// The pool's lines name no greedy=: the decoder's line has none (12/29: each of 26 answers was it).
+func TestThePoolsLinesNameNoTileOfTheDecoders(t *testing.T) {
+	prime := fddsFormat(FddsSazPrime, fddsSazPoolFields("x")())
+	if strings.Contains(prime, "greedy") || !strings.Contains(prime, "layer= is the hint beside it") {
+		t.Fatalf("the priming message:\n%s", prime)
+	}
+}
