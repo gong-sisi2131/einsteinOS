@@ -28,6 +28,7 @@
     // 12/29 12:09:47 PC1's network came back, socket 1007 closed and the hand went on on a host the
     // filter did not keep; nothing in fdds.log said so, the session had to be exported to see it
     static var fddsClosedNoted: System.Collections.Hashtable = new System.Collections.Hashtable();
+    static var fddsSeenOpen: System.Collections.Hashtable = new System.Collections.Hashtable();   // id -> its tunnel was seen open
     static var fddsAllClosedTicks: long = 0;
     static var fddsNoneOpenWarned: Boolean = false;
     // only what is sealed: the game's WebSocket (dif2009.jiaxiangxm.com in 1215_majiang.saz: 11.6 kB of
@@ -93,14 +94,18 @@
         for (var i: int = 0; i < all.Length; i++) {
             var s: Session = all[i];
             if (!FddsKept(s)) continue;
-            var m: String = FddsMark(s);
-            if (s.Timers.ServerDoneResponse.Ticks > 0 || m.IndexOf("|closed") >= 0) {   // set when the tunnel ends (1007: 12:09:47), not at the handshake
+            // closed: its tunnel seen open, now gone or not open — not ServerDoneResponse, which Fiddler sets
+            // at the handshake's 101 too (12/29 14:40:30 socket 454 said closed 92 ms after it opened)
+            var t = s.__oTunnel;
+            var isOpen: Boolean = (t != null) && t.IsOpen;
+            if (isOpen) { fddsSeenOpen[s.id] = true; }
+            if (!isOpen && fddsSeenOpen[s.id] != null) {
                 if (fddsClosedNoted[s.id] == null) {
                     fddsClosedNoted[s.id] = true;
                     FddsLog("fdds: game socket " + s.id + " " + s.hostname + " closed");
                 }
             } else {
-                open++;
+                open++;   // open, or not yet seen open (its tunnel still being made)
             }
         }
         if (open > 0) { fddsAllClosedTicks = 0; fddsNoneOpenWarned = false; return; }
