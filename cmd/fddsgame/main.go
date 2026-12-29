@@ -92,7 +92,10 @@ func Once(arg, capture, choice string, deadline time.Duration) (string, []nnmj.E
 	line, evs := State(capture, segs, recs, layerOf(repo, head))
 	age := time.Since(commitTime(repo))
 	line = fmt.Sprintf("sha=%s age=%.1fs %s", head, age.Seconds(), line)
-	if arg == repo || choice == "" {
+	// a choice is answered whether the repository is a URL (cloned here) or a checkout (pushed to its
+	// origin): 12/29 10:15-10:18 the kernel ran -choice in its checkout of each commit answered, 26
+	// times, and nothing was pushed — a checkout was read, never answered
+	if choice == "" {
 		return line, evs, nil
 	}
 	return line + " answered=" + Respond(repo, line, choice, age, deadline), evs, nil

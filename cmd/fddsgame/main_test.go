@@ -581,3 +581,21 @@ func TestTheStateLineSaysTheLayersLineForItsCommit(t *testing.T) {
 		t.Fatalf("the layers' line: %v %s", err, l)
 	}
 }
+
+// A choice is answered for a checkout too, pushed to its origin, as for a URL: 12/29 10:15-10:18 the
+// kernel ran -choice in its checkout of each commit answered, 26 times, and nothing was pushed.
+func TestAChoiceIsPushedFromACheckoutToItsOrigin(t *testing.T) {
+	url, _, _ := pendingRepo(t, "")
+	dir := filepath.Join(t.TempDir(), "checkout")
+	if out, err := exec.Command("git", "clone", "-q", url, dir).CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v %s", err, out)
+	}
+	g := hint(t, dir)
+	if c, _, err := Once(dir, "", g, time.Hour); err != nil || !strings.Contains(c, "answered=pushed "+g) {
+		t.Fatalf("a choice in a checkout: %v %s", err, c)
+	}
+	subj, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%s", "answers").Output()
+	if !strings.HasSuffix(strings.TrimSpace(string(subj)), " "+g) {
+		t.Fatalf("on the origin's answers branch: %q", subj)
+	}
+}
