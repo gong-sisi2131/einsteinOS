@@ -422,6 +422,9 @@ func TestFddsSazStartPoolMakesTheStreamOfTheConfig(t *testing.T) {
 			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
 		}
 	}
+	if !strings.Contains(prime, "branches: push your -choice to answers and nothing else; main and the other branches are the capture's") {
+		t.Fatalf("where it writes not told:\n%s", prime)
+	}
 	if strings.Contains(prime, "{") {
 		t.Fatalf("a field left in the priming message:\n%s", prime)
 	}

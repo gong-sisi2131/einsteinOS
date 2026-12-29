@@ -29,6 +29,7 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
 	"build: from the sample, in this sandbox, your tools for a decision — a command that reads the newest commit's state line with the decoder, a command that pushes the -choice you chose; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
 	FddsSazDecisionYours +
+	FddsSazBranchesNotYours +
 	FddsSazPhases +
 	FddsLayerHints
 
@@ -38,6 +39,12 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 // layers/1/infer and ran it once for the hand: its 8 answers, 2-3 s after their commits, were the
 // script's, a greedy moved from linux1 into the sandbox — the person, 12/21: 本地只是作为.format(arg).
 var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; greedy= and layer= are hints beside it; your tools read and push, no script of yours chooses\n"
+
+// FddsSazBranchesNotYours is the line of the priming message on where the conversation writes: its
+// -choice to the answers branch and nothing else, the capture's branch PC1's alone.  12/22 18:24-19:23
+// the layer's conversation committed its layers/1/infer and a decoder binary to main, seven commits
+// (ad68b3c..770e005), and 12/29 every conversation of the pool read them there as the way to play.
+var FddsSazBranchesNotYours = "branches: push your -choice to {answer_branch} and nothing else; {saz_branch} and the other branches are the capture's — nothing of yours goes there\n"
 
 // FddsSazPhases is the line of the priming message on the lobby and the hand — the hand read in one
 // round (LiveStream.Stream): 12/28 a message per commit, each a request, the proxy refused the second
