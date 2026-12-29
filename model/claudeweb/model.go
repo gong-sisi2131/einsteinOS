@@ -997,6 +997,8 @@ rounds:
 					if m.Shadow != nil && st.isChild {
 						eager.submit(tb.id, tb.name, tb.inputJSON.String()) // runs now, in order
 					}
+				} else {
+					answers.blockEnd(convID, childRole, &textBuf) // a text block's end is its last line's
 				}
 				if len(collectedTools)+st.totalTools >= mainConvToolBudget && !st.usedServices && !st.isChild {
 					log.Printf("claudeweb: tool count %d mid-stream, stopping response",

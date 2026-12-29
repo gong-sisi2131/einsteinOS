@@ -78,6 +78,18 @@ func (sc *fddsTextScan) feed(convID, role, text string, final bool) int {
 	return n
 }
 
+// blockEnd: a text block of the round ended — its last line ends with it, a line break put after it in
+// the round's text b, and that line looked at now: 12/29 09:46:37 5d679c17 ended a block with "… 4a601a0…
+// W", a tool call, and began the next with "einsteinos fdds answer b71761b…"; the two blocks met as
+// "Weinsteinos", and the first answer waited for the next block's text, 20.4 s from its commit.
+func (sc *fddsTextScan) blockEnd(convID, role string, b *strings.Builder) int {
+	if b.Len() == 0 || strings.HasSuffix(b.String(), "\n") {
+		return 0
+	}
+	b.WriteString("\n")
+	return sc.feed(convID, role, b.String(), false)
+}
+
 func fddsAnswersFrom(convID, role, s, where string) int {
 	if role != kernel.RoleFddsLive {
 		return 0

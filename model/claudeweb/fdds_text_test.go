@@ -86,3 +86,36 @@ func TestTheLiveConversationsAnswerIsTakenAsItStreams(t *testing.T) {
 		t.Fatalf("another role's text ran %d", n)
 	}
 }
+
+// A text block's end is its last line's end: the answer on it is taken when the block ends, and the
+// next block's first line does not run into it (12/29 09:46:37 "… W" and "einsteinos fdds answer …"
+// met as "Weinsteinos").
+func TestATextBlocksEndEndsItsAnswerLine(t *testing.T) {
+	kernelInitOnce.Do(kernel.Init)
+	var sc fddsTextScan
+	var b strings.Builder
+	b.WriteString("read it\neinsteinos fdds answer 4a601a0bf17b5fe66f4ed37100ef71f450f05fe9 W")
+	if n := sc.feed("c-live-b", kernel.RoleFddsLive, b.String(), false); n != 0 {
+		t.Fatalf("taken before the block ended: %d", n)
+	}
+	if n := sc.blockEnd("c-live-b", kernel.RoleFddsLive, &b); n != 1 {
+		t.Fatalf("taken at the block's end: %d", n)
+	}
+	b.WriteString("einsteinos fdds answer b71761b32913d4683134969f4f91f20f494cd291 7m") // the next block, after a tool call
+	sc.blockEnd("c-live-b", kernel.RoleFddsLive, &b)
+	var got []string
+	for k := range sc.taken {
+		got = append(got, k)
+	}
+	for _, k := range got {
+		if strings.Contains(k, "Weinsteinos") {
+			t.Fatalf("two blocks met: %q", got)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("taken: %q", got)
+	}
+	if n := sc.blockEnd("c-live-b", kernel.RoleFddsLive, &b); n != 0 {
+		t.Fatalf("a block's end with nothing new took %d", n)
+	}
+}
