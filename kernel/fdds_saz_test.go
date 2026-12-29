@@ -641,7 +641,7 @@ func TestFddsSazPutsTheAnswerItTookOnTheAnswersBranch(t *testing.T) {
 		w := tmp + "/w"
 		git(w, "commit", "-q", "--allow-empty", "-m", head+" "+choice) // as -choice puts it
 		git(w, "push", "-q", "origin", "HEAD:refs/heads/answers")
-		return "answered=ok " + choice, nil
+		return "sha=" + head + " pending=discard settled=false answered=pushed " + choice, nil
 	}
 	var asked []string
 	fddsSazAnswerPushFn = func(sha, choice string) { asked = append(asked, sha+" "+choice) }
@@ -685,5 +685,39 @@ func TestFddsSazTakesAnAnswerForAMainCommitRead(t *testing.T) {
 	}
 	if len(fddsSaz.order) != 0 {
 		t.Fatalf("main's commits counted as decisions: %v", fddsSaz.order)
+	}
+}
+
+// The answer is on the branch only when the decoder says it put it there (answered=pushed or
+// already), not when it ran: 12/29 26 runs logged as put on answers, none answered by the decoder.
+func TestFddsSazAnAnswerTheDecoderDidNotPushIsNotTakenAsPut(t *testing.T) {
+	oldRepo, oldNow, oldDir, oldRun := FddsSazRepo, fddsSazNow, FddsLayersDir, fddsSazAnswerRunFn
+	defer func() {
+		FddsSazRepo, fddsSazNow, FddsLayersDir, fddsSazAnswerRunFn = oldRepo, oldNow, oldDir, oldRun
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+		fddsSazAnswers.byKernel = nil
+	}()
+	tmp := t.TempDir()
+	exec.Command("git", "init", "-q", "--bare", tmp+"/o.git").Run()
+	exec.Command("git", "-C", tmp+"/o.git", "config", "uploadpack.allowAnySHA1InWant", "true").Run()
+	exec.Command("git", "clone", "-q", tmp+"/o.git", tmp+"/w").Run()
+	c := exec.Command("git", "-C", tmp+"/w", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "hand")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	out, _ := exec.Command("git", "-C", tmp+"/w", "rev-parse", "HEAD").Output()
+	hand := strings.TrimSpace(string(out))
+	exec.Command("git", "-C", tmp+"/w", "push", "-q", "origin", "HEAD:refs/heads/main").Run()
+	FddsSazRepo, FddsLayersDir = tmp+"/o.git", tmp+"/layers"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{hand: time.Now()}, order: []string{hand}, answers: map[string]*fddsSazAnswer{}}
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	fddsSazAnswerRunFn = func(dir, choice string, env []string) (string, error) {
+		return "sha=" + hand + " pending=discard hand=[1m 2m] settled=false", nil // a checkout read, no answered=
+	}
+	fddsSazAnswerPush(hand[:7], "1m")
+	if !strings.Contains(logs.String(), "not put on answers: the decoder said no answer") || strings.Contains(logs.String(), ": on answers in") {
+		t.Fatalf("logged: %s", logs.String())
 	}
 }

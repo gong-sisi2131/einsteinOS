@@ -484,7 +484,9 @@ var fddsSazAnswerRunFn = func(dir, choice string, env []string) (string, error) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, dec, "-choice", choice, dir)
+	// the kernel judged the deadline from its own read of the commit; the decoder's own, from PC1's
+	// commit time, is not judged again here
+	cmd := exec.CommandContext(ctx, dec, "-deadline", "30s", "-choice", choice, dir)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
@@ -549,7 +551,19 @@ func fddsSazAnswerPush(sha, choice string) {
 		log.Printf("[fdds_saz] %s %s: not put on %s: %v %s", short7(full), choice, FddsSazAnswerBranch, err, fddsTail(out, 160))
 		return
 	}
-	log.Printf("[fdds_saz] %s %s: put on %s in %.1fs (%s)", short7(full), choice, FddsSazAnswerBranch, time.Since(t0).Seconds(), fddsTail(out, 120))
+	// put there only when the decoder says so — answered=pushed or already — not when it ran: 12/29
+	// 10:15-10:18 26 runs were logged as put on answers, the decoder answering none (a checkout was
+	// only read), and the line it wrote ended with its state, no answered=
+	_, said, _ := strings.Cut(out, " answered=")
+	said = strings.TrimSpace(said)
+	if !strings.HasPrefix(said, "pushed ") && !strings.HasPrefix(said, "already ") {
+		if said == "" {
+			said = "no answer: " + fddsTail(out, 120)
+		}
+		log.Printf("[fdds_saz] %s %s: not put on %s: the decoder said %s", short7(full), choice, FddsSazAnswerBranch, said)
+		return
+	}
+	log.Printf("[fdds_saz] %s %s: on %s in %.1fs (%s)", short7(full), choice, FddsSazAnswerBranch, time.Since(t0).Seconds(), said)
 }
 
 // fddsSazFullSha: the commit read whose sha begins with sha, "" for none.
