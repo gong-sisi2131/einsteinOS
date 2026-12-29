@@ -286,8 +286,10 @@ class Handlers
     static var fddsErrors: int = 0;
     // only what is sealed: the game's WebSocket (dif2009.jiaxiangxm.com in 1215_majiang.saz: 11.6 kB of
     // frames for the whole hand, of the 6.8 MB the capture holds — the rest is the hall's pages and assets)
+    // and the game reconnects to its other domain: 12/29 12:09:47 PC1's network came back, socket 1007 on
+    // dif2009.jiaxiangxm.com closed and the hand went on as 1105 on dif2009.jiaxianggame.com, not sealed
     static var fddsKeep: System.Text.RegularExpressions.Regex =
-        new System.Text.RegularExpressions.Regex("^dif\\d*\\.jiaxiangxm\\.com$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        new System.Text.RegularExpressions.Regex("^dif\\d*\\.jiaxiang(xm|game)\\.com$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     // the game's sockets, noted from the proxy's threads as their handshake's headers come
     static var fddsLive: System.Collections.ArrayList = new System.Collections.ArrayList();

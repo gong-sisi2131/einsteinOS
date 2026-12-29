@@ -8,7 +8,7 @@
 #   FULL=1 tests/seg5hz.sh              every session in every segment ("save all" at 5 Hz)
 #   TRATE=8000 tests/seg5hz.sh          a tunnel of 8 kB/s each way (12/17 PC2: 0.3 MB in 38 s)
 #   SENDER=ps1 tests/seg5hz.sh          PC1's fiddler/send_segments.ps1 instead of the Python sender
-#   KEEP='^dif\d*\.jiaxiangxm\.com$' WATCH=... tests/seg5hz.sh CAPTURE.saz
+#   KEEP='^dif\d*\.jiaxiang(xm|game)\.com$' WATCH=... tests/seg5hz.sh CAPTURE.saz
 #                                       Fiddler seals only the game's socket (fdds_5hz.js fddsKeep):
 #                                       checked by einsteinOS's events alone, the store holding no more
 set -u
