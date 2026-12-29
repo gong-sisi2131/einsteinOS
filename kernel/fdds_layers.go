@@ -40,6 +40,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/adk/v2/net/fiddler"
+	"google.golang.org/adk/v2/net/nnmj"
 )
 
 // FddsLayersDir is the layers' git repository on this machine; empty: no layers.
@@ -67,6 +70,7 @@ var fddsLayers struct {
 	updating   bool
 	failedFor  string    // the hand's ref a layer was not kept, or not made, for: not tried again until it moves
 	skipped    int       // hands with no decision answered: no layer after the base made from them
+	brokenOff  int       // hands whose segments hold no settlement: the capture broke off, no hand over
 	syncWait   time.Time // the records not fetched: not tried again before this
 	syncFailed int
 	made       int
@@ -314,6 +318,18 @@ func fddsLayerUpdate(n int, upto, head string) {
 		l.syncWait = fddsSazNow().Add(fddsLayerRetry)
 		l.mu.Unlock()
 		log.Printf("[fdds_layers] the records (%s): %v; fetched on from where they are in %s", records, fddsTail(err.Error(), 200), fddsLayerRetry)
+		return
+	}
+	// a hand is over when its settlement is in its segments, not when its ref stopped: 12/29 12:09:47
+	// PC1's network came back, the game socket closed after 38 segments and the hand went on on
+	// another (1105), sealed nowhere; 30 s after the last commit the kernel took the hand for over
+	// and made a layer from a hand broken off at its fourth decision
+	if ok, why := fddsLayerSettledFn(records, head); !ok {
+		l.mu.Lock()
+		l.brokenOff++
+		l.failedFor = head
+		l.mu.Unlock()
+		log.Printf("[fdds_layers] the hand %s..%s is not settled in its segments (%s): its capture broke off — not a hand over, no layer; layer %d stays the newest", dash7(upto), short7(head), why, n)
 		return
 	}
 	// layer 1 is the base, from the records as they are; a layer after it is made from what the remote
@@ -795,12 +811,73 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept and %d hands with no remote decision since start, making: %v; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.updating, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
 	return line
+}
+
+// fddsLayerSettledFn: whether the hand up to head is settled in its segments, and what was read (a
+// test's own).
+var fddsLayerSettledFn = fddsLayerHandSettled
+
+// fddsLayerHandSettled reads the hand's capture as it was at head — the directory head's commit
+// wrote its segments in, from the records' git, every segment of it in its order — and follows it
+// as the decoder does (net/nnmj): settled when a settlement is among its events.
+func fddsLayerHandSettled(records, head string) (bool, string) {
+	files, err := fddsLayerGit(records, time.Minute, "diff-tree", "--no-commit-id", "--name-only", "-r", head)
+	if err != nil {
+		return false, "diff-tree " + short7(head) + ": " + fddsTail(err.Error(), 120)
+	}
+	capture := ""
+	for _, f := range strings.Split(files, "\n") {
+		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") {
+			capture = f[:i]
+			break
+		}
+	}
+	if capture == "" {
+		return false, "no segment in " + short7(head)
+	}
+	tmp, err := os.MkdirTemp("", "fdds-hand-")
+	if err != nil {
+		return false, err.Error()
+	}
+	defer os.RemoveAll(tmp)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	arch := exec.CommandContext(ctx, "git", "-C", records, "archive", "--format=tar", head, "--", capture)
+	tar, err := arch.Output()
+	if err != nil {
+		return false, "git archive " + short7(head) + " " + capture + ": " + err.Error()
+	}
+	x := exec.CommandContext(ctx, "tar", "-x", "-C", tmp)
+	x.Stdin = bytes.NewReader(tar)
+	if out, err := x.CombinedOutput(); err != nil {
+		return false, "tar: " + fddsTail(string(out), 120)
+	}
+	recs, segs, err := fiddler.ReadSegments(filepath.Join(tmp, capture), capture)
+	if err != nil {
+		return false, fmt.Sprintf("%s: %s", capture, fddsTail(err.Error(), 120))
+	}
+	settled, events := fddsHandSettledIn(recs)
+	return settled, fmt.Sprintf("%s, %d segments, %d events", capture, segs, events)
+}
+
+// fddsHandSettledIn follows the records' hand: whether a settlement came, and how many events.
+func fddsHandSettledIn(recs []any) (bool, int) {
+	tb := nnmj.NewTable()
+	h := nnmj.NewHand()
+	n := 0
+	for _, r := range recs {
+		for _, e := range tb.Feed(r) {
+			h.Follow(e)
+			n++
+		}
+	}
+	return h.Settled, n
 }
 
 // fddsLayerAnswered: how many of the hand's commits — the capture's from upto (excluded; none: from

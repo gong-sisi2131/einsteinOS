@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/adk/v2/net/fiddler"
 )
 
 // The newest layer is the highest number committed — not one written and not kept (3, not in the
@@ -87,6 +90,14 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 		FddsSazDecoder, FddsSazDecoderSHA256, fddsLayerEOSDir, fddsLayerConvFn = oldDec, oldDecSum, oldEOS, oldConv
 	})
 	fddsLayerConvFn = func(pid int64) string { return fmt.Sprintf("conv%d-0123456789abcdef", pid) }
+	oldSettled := fddsLayerSettledFn
+	t.Cleanup(func() {
+		fddsLayerSettledFn = oldSettled
+		fddsLayers.mu.Lock()
+		fddsLayers.brokenOff = 0
+		fddsLayers.mu.Unlock()
+	})
+	fddsLayerSettledFn = func(records, head string) (bool, string) { return true, "settled (the test's)" } // the test captures' segments are not the game's
 	oldLobby := fddsLayerLobbyFn
 	t.Cleanup(func() {
 		fddsLayerLobbyFn = oldLobby
@@ -818,5 +829,74 @@ func TestTheConversationsInTheLobbyAreToldOfALayerKept(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("the lobby's message lacks %q:\n%s", want, msg)
 		}
+	}
+}
+
+// A hand is over when its settlement is in its segments: the 1215 hand followed whole is settled,
+// broken off before its end (12/29: its socket closed after the fourth decision, the hand went on
+// on another, sealed nowhere) it is not.
+func TestAHandIsSettledOnlyWhenItsSettlementIsInItsSegments(t *testing.T) {
+	f, err := os.Open("../net/nnmj/testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var recs []any
+	rd := fiddler.NewReader(f)
+	for {
+		r, err := rd.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+	}
+	whole, n := fddsHandSettledIn(recs)
+	if !whole || n == 0 {
+		t.Fatalf("the whole hand: settled %v, %d events", whole, n)
+	}
+	var frames, cut []any
+	for _, r := range recs {
+		if _, ok := r.(*fiddler.Frame); ok {
+			frames = append(frames, r)
+		} else {
+			cut = append(cut, r)
+		}
+	}
+	cut = append(cut, frames[:len(frames)/2]...)
+	if part, m := fddsHandSettledIn(cut); part || m == 0 || m >= n {
+		t.Fatalf("broken off: settled %v, %d of %d events", part, m, n)
+	}
+}
+
+// A hand whose segments hold no settlement makes no layer, its ref not tried again, the status
+// saying it broke off; and the segments are read from the records' git as at the hand's commit.
+func TestAHandBrokenOffMakesNoLayer(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	_, prompts := fddsLayerTest(t, repo)
+	var asked []string
+	fddsLayerSettledFn = func(records, head string) (bool, string) {
+		asked = append(asked, head)
+		ok, why := fddsLayerHandSettled(records, head) // the test capture's segment is no saz: read, not settled
+		return ok, why
+	}
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: hand, newAt: now, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	now = now.Add(30 * time.Second)
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if len(*prompts) != 0 || len(asked) != 1 || asked[0] != hand {
+		t.Fatalf("a layer from a hand not settled: %d conversations, asked %v", len(*prompts), asked)
+	}
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if len(asked) != 1 {
+		t.Fatalf("the same ref read again: %v", asked)
+	}
+	if st := fddsLayerStat(); !strings.Contains(st, "1 broken off (no settlement in their segments)") {
+		t.Fatalf("stat: %s", st)
 	}
 }
