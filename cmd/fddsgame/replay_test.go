@@ -21,7 +21,7 @@ func TestReplayOf1215IsTheSevenDecisionsWithTheirMoves(t *testing.T) {
 	}
 	claims := 0
 	for i, d := range ds {
-		if !strings.HasPrefix(d.Line, "capture=1215_game segments=") || !strings.Contains(d.Line, " hand=[") || !strings.Contains(d.Line, " greedy=") {
+		if !strings.HasPrefix(d.Line, "capture=1215_game segments=") || !strings.Contains(d.Line, " hand=[") || !strings.Contains(d.Line, " played=") || strings.Contains(d.Line, "greedy=") {
 			t.Fatalf("decision %d is not a state line: %s", i+1, d.Line)
 		}
 		switch {

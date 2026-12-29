@@ -208,8 +208,11 @@ func line(capture string, segs, events int, h *nnmj.Hand, layer string) string {
 	if pending == "" {
 		pending = "none"
 	}
-	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] played=%s after=%s greedy=%s layer=%s settled=%v",
-		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(h.Played), h.AfterText(), dash(nnmj.Greedy(h)), dash(layer), h.Settled)
+	// no greedy=: a tile of this program's on the line was the answer — 12/29 10:15-10:18 each of the
+	// hand's 26 answers taken was the line's greedy=, the conversation, with no thinking, copying it;
+	// the person, 12/21: 本地程序不做决策
+	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] played=%s after=%s layer=%s settled=%v",
+		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(h.Played), h.AfterText(), dash(layer), h.Settled)
 }
 
 func dash(s string) string {

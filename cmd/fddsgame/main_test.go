@@ -146,7 +146,7 @@ func TestTheSegmentsInTheirOrderAreTheWholeHand(t *testing.T) {
 			t.Fatal(err)
 		}
 		l, _ := State("fiddler-20261218-104941", n, r, "-")
-		if !strings.Contains(l, "pending=none") && !strings.Contains(l, "greedy=-") {
+		if !strings.Contains(l, "pending=none") && aTile(l) != "-" {
 			found = true
 		}
 	}
@@ -248,7 +248,7 @@ func TestAPendingDecisionIsAnsweredByAChoiceInTheSameRun(t *testing.T) {
 		recs, n, _ := fiddler.ReadSegments(filepath.Join(d, "fiddler-20261218-134803"), "c")
 		l, _ := State("c", n, recs, "-")
 		l = "sha=" + head + " " + l
-		if field(l, "greedy") != "-" && field(l, "settled") == "false" {
+		if aTile(l) != "-" && field(l, "settled") == "false" {
 			line, dir = l, d
 			break
 		}
@@ -265,7 +265,7 @@ func TestAPendingDecisionIsAnsweredByAChoiceInTheSameRun(t *testing.T) {
 		}
 	}
 	defer func() { beforePush = func() {} }()
-	g := field(line, "greedy") // a tile of the hand, chosen here as the conversation would
+	g := aTile(line) // a tile of the hand, chosen here as the conversation would
 	got := Choose(dir, line, g)
 	want := field(line, "sha") + " " + g
 	if got != "pushed "+g {
@@ -347,7 +347,7 @@ func TestTheConversationsChoiceIsPushedByFddsgameOnlyWhenPending(t *testing.T) {
 	if got := Choose(dir, pendingLine, "ZZ"); got != "- not a choice of discard" {
 		t.Fatalf("a tile not in the hand: %q", got)
 	}
-	inHand := field(pendingLine, "greedy") // the greedy answer is a tile of the hand
+	inHand := aTile(pendingLine) // a tile of the hand
 	if got := Choose(dir, pendingLine, inHand); got != "pushed "+inHand {
 		t.Fatalf("pending: %q", got)
 	}
@@ -428,10 +428,10 @@ func pendingRepo(t *testing.T, backdate string) (url, work string, rest []string
 func hint(t *testing.T, url string) string {
 	t.Helper()
 	l, _, err := Once(url, "", "", time.Hour)
-	if err != nil || field(l, "greedy") == "-" {
+	if err != nil || aTile(l) == "-" {
 		t.Fatalf("no tile to choose: %v %s", err, l)
 	}
-	return field(l, "greedy")
+	return aTile(l)
 }
 
 // LIFESPAN: a decision whose commit is older than the deadline is not answered ("- expired"); one
@@ -453,7 +453,7 @@ func TestADecisionOlderThanTheDeadlineIsNotAnswered(t *testing.T) {
 func TestARunWithNoChoicePushesNothing(t *testing.T) {
 	url, _, _ := pendingRepo(t, "")
 	l, _, err := Once(url, "", "", time.Hour)
-	if err != nil || strings.Contains(l, "answered=") || field(l, "greedy") == "-" {
+	if err != nil || strings.Contains(l, "answered=") || aTile(l) == "-" {
 		t.Fatalf("no choice: %v %s", err, l)
 	}
 	if c, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "rev-list", "--count", "answers").Output(); strings.TrimSpace(string(c)) != "1" {
@@ -525,7 +525,7 @@ func TestOneChoiceADecisionAcrossCommits(t *testing.T) {
 func TestAChoiceIsPushedOnceAndAnotherChoiceOnce(t *testing.T) {
 	url, _, _ := pendingRepo(t, "")
 	l, _, _ := Once(url, "", "", time.Hour)
-	g := field(l, "greedy")
+	g := aTile(l)
 	if c, _, _ := Once(url, "", g, time.Hour); !strings.Contains(c, "answered=pushed "+g) {
 		t.Fatalf("a choice: %s", c)
 	}
@@ -577,7 +577,7 @@ func TestTheStateLineSaysTheLayersLineForItsCommit(t *testing.T) {
 	c := git("commit-tree", tree, "-p", other, "-m", field(l, "sha")+" 3:5m")
 	git("update-ref", "refs/heads/layers", c)
 	l, _, err = Once(url, "", "", time.Hour)
-	if err != nil || field(l, "layer") != "3:5m" || !strings.Contains(l, " greedy=") {
+	if err != nil || field(l, "layer") != "3:5m" || strings.Contains(l, "greedy=") {
 		t.Fatalf("the layers' line: %v %s", err, l)
 	}
 }
@@ -597,5 +597,31 @@ func TestAChoiceIsPushedFromACheckoutToItsOrigin(t *testing.T) {
 	subj, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%s", "answers").Output()
 	if !strings.HasSuffix(strings.TrimSpace(string(subj)), " "+g) {
 		t.Fatalf("on the origin's answers branch: %q", subj)
+	}
+}
+
+// aTile: a choice for the line's pending decision, as a test's conversation makes one — the first tile
+// of the hand for a discard, pong for a claim; "-" with none pending.
+func aTile(line string) string {
+	switch field(line, "pending") {
+	case "discard":
+		if i := strings.Index(line, "hand=["); i >= 0 {
+			if f := strings.Fields(line[i+len("hand=[") : i+strings.Index(line[i:], "]")]); len(f) > 0 {
+				return f[0]
+			}
+		}
+	case "claim":
+		return "pong"
+	}
+	return "-"
+}
+
+// The state line has no greedy=: a tile of this program's on the line was the answer — 12/29 each of
+// the hand's 26 answers was the line's greedy=.
+func TestTheStateLineHasNoTileOfThisPrograms(t *testing.T) {
+	url, _, _ := pendingRepo(t, "")
+	l, _, err := Once(url, "", "", time.Hour)
+	if err != nil || strings.Contains(l, "greedy=") || field(l, "pending") != "discard" || !strings.Contains(l, " played=") {
+		t.Fatalf("the line: %v %s", err, l)
 	}
 }
