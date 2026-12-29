@@ -266,3 +266,37 @@ func TestAFrameWaitsForItsSessionAndGoesOnTheMomentItComes(t *testing.T) {
 		t.Fatalf("%d events, %d expected", got, len(golden(t)))
 	}
 }
+
+// The hand says this player's last action as the server took it and the others' after it, as a
+// game's trajectory writes them: its discard, its pong, an offer let go (pass) — when another draws
+// after it, or when it draws itself — and each other seat's draw, discard and meld after it.
+func TestTheHandSaysItsLastActionAndTheOthersAfterIt(t *testing.T) {
+	h := NewHand()
+	for _, e := range []Event{
+		{"ev": "deal", "hand": []any{"1m", "2m", "3m"}},
+		{"ev": "draw", "seat": 1, "seq": 1, "tile": "5p"},
+		{"ev": "discard", "seat": 1, "seq": 2, "tile": "5p"},
+		{"ev": "draw", "seat": 2, "seq": 3, "tile": "?"},
+		{"ev": "discard", "seat": 2, "seq": 4, "tile": "1m", "offers": []any{map[string]any{"kind": "pong"}}},
+	} {
+		h.Follow(e)
+	}
+	if h.Played != "5p" || h.AfterText() != `[[2,"draw"],[2,"1m"]]` || h.Pending != "claim" {
+		t.Fatalf("after its discard: played %q after %s pending %q", h.Played, h.AfterText(), h.Pending)
+	}
+	h.Follow(Event{"ev": "meld", "seat": 1, "seq": 5, "kind": "pong", "tile": "1m"})
+	if h.Played != "pong" || h.AfterText() != "[]" {
+		t.Fatalf("after its pong: played %q after %s", h.Played, h.AfterText())
+	}
+	h.Follow(Event{"ev": "discard", "seat": 1, "seq": 6, "tile": "3m"})
+	h.Follow(Event{"ev": "discard", "seat": 3, "seq": 7, "tile": "2m", "offers": []any{map[string]any{"kind": "pong"}}})
+	h.Follow(Event{"ev": "draw", "seat": 0, "seq": 8, "tile": "?"}) // another draws: the offer was let go
+	if h.Played != "pass" || h.AfterText() != `[[0,"draw"]]` {
+		t.Fatalf("an offer let go: played %q after %s", h.Played, h.AfterText())
+	}
+	h.Follow(Event{"ev": "discard", "seat": 0, "seq": 9, "tile": "2m", "offers": []any{map[string]any{"kind": "pong"}}})
+	h.Follow(Event{"ev": "draw", "seat": 1, "seq": 10, "tile": "7s"}) // it draws itself: let go too
+	if h.Played != "pass" || h.AfterText() != "[]" || h.Pending != "discard" {
+		t.Fatalf("an offer let go by its own draw: played %q after %s pending %q", h.Played, h.AfterText(), h.Pending)
+	}
+}

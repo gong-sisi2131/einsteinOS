@@ -205,8 +205,8 @@ func line(capture string, segs, events int, h *nnmj.Hand, layer string) string {
 	if pending == "" {
 		pending = "none"
 	}
-	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] greedy=%s layer=%s settled=%v",
-		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(nnmj.Greedy(h)), dash(layer), h.Settled)
+	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] played=%s after=%s greedy=%s layer=%s settled=%v",
+		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(h.Played), h.AfterText(), dash(nnmj.Greedy(h)), dash(layer), h.Settled)
 }
 
 func dash(s string) string {

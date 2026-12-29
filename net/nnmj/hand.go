@@ -18,12 +18,40 @@ type Hand struct {
 	Drawn   string         // the tile drawn, for a discard after a draw
 	Offer   string         // the tile offered, for a claim
 	Settled bool
-	Deals   int    // the hands dealt so far in the capture: a decision is (Deals, Seq), seq starting at 1 each hand
+	Deals   int // the hands dealt so far in the capture: a decision is (Deals, Seq), seq starting at 1 each hand
+	// Played is this player's last action as the server took it — its discard's tile, its meld's kind,
+	// or pass for an offer it let go — whatever was clicked; After, the others' actions since it, each
+	// [seat, action] (draw, a discard's tile, a meld's kind): what the conversation reads its answer's
+	// outcome by.  12/29 the person: 要知道自己出的是什么，以及出了这个别人怎么应对的.
+	Played  string
+	After   []Act
 	mine    string // the tile this player said it discards (my_discard), until its discard is seen
 	claimed bool   // this player answered an offer (my_claim), until a meld is seen
 }
 
+// Act is one action of a seat: [seat, action] in the state line, as a game's trajectory writes it.
+type Act struct {
+	Seat int
+	Do   string
+}
+
 func NewHand() *Hand { return &Hand{MySeat: -1, Tiles: map[string]int{}} }
+
+// act notes an action: this player's is Played, the others' after it go to After; an offer to this
+// player that the next action of another passes over was passed.
+func (h *Hand) act(seat int, do string) {
+	if h.MySeat < 0 {
+		return
+	}
+	if seat == h.MySeat {
+		h.Played, h.After = do, nil
+		return
+	}
+	if h.Pending == "claim" {
+		h.Played, h.After = "pass", nil
+	}
+	h.After = append(h.After, Act{seat, do})
+}
 
 // Follow takes one event.
 func (h *Hand) Follow(e Event) {
@@ -44,10 +72,14 @@ func (h *Hand) Follow(e Event) {
 	case "draw":
 		t, _ := e["tile"].(string)
 		if t == "?" || t == "" {
+			h.act(num(e["seat"]), "draw")
 			h.Pending = ""
 			return
 		}
 		h.MySeat = num(e["seat"])
+		if h.Pending == "claim" { // an offer to this player, and it draws: it let the offer go
+			h.Played, h.After = "pass", nil
+		}
 		h.Tiles[t]++
 		h.Pending, h.Seq, h.Drawn, h.Offer = "discard", num(e["seq"]), t, ""
 	case "discard":
@@ -61,6 +93,7 @@ func (h *Hand) Follow(e Event) {
 		if num(e["seat"]) == h.MySeat {
 			h.mine = ""
 		}
+		h.act(num(e["seat"]), t)
 		h.Seen = append(h.Seen, fmt.Sprintf("%d:%s", num(e["seat"]), t))
 		if num(e["seat"]) == h.MySeat {
 			h.Tiles[t]--
@@ -78,6 +111,9 @@ func (h *Hand) Follow(e Event) {
 			h.MySeat = num(e["seat"])
 		}
 		h.claimed = false
+		if k, _ := e["kind"].(string); k != "" {
+			h.act(num(e["seat"]), k)
+		}
 		if num(e["seat"]) == h.MySeat {
 			t, _ := e["tile"].(string)
 			h.Tiles[t] -= 2
@@ -96,6 +132,20 @@ func (h *Hand) Follow(e Event) {
 	case "settle":
 		h.Pending, h.Settled = "", true
 	}
+}
+
+// AfterText is After as a trajectory's history: [[seat,"action"],…], no space in it.
+func (h *Hand) AfterText() string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, a := range h.After {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, "[%d,%q]", a.Seat, a.Do)
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 // Text is the hand, sorted, tiles apart.
