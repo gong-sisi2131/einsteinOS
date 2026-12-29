@@ -1,2 +1,2 @@
-fddsgame: linux/amd64, static (CGO_ENABLED=0), built from gong-sisi2131/einsteinOS 3f568d1fe8510e550bfb4ae98b2385e813171434 (pc1-live-continue) cmd/fddsgame
-sha256 f650c560a0bd675d058bf48d7c5b4bb7522274274b44aee5bb4b230eb1440708
+fddsgame: linux/amd64, static (CGO_ENABLED=0), built from gong-sisi2131/einsteinOS 7ebe10c57ccf37440f912d1b0d89dbd300a02d31 (pc1-live-continue) cmd/fddsgame
+sha256 28f2cb418af8c2d45c46e8df31270ac0b6494bcb7c23ebfeb14a48aae58621b7
