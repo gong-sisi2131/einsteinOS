@@ -183,6 +183,21 @@ func TestOtherSocketsAreLeftAlone(t *testing.T) {
 	}
 }
 
+// The game reconnects to its other domain (12/29 12:09:47: 1007 on dif2009.jiaxiangxm.com, then 1105
+// on dif2009.jiaxianggame.com): a socket there is the game's, every event of it decoded.
+func TestTheGamesOtherDomainIsTheGame(t *testing.T) {
+	recs := readTap(t)
+	for _, r := range recs {
+		if s, ok := r.(*fiddler.Session); ok {
+			s.Request = bytes.Replace(s.Request, []byte("jiaxiangxm.com"), []byte("jiaxianggame.com"), -1)
+		}
+	}
+	evs, tb := decodeAll(t, recs)
+	if len(tb.Errors) != 0 || len(evs) != len(golden(t)) {
+		t.Fatalf("%d events (%d expected), errors %v", len(evs), len(golden(t)), tb.Errors)
+	}
+}
+
 func TestTileNames(t *testing.T) {
 	var all []string
 	for _, c := range []byte{0x01, 0x09, 0x11, 0x19, 0x21, 0x29, 0x31, 0x37, 0xff, 0x0a, 0x38} {

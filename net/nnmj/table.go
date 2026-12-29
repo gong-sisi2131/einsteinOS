@@ -7,8 +7,21 @@ import (
 	"google.golang.org/adk/v2/net/fiddler"
 )
 
-// GameHost is in the request line of the game socket.
-var GameHost = []byte("jiaxiangxm.com")
+// GameHosts: one of them is in the request line of the game socket — the game reconnects to the
+// other domain: 12/29 12:09:47 PC1's network came back and the hand's socket 1007 on
+// dif2009.jiaxiangxm.com, closed, went on as 1105 on dif2009.jiaxianggame.com, the same path and the
+// same messages to its settlement at 12:12:00.
+var GameHosts = [][]byte{[]byte("jiaxiangxm.com"), []byte("jiaxianggame.com")}
+
+// gameLine: the request line names one of GameHosts.
+func gameLine(line []byte) bool {
+	for _, h := range GameHosts {
+		if bytes.Contains(line, h) {
+			return true
+		}
+	}
+	return false
+}
 
 type conn struct {
 	capture string
@@ -17,7 +30,7 @@ type conn struct {
 
 // Table follows the game sockets in a stream of fiddler records and gives each message of a hand
 // as an event, as soon as its frame comes.  A socket is the game's when its session's request line
-// names GameHost.  The bridge writes a WebSocket's session at its handshake (and again once Fiddler
+// names one of GameHosts.  The bridge writes a WebSocket's session at its handshake (and again once Fiddler
 // finishes it at the close), so it comes with the socket's first frames; the two topics are not
 // ordered against each other, so a frame that comes before its session waits for it.  A frame sent
 // twice is passed over.
@@ -46,7 +59,7 @@ func (t *Table) Feed(rec any) []Event {
 			return nil // the same session again (finished, or sent twice)
 		}
 		line, _, _ := bytes.Cut(r.Request, []byte("\r\n"))
-		t.game[c] = r.WebSocket && bytes.Contains(line, GameHost)
+		t.game[c] = r.WebSocket && gameLine(line)
 		var out []Event
 		if t.game[c] {
 			for _, f := range t.pending[c] {
