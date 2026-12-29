@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // FddsSazSamplePath is the file every conversation of the pool is given — uploaded to its sandbox
@@ -140,6 +141,17 @@ func fddsSazMain(sha string) {
 	p, moved := fddsSazPool, sha != "" && s.mainSha != "" && sha != s.mainSha
 	if sha != "" {
 		s.mainSha = sha
+		if s.mainSeenAt == nil {
+			s.mainSeenAt = map[string]time.Time{}
+		}
+		if _, ok := s.mainSeenAt[sha]; !ok { // when this machine read it: an answer naming it is timed from it
+			s.mainSeenAt[sha] = fddsSazNow()
+			s.mainOrder = append(s.mainOrder, sha)
+			if len(s.mainOrder) > fddsSazKeep {
+				delete(s.mainSeenAt, s.mainOrder[0])
+				s.mainOrder = s.mainOrder[1:]
+			}
+		}
 	}
 	s.mu.Unlock()
 	if p != nil && moved {

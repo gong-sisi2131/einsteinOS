@@ -658,3 +658,32 @@ func TestFddsSazPutsTheAnswerItTookOnTheAnswersBranch(t *testing.T) {
 		t.Fatalf("read back: %d taken (%v), in time %d", n, err, fddsSaz.inTime)
 	}
 }
+
+// An answer may name a commit of the capture's branch this machine read — the live conversation's
+// decoder reads main, ahead of the hand's ref — timed from when main was read there: 12/29 09:46:19
+// 5d679c17 answered 77aeb9f, main's newest, and was refused as a commit not read. main's commits are
+// no decisions missed for it.
+func TestFddsSazTakesAnAnswerForAMainCommitRead(t *testing.T) {
+	oldNow, oldPush := fddsSazNow, fddsSazAnswerPushFn
+	defer func() {
+		fddsSazNow, fddsSazAnswerPushFn = oldNow, oldPush
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	fddsSazAnswerPushFn = func(sha, choice string) {}
+	now := time.Unix(6000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	m := "77aeb9f351fb6d45576eab8d7ab0e848cc1c3313"
+	fddsSazMain("e4708c7000000000000000000000000000000000")
+	fddsSazMain(m)
+	now = now.Add(4 * time.Second)
+	if err := fddsSazAnswerSha(m, "W"); err != nil || fddsSaz.inTime != 1 || fddsSaz.answers[m] == nil {
+		t.Fatalf("a main commit read: %v, in time %d", err, fddsSaz.inTime)
+	}
+	if err := fddsSazAnswerSha("b71761b", "W"); err == nil {
+		t.Fatalf("a commit never read taken")
+	}
+	if len(fddsSaz.order) != 0 {
+		t.Fatalf("main's commits counted as decisions: %v", fddsSaz.order)
+	}
+}

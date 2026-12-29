@@ -150,6 +150,8 @@ type fddsSazState struct {
 	reaped      bool                      // the live conversation was ended for the hand being over
 	told        string                    // the newest commit the live conversation was told of: in its prompt, or by FddsSazContinue
 	mainSha     string                    // the capture branch\'s newest commit read: the lobby\'s, with no hand yet
+	mainSeenAt  map[string]time.Time      // the capture branch's commits read, when: an answer may name one (its decoder reads main)
+	mainOrder   []string                  // mainSeenAt's, oldest first, fddsSazKeep at most
 	readLast    time.Duration             // the last ls-remote\'s time
 	readMax     time.Duration             // the longest since the last status line
 	rounds      int                       // the messages it was sent after its prompt
@@ -555,12 +557,28 @@ func fddsSazFullSha(sha string) string {
 	s := &fddsSaz
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	full, _ := fddsSazReadLocked(sha)
+	return full
+}
+
+// fddsSazReadLocked: the commit read — of the hand's ref, else of the capture's branch — whose sha
+// begins with sha, and when it was read; "" for none.  An answer may name main's: the live
+// conversation's decoder reads main, ahead of the hand's ref by the pushes that moved main alone —
+// 12/29 09:46:19 5d679c17 answered 77aeb9f, main's newest, and was refused as a commit not read.
+// fddsSaz.mu held.
+func fddsSazReadLocked(sha string) (string, time.Time) {
+	s := &fddsSaz
 	for i := len(s.order) - 1; i >= 0; i-- {
 		if strings.HasPrefix(s.order[i], sha) {
-			return s.order[i]
+			return s.order[i], s.seenAt[s.order[i]]
 		}
 	}
-	return ""
+	for i := len(s.mainOrder) - 1; i >= 0; i-- {
+		if strings.HasPrefix(s.mainOrder[i], sha) {
+			return s.mainOrder[i], s.mainSeenAt[s.mainOrder[i]]
+		}
+	}
+	return "", time.Time{}
 }
 
 // fddsSazAnswerSha takes an answer for a commit (its sha or a prefix of 7 or more); one past its
@@ -569,18 +587,12 @@ func fddsSazAnswerSha(sha, choice string) error {
 	s := &fddsSaz
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	full := ""
-	for i := len(s.order) - 1; i >= 0; i-- {
-		if strings.HasPrefix(s.order[i], sha) {
-			full = s.order[i]
-			break
-		}
-	}
+	full, readAt := fddsSazReadLocked(sha)
 	if full == "" {
 		s.refused++
 		return fmt.Errorf("commit %s: not one this machine has read", sha)
 	}
-	at := fddsSazNow().Sub(s.seenAt[full])
+	at := fddsSazNow().Sub(readAt)
 	if at > FddsShadowDeadline {
 		s.late++
 		fddsSazSetLastIn("no")
