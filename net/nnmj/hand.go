@@ -25,6 +25,7 @@ type Hand struct {
 	// outcome by.  12/29 the person: 要知道自己出的是什么，以及出了这个别人怎么应对的.
 	Played  string
 	After   []Act
+	Acts    int    // this player's actions so far in the hand: one more each time Played is set
 	mine    string // the tile this player said it discards (my_discard), until its discard is seen
 	claimed bool   // this player answered an offer (my_claim), until a meld is seen
 }
@@ -45,10 +46,12 @@ func (h *Hand) act(seat int, do string) {
 	}
 	if seat == h.MySeat {
 		h.Played, h.After = do, nil
+		h.Acts++
 		return
 	}
 	if h.Pending == "claim" {
 		h.Played, h.After = "pass", nil
+		h.Acts++
 	}
 	h.After = append(h.After, Act{seat, do})
 }
@@ -79,6 +82,7 @@ func (h *Hand) Follow(e Event) {
 		h.MySeat = num(e["seat"])
 		if h.Pending == "claim" { // an offer to this player, and it draws: it let the offer go
 			h.Played, h.After = "pass", nil
+			h.Acts++
 		}
 		h.Tiles[t]++
 		h.Pending, h.Seq, h.Drawn, h.Offer = "discard", num(e["seq"]), t, ""

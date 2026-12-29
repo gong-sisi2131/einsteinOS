@@ -66,28 +66,32 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 
 // fddsLayers is the layers' state.
 var fddsLayers struct {
-	mu         sync.Mutex
-	updating   bool
-	failedFor  string    // the hand's ref a layer was not kept, or not made, for: not tried again until it moves
-	skipped    int       // hands with no decision answered: no layer after the base made from them
-	brokenOff  int       // hands whose segments hold no settlement: the capture broke off, no hand over
-	syncWait   time.Time // the records not fetched: not tried again before this
-	syncFailed int
-	made       int
-	failed     int
-	prevHead   string // the layers' repository's HEAD before the layer being made: back to it when it is not kept
-	lastFrom   string // the last hand given to a layer: the hand's ref from …
-	lastTo     string // … to
-	inferring  bool   // a commit's line being pushed
-	pending    string // KEEP_LAST(1): the newest commit read while one was pushed
-	inferred   int
-	pushed     int
-	passed     int // commits passed over for a newer one
-	lastTook   time.Duration
-	lastErr    string
-	lobby      bool   // a layer kept the pool's conversations waiting are not yet told of
-	listHead   string // the layers' repository's HEAD {layers} was read at
-	list       string // {layers}
+	mu           sync.Mutex
+	updating     bool
+	failedFor    string        // the hand's ref a layer was not kept, or not made, for: not tried again until it moves
+	skipped      int           // hands with no decision answered: no layer after the base made from them
+	brokenOff    int           // hands whose segments hold no settlement: the capture broke off, no hand over
+	followed     int           // answered decisions played as answered
+	differed     int           // answered decisions played otherwise (the marker clicked elsewhere, or not followed)
+	unplayed     int           // answered decisions after which this player made no action
+	lastOutcomes []fddsOutcome // the last hand's
+	syncWait     time.Time     // the records not fetched: not tried again before this
+	syncFailed   int
+	made         int
+	failed       int
+	prevHead     string // the layers' repository's HEAD before the layer being made: back to it when it is not kept
+	lastFrom     string // the last hand given to a layer: the hand's ref from …
+	lastTo       string // … to
+	inferring    bool   // a commit's line being pushed
+	pending      string // KEEP_LAST(1): the newest commit read while one was pushed
+	inferred     int
+	pushed       int
+	passed       int // commits passed over for a newer one
+	lastTook     time.Duration
+	lastErr      string
+	lobby        bool   // a layer kept the pool's conversations waiting are not yet told of
+	listHead     string // the layers' repository's HEAD {layers} was read at
+	list         string // {layers}
 }
 
 // fddsLayerGitEnv: ssh as ls-remote's (its connection kept), the deploy key, and an author.
@@ -331,6 +335,33 @@ func fddsLayerUpdate(n int, upto, head string) {
 		l.mu.Unlock()
 		log.Printf("[fdds_layers] the hand %s..%s is not settled in its segments (%s): its capture broke off — not a hand over, no layer; layer %d stays the newest", dash7(upto), short7(head), why, n)
 		return
+	}
+	// what was answered and what was played at each decision, the server's taking of it whatever was
+	// clicked: logged, counted — the person, 12/29: 点错了就应该反馈给kernel
+	if outs, err := fddsLayerOutcomesFn(records, head); err != nil {
+		log.Printf("[fdds_layers] the hand %s..%s: answered against played not read: %v", dash7(upto), short7(head), err)
+	} else {
+		followed, differed, none := 0, 0, 0
+		for _, o := range outs {
+			mark := ""
+			switch {
+			case o.Played == "-":
+				none++
+				mark = " (none played after it)"
+			case o.Played == o.Answered:
+				followed++
+			default:
+				differed++
+				mark = " (differed)"
+			}
+			log.Printf("[fdds_layers] %s: answered %s, played %s%s", o.Key, o.Answered, o.Played, mark)
+		}
+		l.mu.Lock()
+		l.followed += followed
+		l.differed += differed
+		l.unplayed += none
+		l.lastOutcomes = outs
+		l.mu.Unlock()
 	}
 	// layer 1 is the base, from the records as they are; a layer after it is made from what the remote
 	// decisions of the last hand were — none on the answers branch for its commits, nothing new to
@@ -811,8 +842,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d with none played; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.unplayed, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -864,6 +895,125 @@ func fddsLayerHandSettled(records, head string) (bool, string) {
 	}
 	settled, events := fddsHandSettledIn(recs)
 	return settled, fmt.Sprintf("%s, %d segments, %d events", capture, segs, events)
+}
+
+// fddsOutcome is an answered decision of a hand and what was played at it: the decision's key as the
+// decoder writes it on the answers branch ("<deal>.<seq> <kind>"), the answer, and the action the
+// server took next from this player ("-": none came).
+type fddsOutcome struct {
+	Key, Answered, Played string
+}
+
+// fddsLayerOutcomesFn: the answered decisions of the hand up to head and what was played at each.
+var fddsLayerOutcomesFn = fddsLayerOutcomes
+
+// fddsLayerOutcomes reads the answers on the answers branch for the hand's capture — "decision
+// <capture> <deal>.<seq> <kind> <choice>" under each — and follows the capture as at head: at each
+// answered decision, the action this player made next, as the server took it, is what was played —
+// whatever was clicked.  The last deal's only: the hand over.
+func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
+	capture, recs, err := fddsLayerHandRecords(records, head)
+	if err != nil {
+		return nil, err
+	}
+	out, err := fddsLayerGit(records, time.Minute, "log", "--format=%b%x1e", "-500", "refs/remotes/origin/"+FddsSazAnswerBranch, "--")
+	if err != nil {
+		return nil, fmt.Errorf("the answers branch: %v", err)
+	}
+	answered := map[string]string{} // "<deal>.<seq> <kind>" -> choice, the newest answer of each
+	for _, body := range strings.Split(out, "\x1e") {
+		for _, l := range strings.Split(body, "\n") {
+			f := strings.Fields(l)
+			if len(f) == 5 && f[0] == "decision" && f[1] == capture {
+				if _, ok := answered[f[2]+" "+f[3]]; !ok {
+					answered[f[2]+" "+f[3]] = f[4]
+				}
+			}
+		}
+	}
+	return fddsOutcomesIn(recs, answered), nil
+}
+
+// fddsOutcomesIn follows the records' hands: at each answered decision (answered, by "<deal>.<seq>
+// <kind>"), the action this player made next as the server took it; the last deal's, in order, and
+// those answered after which no action of this player came, with "-".
+func fddsOutcomesIn(recs []any, answered map[string]string) []fddsOutcome {
+	tb := nnmj.NewTable()
+	h := nnmj.NewHand()
+	played := map[string]string{}
+	var order []string
+	key := "" // the decision last pending: the client's own my_discard clears it before the server's discard comes
+	for _, r := range recs {
+		for _, e := range tb.Feed(r) {
+			if h.Pending != "" {
+				key = fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
+			}
+			before := h.Acts
+			h.Follow(e)
+			if key != "" && h.Acts > before {
+				if _, ok := played[key]; !ok {
+					played[key] = h.Played
+					order = append(order, key)
+				}
+				key = ""
+			}
+		}
+	}
+	last := fmt.Sprintf("%d.", h.Deals)
+	var res []fddsOutcome
+	seen := map[string]bool{}
+	for _, k := range order {
+		if a, ok := answered[k]; ok && strings.HasPrefix(k, last) {
+			res = append(res, fddsOutcome{k, a, played[k]})
+			seen[k] = true
+		}
+	}
+	for k, a := range answered { // answered, and no action of this player came after it
+		if strings.HasPrefix(k, last) && !seen[k] {
+			res = append(res, fddsOutcome{k, a, "-"})
+		}
+	}
+	return res
+}
+
+// fddsLayerHandRecords reads the hand's capture as it was at head — the directory head's commit wrote
+// its segments in, from the records' git, every segment in its order — as records.
+func fddsLayerHandRecords(records, head string) (string, []any, error) {
+	files, err := fddsLayerGit(records, time.Minute, "diff-tree", "--no-commit-id", "--name-only", "-r", head)
+	if err != nil {
+		return "", nil, fmt.Errorf("diff-tree %s: %s", short7(head), fddsTail(err.Error(), 120))
+	}
+	capture := ""
+	for _, f := range strings.Split(files, "\n") {
+		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") {
+			capture = f[:i]
+			break
+		}
+	}
+	if capture == "" {
+		return "", nil, fmt.Errorf("no segment in %s", short7(head))
+	}
+	tmp, err := os.MkdirTemp("", "fdds-hand-")
+	if err != nil {
+		return capture, nil, err
+	}
+	defer os.RemoveAll(tmp)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	tar, err := exec.CommandContext(ctx, "git", "-C", records, "archive", "--format=tar", head, "--", capture).Output()
+	if err != nil {
+		return capture, nil, fmt.Errorf("git archive %s %s: %v", short7(head), capture, err)
+	}
+	x := exec.CommandContext(ctx, "tar", "-x", "-C", tmp)
+	x.Stdin = bytes.NewReader(tar)
+	if out, err := x.CombinedOutput(); err != nil {
+		return capture, nil, fmt.Errorf("tar: %s", fddsTail(string(out), 120))
+	}
+	recs, _, err := fiddler.ReadSegments(filepath.Join(tmp, capture), capture)
+	if err != nil {
+		return capture, nil, fmt.Errorf("%s: %s", capture, fddsTail(err.Error(), 120))
+	}
+	return capture, recs, nil
 }
 
 // fddsHandSettledIn follows the records' hand: whether a settlement came, and how many events.

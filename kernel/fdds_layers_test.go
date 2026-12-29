@@ -98,6 +98,14 @@ func fddsLayerTest(t *testing.T, repo string) (dir string, prompts *[]string) {
 		fddsLayers.mu.Unlock()
 	})
 	fddsLayerSettledFn = func(records, head string) (bool, string) { return true, "settled (the test's)" } // the test captures' segments are not the game's
+	oldOut := fddsLayerOutcomesFn
+	t.Cleanup(func() {
+		fddsLayerOutcomesFn = oldOut
+		fddsLayers.mu.Lock()
+		fddsLayers.followed, fddsLayers.differed, fddsLayers.unplayed, fddsLayers.lastOutcomes = 0, 0, 0, nil
+		fddsLayers.mu.Unlock()
+	})
+	fddsLayerOutcomesFn = func(records, head string) ([]fddsOutcome, error) { return nil, nil }
 	oldLobby := fddsLayerLobbyFn
 	t.Cleanup(func() {
 		fddsLayerLobbyFn = oldLobby
@@ -900,6 +908,55 @@ func TestAHandBrokenOffMakesNoLayer(t *testing.T) {
 		t.Fatalf("the same ref read again: %v", asked)
 	}
 	if st := fddsLayerStat(); !strings.Contains(st, "1 broken off (no settlement in their segments)") {
+		t.Fatalf("stat: %s", st)
+	}
+}
+
+// Each answered decision of the 1215 hand is set against the action this player made next, as the
+// server took it: 5p answered and played, W answered where 1p was played, pong answered and played;
+// one answered for a decision that never came has none played.
+func TestEachAnswerIsSetAgainstWhatThePlayerPlayedNext(t *testing.T) {
+	f, err := os.Open("../net/nnmj/testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var recs []any
+	rd := fiddler.NewReader(f)
+	for {
+		r, err := rd.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+	}
+	outs := fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p", "1.11 discard": "W", "1.38 claim": "pong", "1.99 discard": "E"})
+	want := []fddsOutcome{{"1.3 discard", "5p", "5p"}, {"1.11 discard", "W", "1p"}, {"1.38 claim", "pong", "pong"}, {"1.99 discard", "E", "-"}}
+	if fmt.Sprint(outs) != fmt.Sprint(want) {
+		t.Fatalf("outcomes:\n%v\nwant\n%v", outs, want)
+	}
+}
+
+// A hand over has its answers set against what was played, each logged and counted in the status.
+func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
+	repo, hand := fddsLayerCapture(t)
+	_, prompts := fddsLayerTest(t, repo)
+	fddsLayerOutcomesFn = func(records, head string) ([]fddsOutcome, error) {
+		return []fddsOutcome{{"1.3 discard", "5p", "5p"}, {"1.11 discard", "W", "1p"}, {"1.19 discard", "8s", "-"}}, nil
+	}
+	now := time.Unix(5000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{head: hand, newAt: now, seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	now = now.Add(30 * time.Second)
+	fddsLayerTick()
+	fddsLayerUpdated()
+	if len(*prompts) != 1 {
+		t.Fatalf("%d conversations", len(*prompts))
+	}
+	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 1 with none played") {
 		t.Fatalf("stat: %s", st)
 	}
 }
