@@ -25,26 +25,28 @@ var FddsSazPoolN = 3
 // .format: the sample's name, the repository, the branches, the decoder, the deadline.
 var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadline={deadline} effort={effort}\n" +
 	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
-	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] [-choice <a tile|pong|pass>] REPOSITORY\n" +
+	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] REPOSITORY (its state line)\n" +
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
-	"build: from the sample, in this sandbox, your tools for a decision — a command that reads the newest commit's state line with the decoder, a command that pushes the -choice you chose; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
+	"build: from the sample, in this sandbox, the one command a read is — the newest commit's state line, by the decoder; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
 	FddsSazDecisionYours +
 	FddsSazBranchesNotYours +
 	FddsSazPhases +
 	FddsLayerHints
 
 // FddsSazDecisionYours is the line of the priming message on who decides: the conversation, each
-// decision from its state line — greedy= and layer= hints beside it; its tools read and push, none
-// chooses.  12/29 06:46-06:48 1cf627c0 wrote in the lobby a script of the shanten rule of main's old
+// decision from its state line — greedy= and layer= hints beside it — its answer a line of its text
+// the kernel takes as it streams (claudeweb fddsTextScan) and puts on the answers branch
+// (fddsSazAnswerPush); its tools read, none chooses or pushes.  12/29 the person: 输入一堆action, 输出
+// action … 有工具调用需要使用吗.  12/29 06:46-06:48 1cf627c0 wrote in the lobby a script of the shanten rule of main's old
 // layers/1/infer and ran it once for the hand: its 8 answers, 2-3 s after their commits, were the
 // script's, a greedy moved from linux1 into the sandbox — the person, 12/21: 本地只是作为.format(arg).
-var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; greedy= and layer= are hints beside it; your tools read and push, no script of yours chooses\n"
+var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; greedy= and layer= are hints beside it; the answer is a line of your text, einsteinos fdds answer <sha> <choice>, taken by the kernel as you write it and put on {answer_branch} by it; no script of yours chooses or pushes\n"
 
 // FddsSazBranchesNotYours is the line of the priming message on where the conversation writes: its
 // -choice to the answers branch and nothing else, the capture's branch PC1's alone.  12/22 18:24-19:23
 // the layer's conversation committed its layers/1/infer and a decoder binary to main, seven commits
 // (ad68b3c..770e005), and 12/29 every conversation of the pool read them there as the way to play.
-var FddsSazBranchesNotYours = "branches: push your -choice to {answer_branch} and nothing else; {saz_branch} and the other branches are the capture's — nothing of yours goes there\n"
+var FddsSazBranchesNotYours = "branches: you push nothing — your answers are lines of your text; {saz_branch} and the other branches are the capture's — nothing of yours goes there\n"
 
 // FddsSazPhases is the line of the priming message on the lobby and the hand — the hand read in one
 // round (LiveStream.Stream): 12/28 a message per commit, each a request, the proxy refused the second
@@ -53,7 +55,7 @@ var FddsSazBranchesNotYours = "branches: push your -choice to {answer_branch} an
 // sandbox's limit) on watch loops with sleep, left running with setsid, which died and were written
 // again; then waited 2h30 for a hand that was not played and were ended by the idle limit
 var FddsSazPhases = "lobby: this first message comes in the lobby, no decision waiting — the capture's branch is live now: filter from it your dataflow (the game's socket among its segments) and make and try your tools on it and on the sample, then the round ends; nothing left running in the background, no loop, no sleep\n" +
-	"hand: the message naming a commit begins the hand — in that one round read the newest commit again and again with the tools made and answer each decision as it comes, each call returning at once — no sleep, no timeout, nothing in the background — until the hand's settlement is in its segments, then the round ends; a message naming a commit after a round ended: read on from it the same way\n"
+	"hand: the message naming a commit begins the hand — in that one round each tool call is one read of the newest commit's state line, returning at once; a decision pending: its answer line written in your text before the next read — no sleep, no timeout, no loop, nothing in the background — until the hand's settlement is in its segments, then the round ends; a message naming a commit after a round ended: read on from it the same way\n"
 
 // FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
 var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +

@@ -417,12 +417,12 @@ func TestFddsSazStartPoolMakesTheStreamOfTheConfig(t *testing.T) {
 	prime := p.format(p.Prime, nil)
 	for _, want := range []string{"sample=/mnt/user-data/uploads/1215_majiang.saz n=3 deadline=10s",
 		"repo=https://github.com/gong-sisi2131/dds_einsteinOS.git branch=main answer_branch=answers", "decoder=https://raw.githubusercontent.com/",
-		"reads the newest commit's state line with the decoder"} {
+		"the newest commit's state line, by the decoder", "the answer is a line of your text, einsteinos fdds answer <sha> <choice>, taken by the kernel as you write it and put on answers"} {
 		if !strings.Contains(prime, want) {
 			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
 		}
 	}
-	if !strings.Contains(prime, "branches: push your -choice to answers and nothing else; main and the other branches are the capture's") {
+	if !strings.Contains(prime, "branches: you push nothing — your answers are lines of your text; main and the other branches are the capture's") {
 		t.Fatalf("where it writes not told:\n%s", prime)
 	}
 	if strings.Contains(prime, "{") {

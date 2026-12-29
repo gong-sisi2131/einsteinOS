@@ -458,7 +458,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	if strings.Contains(prime, "{") {
 		t.Fatalf("a field left:\n%s", prime)
 	}
-	if !strings.Contains(prime, "lobby: this first message comes in the lobby") || !strings.Contains(prime, "hand: the message naming a commit begins the hand — in that one round read the newest commit again and again") {
+	if !strings.Contains(prime, "lobby: this first message comes in the lobby") || !strings.Contains(prime, "hand: the message naming a commit begins the hand — in that one round each tool call is one read of the newest commit's state line") {
 		t.Fatalf("the lobby and the hand not told:\n%s", prime)
 	}
 	if !strings.Contains(prime, "decision: each one yours — read its state line and choose") || strings.Contains(prime, "pushes a first -choice at once") {
