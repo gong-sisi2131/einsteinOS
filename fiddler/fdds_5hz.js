@@ -24,6 +24,12 @@
     static var fddsSaved: System.Collections.Hashtable = new System.Collections.Hashtable();  // id -> what it was when saved
     static var fddsTimer: System.Timers.Timer = null;
     static var fddsErrors: int = 0;
+    // a game socket that closed is said once in fdds.log, and none open for 30 s after it is warned of:
+    // 12/29 12:09:47 PC1's network came back, socket 1007 closed and the hand went on on a host the
+    // filter did not keep; nothing in fdds.log said so, the session had to be exported to see it
+    static var fddsClosedNoted: System.Collections.Hashtable = new System.Collections.Hashtable();
+    static var fddsAllClosedTicks: long = 0;
+    static var fddsNoneOpenWarned: Boolean = false;
     // only what is sealed: the game's WebSocket (dif2009.jiaxiangxm.com in 1215_majiang.saz: 11.6 kB of
     // frames for the whole hand, of the 6.8 MB the capture holds — the rest is the hall's pages and assets)
     // and the game reconnects to its other domain: 12/29 12:09:47 PC1's network came back, socket 1007 on
@@ -80,6 +86,33 @@
         return m;
     }
 
+    // FddsWatchClose: each game socket noted that is now done is said once ("closed"); when none is
+    // open for 30 s after one closed, that is said once too, until one is open again.
+    static function FddsWatchClose(all: Session[]) {
+        var open: int = 0;
+        for (var i: int = 0; i < all.Length; i++) {
+            var s: Session = all[i];
+            if (!FddsKept(s)) continue;
+            var m: String = FddsMark(s);
+            if (s.Timers.ServerDoneResponse.Ticks > 0 || m.IndexOf("|closed") >= 0) {   // set when the tunnel ends (1007: 12:09:47), not at the handshake
+                if (fddsClosedNoted[s.id] == null) {
+                    fddsClosedNoted[s.id] = true;
+                    FddsLog("fdds: game socket " + s.id + " " + s.hostname + " closed");
+                }
+            } else {
+                open++;
+            }
+        }
+        if (open > 0) { fddsAllClosedTicks = 0; fddsNoneOpenWarned = false; return; }
+        if (fddsClosedNoted.Count == 0) return;
+        var now: long = DateTime.Now.Ticks;
+        if (fddsAllClosedTicks == 0) { fddsAllClosedTicks = now; return; }
+        if (!fddsNoneOpenWarned && now - fddsAllClosedTicks >= 30 * TimeSpan.TicksPerSecond) {
+            fddsNoneOpenWarned = true;
+            FddsLog("fdds: no game socket open for 30 s since one closed: a reconnect not sealed? its host not kept by fddsKeep, or not through Fiddler");
+        }
+    }
+
     static function FddsTick(sender: Object, e: System.Timers.ElapsedEventArgs) {
         try {
             // the game's sockets noted as their handshake came (FddsNote), not the session list: GetAllSessions()
@@ -93,6 +126,7 @@
             } finally {
                 System.Threading.Monitor.Exit(fddsLive);
             }
+            try { FddsWatchClose(all); } catch (wx) { if (fddsErrors++ < 20) FddsLog("fdds: watching the sockets failed: " + wx); }   // the sealing goes on
             var pick = new System.Collections.ArrayList();
             var marks = new System.Collections.ArrayList();
             for (var i: int = 0; i < all.Length; i++) {
