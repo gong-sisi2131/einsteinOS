@@ -374,3 +374,43 @@ func TestALiveStreamsReaderEndedHandsTheNewestToAWaitingOne(t *testing.T) {
 		t.Fatalf("a pointer with none at work: %+v", g)
 	}
 }
+
+// A conversation whose round was not the reading one asks while the reader still reads — 12/29
+// 06:49:08 5486f30a's priming round ended in the hand 1cf627c0 was reading, and the reading was let
+// go, its newest pointer dropped: the reader is known by its conversation's context, the asker waits;
+// when the reader asks, even with another still priming, it goes on from the newest.
+func TestALiveStreamsOtherRoundEndingLeavesTheReaderReading(t *testing.T) {
+	oldNow := liveNow
+	defer func() { liveNow = oldNow }()
+	now := time.Unix(1000, 0)
+	liveNow = func() time.Time { return now }
+	s := &LiveStream{Name: "bus", Role: "live_test_stream3", N: 3, Deadline: 10 * time.Second, Stream: true,
+		Message: "round={round} ptr={pointer} prev={prev}"}
+	s.live = 3 // 1 waiting, 2 still priming
+	c1, cancel1 := context.WithCancel(context.Background())
+	c2, cancel2 := context.WithCancel(context.Background())
+	defer cancel1()
+	defer cancel2()
+	out := make(chan string, 4)
+	go func() { m, _ := s.NextCtx(c1); out <- "1:" + m }()
+	time.Sleep(20 * time.Millisecond)
+	s.Dispatch("p1") // to 1, whose round reads
+	if g := <-out; g != "1:round=1 ptr=p1 prev=" {
+		t.Fatalf("the first: %s", g)
+	}
+	s.Dispatch("p2")
+	go func() { m, _ := s.NextCtx(c2); out <- "2:" + m }() // 2's priming round ends
+	time.Sleep(30 * time.Millisecond)
+	select {
+	case g := <-out:
+		t.Fatalf("the reading taken from the reader: %s", g)
+	default:
+	}
+	if st := s.Stat(); !strings.Contains(st, "reading: true") || !strings.Contains(st, "0 pointers dropped") {
+		t.Fatalf("stat: %s", st)
+	}
+	go func() { m, _ := s.NextCtx(c1); out <- "1:" + m }() // the reader's round ends, the third still priming
+	if g := <-out; g != "1:round=2 ptr=p2 prev=p1" {
+		t.Fatalf("the reader going on: %s", g)
+	}
+}

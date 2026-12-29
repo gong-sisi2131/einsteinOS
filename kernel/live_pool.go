@@ -42,16 +42,17 @@ type LiveStream struct {
 	mu      sync.Mutex
 	live    int // conversations started and not ended
 	forks   int
-	last    string        // the newest pointer dispatched
-	prev    string        // the one before it
-	pending *livePointer  // the newest pointer no conversation was waiting for: KEEP_LAST(1)
-	waiters []*liveWaiter // the conversations whose round is over, longest waiting first
-	stopped bool          // Stop was called: no message is sent, no conversation started
-	asked   int           // conversations that asked for a message: the next waiter\'s id
-	sent    int           // messages sent
-	dropped int           // pointers no one was sent: an older one while a newer came, or past its deadline
-	reading bool          // Stream: a conversation's round reads the stream since a pointer was sent to it
-	read    int           // Stream: pointers that came while a conversation's round was reading them
+	last    string          // the newest pointer dispatched
+	prev    string          // the one before it
+	pending *livePointer    // the newest pointer no conversation was waiting for: KEEP_LAST(1)
+	waiters []*liveWaiter   // the conversations whose round is over, longest waiting first
+	stopped bool            // Stop was called: no message is sent, no conversation started
+	asked   int             // conversations that asked for a message: the next waiter\'s id
+	sent    int             // messages sent
+	dropped int             // pointers no one was sent: an older one while a newer came, or past its deadline
+	reading bool            // Stream: a conversation's round reads the stream since a pointer was sent to it
+	reader  context.Context // Stream: that conversation's context, which it asks with when its round is over
+	read    int             // Stream: pointers that came while a conversation's round was reading them
 }
 
 type livePointer struct {
@@ -62,8 +63,9 @@ type livePointer struct {
 // liveWaiter is a conversation whose round is over, in the line for its next message; id numbers it
 // in the log, from 1, as the stream saw it ask
 type liveWaiter struct {
-	id int
-	ch chan liveMsg
+	id  int
+	ch  chan liveMsg
+	ctx context.Context // its conversation's: the same for every round of it (claudeweb's completionLoop)
 }
 
 type liveMsg struct {
@@ -202,7 +204,7 @@ func (s *LiveStream) gone() {
 	w := s.waiters[0]
 	s.waiters = s.waiters[1:]
 	w.ch <- liveMsg{text: s.message(p), ok: true}
-	s.reading = true
+	s.reading, s.reader = true, w.ctx
 	log.Printf("[live %s] pointer %s (prev %s) -> waiter #%d, round %d: reads on after the reader ended", s.Name, short7(p.id), short7(p.prev), w.id, s.sent)
 }
 
@@ -253,7 +255,7 @@ func (s *LiveStream) Dispatch(pointer string) {
 		w := s.waiters[0]
 		s.waiters = s.waiters[1:]
 		w.ch <- liveMsg{text: s.message(p), ok: true}
-		s.reading = s.Stream
+		s.reading, s.reader = s.Stream, w.ctx
 		log.Printf("[live %s] pointer %s (prev %s) -> waiter #%d, round %d; %d still waiting", s.Name, short7(pointer), short7(p.prev), w.id, s.sent, len(s.waiters))
 		return
 	}
@@ -318,16 +320,20 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 	}
 	s.asked++
 	id := s.asked
-	if s.reading { // the round that read the stream is over: whoever goes on is sent the newest
-		s.reading = false
-		log.Printf("[live %s] the reading round ended (%d pointers read in it); waiter #%d asks", s.Name, s.read, id)
+	if s.reading {
+		if ctx == s.reader { // the reader asks: the round that read the stream is over
+			s.reading = false
+			log.Printf("[live %s] the reading round ended (%d pointers read in it); waiter #%d asks", s.Name, s.read, id)
+		} else { // another conversation's round ended — a priming one, say: the reader reads on
+			log.Printf("[live %s] waiter #%d asks while another conversation's round reads the stream: it waits", s.Name, id)
+		}
 	}
-	if p := s.pending; p != nil {
+	if p := s.pending; p != nil && !s.reading {
 		s.pending = nil
 		age := liveNow().Sub(p.at)
 		if s.Deadline <= 0 || age <= s.Deadline {
 			msg := s.message(p)
-			s.reading = s.Stream
+			s.reading, s.reader = s.Stream, ctx
 			log.Printf("[live %s] waiter #%d takes the pointer %s kept for it (%.1fs old), round %d", s.Name, id, short7(p.id), age.Seconds(), s.sent)
 			s.mu.Unlock()
 			return msg, true
@@ -335,7 +341,7 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 		s.dropped++
 		log.Printf("[live %s] pointer %s dropped: %.1fs old when waiter #%d asked, past %s (%d dropped)", s.Name, short7(p.id), age.Seconds(), id, s.Deadline, s.dropped)
 	}
-	w := &liveWaiter{id: id, ch: make(chan liveMsg, 1)}
+	w := &liveWaiter{id: id, ch: make(chan liveMsg, 1), ctx: ctx}
 	s.waiters = append(s.waiters, w)
 	log.Printf("[live %s] waiter #%d waits for the next pointer (%d waiting)", s.Name, id, len(s.waiters))
 	s.mu.Unlock()
