@@ -27,9 +27,17 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] [-choice <a tile|pong|pass>] REPOSITORY\n" +
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
-	"build: from the sample, in this sandbox, your tools and your templates for a decision — a command that pushes a first -choice at once, a command that reads the newest commit with the decoder and pushes a better one; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
+	"build: from the sample, in this sandbox, your tools for a decision — a command that reads the newest commit's state line with the decoder, a command that pushes the -choice you chose; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
+	FddsSazDecisionYours +
 	FddsSazPhases +
 	FddsLayerHints
+
+// FddsSazDecisionYours is the line of the priming message on who decides: the conversation, each
+// decision from its state line — greedy= and layer= hints beside it; its tools read and push, none
+// chooses.  12/29 06:46-06:48 1cf627c0 wrote in the lobby a script of the shanten rule of main's old
+// layers/1/infer and ran it once for the hand: its 8 answers, 2-3 s after their commits, were the
+// script's, a greedy moved from linux1 into the sandbox — the person, 12/21: 本地只是作为.format(arg).
+var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; greedy= and layer= are hints beside it; your tools read and push, no script of yours chooses\n"
 
 // FddsSazPhases is the line of the priming message on the lobby and the hand — the hand read in one
 // round (LiveStream.Stream): 12/28 a message per commit, each a request, the proxy refused the second
