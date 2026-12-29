@@ -313,8 +313,8 @@ func TestALiveStreamReadInARoundSendsNoMessagePerPointer(t *testing.T) {
 	if st := s.Stat(); !strings.Contains(st, "1 messages sent, 0 pointers dropped, 3 read in a round (reading: true, 1 at work)") {
 		t.Fatalf("stat: %s", st)
 	}
-	ask(1) // its round ended (its tool calls' limit, say): it goes on from the newest
-	if g := recv(); g.who != 1 || g.msg != "round=2 ptr=p4 prev=p3" {
+	ask(1) // its round ended (its tool calls' limit, say): the newest goes to one waiting, 2, which reads on
+	if g := recv(); g.who != 2 || g.msg != "round=2 ptr=p4 prev=p3" {
 		t.Fatalf("going on: %+v", g)
 	}
 	s.Dispatch("p5")
@@ -378,7 +378,7 @@ func TestALiveStreamsReaderEndedHandsTheNewestToAWaitingOne(t *testing.T) {
 // A conversation whose round was not the reading one asks while the reader still reads — 12/29
 // 06:49:08 5486f30a's priming round ended in the hand 1cf627c0 was reading, and the reading was let
 // go, its newest pointer dropped: the reader is known by its conversation's context, the asker waits;
-// when the reader asks, even with another still priming, it goes on from the newest.
+// when the reader's round ends, the newest goes to the one waiting.
 func TestALiveStreamsOtherRoundEndingLeavesTheReaderReading(t *testing.T) {
 	oldNow := liveNow
 	defer func() { liveNow = oldNow }()
@@ -410,7 +410,53 @@ func TestALiveStreamsOtherRoundEndingLeavesTheReaderReading(t *testing.T) {
 		t.Fatalf("stat: %s", st)
 	}
 	go func() { m, _ := s.NextCtx(c1); out <- "1:" + m }() // the reader's round ends, the third still priming
-	if g := <-out; g != "1:round=2 ptr=p2 prev=p1" {
-		t.Fatalf("the reader going on: %s", g)
+	if g := <-out; g != "2:round=2 ptr=p2 prev=p1" {
+		t.Fatalf("the one waiting reading on: %s", g)
+	}
+}
+
+// The reading round ends and another conversation waits: the newest pointer goes to that one, and
+// the one whose round ended waits — not sent again at once (12/29 09:46:43 the proxy refused
+// 5d679c17's round 3 s after its last, and the rest of the hand was read by no one); with none other
+// waiting it reads on itself.
+func TestALiveStreamsEndedReaderLetsAnotherReadOn(t *testing.T) {
+	oldNow := liveNow
+	defer func() { liveNow = oldNow }()
+	now := time.Unix(1000, 0)
+	liveNow = func() time.Time { return now }
+	s := &LiveStream{Name: "bus", Role: "live_test_stream4", N: 2, Deadline: 10 * time.Second, Stream: true,
+		Message: "round={round} ptr={pointer} prev={prev}"}
+	s.live = 2
+	a, cancelA := context.WithCancel(context.Background())
+	b, cancelB := context.WithCancel(context.Background())
+	defer cancelA()
+	defer cancelB()
+	out := make(chan string, 4)
+	go func() { m, _ := s.NextCtx(a); out <- "a:" + m }()
+	time.Sleep(20 * time.Millisecond)
+	go func() { m, _ := s.NextCtx(b); out <- "b:" + m }()
+	time.Sleep(20 * time.Millisecond)
+	s.Dispatch("p1")
+	if g := <-out; g != "a:round=1 ptr=p1 prev=" {
+		t.Fatalf("the first: %s", g)
+	}
+	s.Dispatch("p2")
+	go func() { m, _ := s.NextCtx(a); out <- "a:" + m }() // a's round ends
+	if g := <-out; g != "b:round=2 ptr=p2 prev=p1" {
+		t.Fatalf("not another reading on: %s", g)
+	}
+	s.Dispatch("p3")
+	go func() { m, _ := s.NextCtx(b); out <- "b:" + m }() // b's round ends, a waits: a reads on
+	if g := <-out; g != "a:round=3 ptr=p3 prev=p2" {
+		t.Fatalf("the waiting one: %s", g)
+	}
+	s.Dispatch("p4")
+	cancelB() // b gives up its place; a's round ends with none other waiting: a reads on itself
+	if g := <-out; g != "b:" {
+		t.Fatalf("b giving up: %s", g)
+	}
+	go func() { m, _ := s.NextCtx(a); out <- "a:" + m }()
+	if g := <-out; g != "a:round=4 ptr=p4 prev=p3" {
+		t.Fatalf("alone, it reads on: %s", g)
 	}
 }

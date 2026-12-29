@@ -324,6 +324,23 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 		if ctx == s.reader { // the reader asks: the round that read the stream is over
 			s.reading = false
 			log.Printf("[live %s] the reading round ended (%d pointers read in it); waiter #%d asks", s.Name, s.read, id)
+			// another conversation waiting reads on, not this one again at once: a conversation's
+			// round right after its last is what the proxy refuses — 12/29 09:46:43 5d679c17, 3 s after
+			// its round ended in the hand, 429 and 2 minutes, the rest of the hand read by no one; five
+			// times so far, never a conversation's first round
+			if p := s.pending; p != nil && len(s.waiters) > 0 {
+				s.pending = nil
+				if age := liveNow().Sub(p.at); s.Deadline <= 0 || age <= s.Deadline {
+					w := s.waiters[0]
+					s.waiters = s.waiters[1:]
+					w.ch <- liveMsg{text: s.message(p), ok: true}
+					s.reading, s.reader = true, w.ctx
+					log.Printf("[live %s] pointer %s (prev %s) -> waiter #%d, round %d: another reads on, #%d waits", s.Name, short7(p.id), short7(p.prev), w.id, s.sent, id)
+				} else {
+					s.dropped++
+					log.Printf("[live %s] pointer %s dropped: %.1fs old when the reading round ended, past %s (%d dropped)", s.Name, short7(p.id), age.Seconds(), s.Deadline, s.dropped)
+				}
+			}
 		} else { // another conversation's round ended — a priming one, say: the reader reads on
 			log.Printf("[live %s] waiter #%d asks while another conversation's round reads the stream: it waits", s.Name, id)
 		}
