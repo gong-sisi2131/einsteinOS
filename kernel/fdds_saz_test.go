@@ -550,3 +550,53 @@ func TestFddsSazLogsTheCommitsReadAndItsStatus(t *testing.T) {
 		t.Fatalf("the longest read not reset by the status line")
 	}
 }
+
+// The answers the live conversation pushes from its sandbox are taken from the answers branch: the
+// ones there at the start seen and not counted, each new "<sha> <choice>" for a commit this machine
+// read taken in time or late against its read — 12/29 06:46-06:48 8 answers were pushed for the
+// hand and the status said 0 in time, 30 with none.
+func TestFddsSazTakesTheAnswersPushedToItsBranch(t *testing.T) {
+	oldRepo, oldNow, oldDir := FddsSazRepo, fddsSazNow, FddsLayersDir
+	defer func() {
+		FddsSazRepo, fddsSazNow, FddsLayersDir = oldRepo, oldNow, oldDir
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+		fddsSazAnswers.tip, fddsSazAnswers.seeded, fddsSazAnswers.fetching, fddsSazAnswers.seen = "", false, false, nil
+	}()
+	tmp := t.TempDir()
+	git := func(dir string, a ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	exec.Command("git", "init", "-q", "--bare", tmp+"/o.git").Run()
+	exec.Command("git", "clone", "-q", tmp+"/o.git", tmp+"/w").Run()
+	answer := func(msg string) string {
+		git(tmp+"/w", "commit", "-q", "--allow-empty", "-m", msg)
+		git(tmp+"/w", "push", "-q", "origin", "HEAD:refs/heads/answers")
+		return git(tmp+"/w", "rev-parse", "HEAD")
+	}
+	FddsSazRepo, FddsLayersDir = tmp+"/o.git", tmp+"/layers"
+	old := answer("1111111111111111111111111111111111111111 W") // there before the start
+	if n, err := fddsSazAnswersFetch(old, ""); err != nil || n != 0 {
+		t.Fatalf("seeding: %d taken, %v", n, err)
+	}
+	now := time.Unix(3000, 0)
+	fddsSazNow = func() time.Time { return now }
+	h1, h2 := "aaaaaaa000000000000000000000000000000001", "bbbbbbb000000000000000000000000000000002"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{h1: now.Add(-3 * time.Second), h2: now.Add(-25 * time.Second)},
+		order: []string{h2, h1}, answers: map[string]*fddsSazAnswer{}}
+	answer(h1 + " 7m")
+	tip := answer(h2 + " pass")
+	n, err := fddsSazAnswersFetch(tip, "")
+	if err != nil || n != 1 {
+		t.Fatalf("%d taken, %v", n, err)
+	}
+	if fddsSaz.inTime != 1 || fddsSaz.late != 1 || fddsSaz.answers[h1] == nil || fddsSaz.answers[h1].choice != "7m" {
+		t.Fatalf("in time %d, late %d, answers %v", fddsSaz.inTime, fddsSaz.late, fddsSaz.answers)
+	}
+	if n, _ := fddsSazAnswersFetch(tip, ""); n != 0 || fddsSaz.inTime != 1 {
+		t.Fatalf("taken again: %d, in time %d", n, fddsSaz.inTime)
+	}
+}

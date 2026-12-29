@@ -187,7 +187,7 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 	if FddsSazKey != "" {
 		ssh += " -i " + FddsSazKey + " -o IdentitiesOnly=yes"
 	}
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", FddsSazRepo, "refs/heads/"+FddsSazBranch, "refs/heads/"+FddsSazHandRef)
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", FddsSazRepo, "refs/heads/"+FddsSazBranch, "refs/heads/"+FddsSazHandRef, "refs/heads/"+FddsSazAnswerBranch)
 	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+ssh, "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
 	if err != nil {
@@ -203,6 +203,7 @@ func fddsSazLsRemote(ctx context.Context) (string, error) {
 		}
 	}
 	fddsSazMain(refs["refs/heads/"+FddsSazBranch]) // the stream is up when the branch moves, hand or none
+	fddsSazAnswersTip(refs["refs/heads/"+FddsSazAnswerBranch], ssh)
 	// the hand's ref alone: it moves only with a commit carrying the hand, so the lobby's heartbeats
 	// start and keep no conversation (12/18 08:10-08:36); with no hand dealt yet there is none, and
 	// nothing is read — main is no stand-in: 08:41:42 the hand ref not made yet, main's lobby commits
@@ -358,6 +359,108 @@ func (s *fddsSazState) run(prompt string, n int) {
 	s.mu.Lock()
 	s.live, s.livePid = false, 0
 	s.mu.Unlock()
+}
+
+// fddsSazAnswers: the answers branch as this machine last read it, and the answer commits taken.
+var fddsSazAnswers struct {
+	mu       sync.Mutex
+	tip      string          // the branch's newest commit, as the last ls-remote said it
+	seeded   bool            // the answers there before this machine's start, taken as seen, not counted
+	fetching bool            // a fetch of the branch runs
+	seen     map[string]bool // answer commits taken
+}
+
+// fddsSazAnswersDir is where the answers branch is fetched to: beside the layers, or in the temp dir.
+func fddsSazAnswersDir() string {
+	if FddsLayersDir != "" {
+		return FddsLayersDir + ".answers"
+	}
+	return filepath.Join(os.TempDir(), "fdds_answers")
+}
+
+// fddsSazAnswersTip, at each read: the answers branch moved — fetched in the background, and each new
+// answer commit ("<sha> <choice>", as the decoder's -choice writes it) taken for its commit, against
+// the deadline from this machine's read of it.  The live conversation runs in its sandbox and pushes
+// there; the kernel took an answer only from `einsteinos fdds answer` on this machine (spawn.go): 12/29
+// 06:46-06:48 1cf627c0 pushed 8 answers for the hand's 30 commits, and the status said 0 in time and
+// 30 with none.
+func fddsSazAnswersTip(tip, ssh string) {
+	a := &fddsSazAnswers
+	a.mu.Lock()
+	if tip == "" || tip == a.tip || a.fetching {
+		a.mu.Unlock()
+		return
+	}
+	a.fetching = true
+	a.mu.Unlock()
+	go func() {
+		taken, err := fddsSazAnswersFetch(tip, ssh)
+		a.mu.Lock()
+		a.fetching = false
+		if err == nil {
+			a.tip = tip
+		}
+		a.mu.Unlock()
+		if err != nil {
+			log.Printf("[fdds_saz] the answers branch at %s: %v", short7(tip), fddsTail(err.Error(), 160))
+		} else if taken > 0 {
+			log.Printf("[fdds_saz] the answers branch at %s: %d answer(s) taken", short7(tip), taken)
+		}
+	}()
+}
+
+// fddsSazAnswersFetch fetches the answers branch's newest commits and takes each not taken before;
+// on the first fetch the ones there are seen, none taken (this machine read none of their commits).
+func fddsSazAnswersFetch(tip, ssh string) (int, error) {
+	dir := fddsSazAnswersDir()
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return 0, err
+		}
+		if out, err := exec.Command("git", "init", "-q", "--bare", dir).CombinedOutput(); err != nil {
+			return 0, fmt.Errorf("git init: %v %s", err, out)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f := exec.CommandContext(ctx, "git", "-C", dir, "fetch", "-q", "--depth", "60", FddsSazRepo, "+refs/heads/"+FddsSazAnswerBranch+":refs/heads/answers")
+	f.Env = append(os.Environ(), "GIT_SSH_COMMAND="+ssh, "GIT_TERMINAL_PROMPT=0")
+	if out, err := f.CombinedOutput(); err != nil {
+		return 0, fmt.Errorf("fetch: %v %s", err, strings.TrimSpace(string(out)))
+	}
+	out, err := exec.Command("git", "-C", dir, "log", "--format=%H %s", "-60", "refs/heads/answers").Output()
+	if err != nil {
+		return 0, fmt.Errorf("log: %v", err)
+	}
+	a := &fddsSazAnswers
+	a.mu.Lock()
+	if a.seen == nil {
+		a.seen = map[string]bool{}
+	}
+	seeding := !a.seeded
+	a.seeded = true
+	var fresh [][2]string
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- { // oldest first
+		f := strings.Fields(lines[i])
+		if len(f) < 3 || a.seen[f[0]] {
+			continue
+		}
+		a.seen[f[0]] = true
+		if !seeding && FddsSazCommitArg(f[1]) {
+			fresh = append(fresh, [2]string{f[1], f[2]})
+		}
+	}
+	a.mu.Unlock()
+	taken := 0
+	for _, x := range fresh {
+		if err := fddsSazAnswerSha(x[0], x[1]); err != nil {
+			log.Printf("[fdds_saz] an answer on %s not taken: %v", FddsSazAnswerBranch, err)
+			continue
+		}
+		taken++
+	}
+	return taken, nil
 }
 
 // fddsSazAnswerSha takes an answer for a commit (its sha or a prefix of 7 or more); one past its
