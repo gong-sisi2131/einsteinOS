@@ -60,6 +60,7 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 	"machine: this one, its toolchain {toolchain}; write the layer in {layer_dir}, the layers before it in {layers_dir} ({prev_dir} the newest)\n" +
 	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} the layers; decoder={decoder}\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, {answered} of its commits answered on {answer_branch} (the remote decisions); its actions are failed when it was lost (its settlement is in its segments)\n" +
+	"played: {played}\n" +
 	"lean: the last hand's actions as Lean, {layer_dir}/<Module>.lean — not proved, no Axle\n" +
 	"decoder here: {decoder_here} — the decoder above, on this machine, its sha256 checked\n" +
 	"kept: when this conversation ends the kernel keeps the layer when {layer_dir} holds a .lean file\n"
@@ -338,6 +339,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	}
 	// what was answered and what was played at each decision, the server's taking of it whatever was
 	// clicked: logged, counted — the person, 12/29: 点错了就应该反馈给kernel
+	var handOuts []fddsOutcome
 	if outs, err := fddsLayerOutcomesFn(records, head); err != nil {
 		log.Printf("[fdds_layers] the hand %s..%s: answered against played not read: %v", dash7(upto), short7(head), err)
 	} else {
@@ -362,6 +364,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		l.unplayed += none
 		l.lastOutcomes = outs
 		l.mu.Unlock()
+		handOuts = outs
 	}
 	// layer 1 is the base, from the records as they are; a layer after it is made from what the remote
 	// decisions of the last hand were — none on the answers branch for its commits, nothing new to
@@ -399,7 +402,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		"layer_dir": layerDir, "layers_dir": FddsLayersDir, "prev_dir": fddsLayerPrevDir(n),
 		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
-		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(), "answered": strconv.Itoa(answered),
+		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(), "answered": strconv.Itoa(answered), "played": fddsOutcomesText(handOuts),
 		"decoder_here": fddsLayerDecoderHere(),
 	})
 	// in the shell every prompt of the kernel's is put in (bagu.go: the person's own words, the
@@ -749,6 +752,7 @@ func fddsLayerPush(dir, msg string) error {
 // hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
 var FddsLayerHints = "hints: greedy= the decoder's tile; layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layer_branch}, - until pushed; neither waited for\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
+	"played: {played}\n" +
 	"layers: {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
 
 // a line of {layers}: %[1]d the layer, %[2]s %[3]s the hand it was made from, %[4]s where it is
@@ -822,7 +826,32 @@ func fddsLayerFields() map[string]string {
 		layers = fddsLayersList()
 	}
 	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch, "layers": layers,
-		"hand_ref": FddsSazHandRef, "answer_branch": FddsSazAnswerBranch, "last_from": dash7(from), "last_to": dash7(to)}
+		"hand_ref": FddsSazHandRef, "answer_branch": FddsSazAnswerBranch, "last_from": dash7(from), "last_to": dash7(to),
+		"played": fddsOutcomesText(fddsLayerLastOutcomes())}
+}
+
+// fddsLayerLastOutcomes: the last hand over's answered decisions and what was played at each.
+func fddsLayerLastOutcomes() []fddsOutcome {
+	l := &fddsLayers
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]fddsOutcome(nil), l.lastOutcomes...)
+}
+
+// fddsOutcomesText is the outcomes as a game's trajectory writes its steps — [["<deal>.<seq>
+// <kind>","answered","played"],…] — the data put in by .format, not words about it: the person, 12/29,
+// .format 的绝不是文字prompt, 而是我刚刚给你那种编码格式 (the uno trajectories' [state, action, …]).
+func fddsOutcomesText(outs []fddsOutcome) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, o := range outs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, "[%q,%q,%q]", o.Key, o.Answered, o.Played)
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 // dash7: a commit's 7 characters, "-" for none.
