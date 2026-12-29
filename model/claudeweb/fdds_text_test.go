@@ -119,3 +119,19 @@ func TestATextBlocksEndEndsItsAnswerLine(t *testing.T) {
 		t.Fatalf("a block's end with nothing new took %d", n)
 	}
 }
+
+// The live conversation's requests go with no thinking — each of its steps is due within a commit's
+// deadline (12/29 3e989014: 22 s a step with thinking); another role's as they came.
+func TestTheLiveConversationsRequestsGoWithNoThinking(t *testing.T) {
+	convRoles.Store("c-live-t", kernel.RoleFddsLive)
+	convRoles.Store("c-layer-t", "fdds_layer")
+	defer convRoles.Delete("c-live-t")
+	defer convRoles.Delete("c-layer-t")
+	live := &CompletionRequest{ThinkingMode: webThinkingMode}
+	thinkingFor("c-live-t", live)
+	other := &CompletionRequest{ThinkingMode: webThinkingMode}
+	thinkingFor("c-layer-t", other)
+	if live.ThinkingMode != "off" || other.ThinkingMode != webThinkingMode {
+		t.Fatalf("live %q, layer %q", live.ThinkingMode, other.ThinkingMode)
+	}
+}

@@ -49,6 +49,13 @@ var FddsSazDecisionYours = "decision: each one yours — read its state line and
 // (ad68b3c..770e005), and 12/29 every conversation of the pool read them there as the way to play.
 var FddsSazBranchesNotYours = "branches: you push nothing — your answers are lines of your text; {saz_branch} and the other branches are the capture's — nothing of yours goes there\n"
 
+// RoleThinkingOff: the roles whose requests go with no thinking (thinking_mode "off"): the live
+// conversation, each step of which — a read, a decision, the next read — is due within its commit's
+// deadline.  12/29 09:57:15-09:58:43 3e989014's reading round, with thinking: 4 tool calls in 88.5 s,
+// 22 s a step for 2-3 s of reads, its answers 13.8 s and 36 s from their commits; the person, 12/29:
+// 如果不加--thinking呢？
+func RoleThinkingOff(role string) bool { return role == RoleFddsLive }
+
 // FddsSazPhases is the line of the priming message on the lobby and the hand — the hand read in one
 // round (LiveStream.Stream): 12/28 a message per commit, each a request, the proxy refused the second
 // within 2 s; 12/21 the person: 不是每个对话一个决策，而是流线跑监测 — and 12/22 18:24-18:44 on

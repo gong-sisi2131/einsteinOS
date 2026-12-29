@@ -61,6 +61,14 @@ func NewClient(cfg ClientConfig) *Client {
 	}
 }
 
+// thinkingFor sends req with no thinking for a conversation of a role that answers within a deadline
+// (kernel.RoleThinkingOff); any other as it came.
+func thinkingFor(convID string, req *CompletionRequest) {
+	if kernel.RoleThinkingOff(convRole(convID)) {
+		req.ThinkingMode = "off"
+	}
+}
+
 // Completion sends a completion request and returns the raw SSE response body.
 // The caller is responsible for closing the body.
 func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadCloser, error) {
@@ -73,6 +81,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 	if req != nil {
 		effort = req.Effort
 		c.acc.applyModel(convID, req, effort)
+		thinkingFor(convID, req)
 	}
 	base, orgID, cookie := c.account(convID)
 	url := fmt.Sprintf("%s/api/organizations/%s/chat_conversations/%s/completion",
