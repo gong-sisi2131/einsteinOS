@@ -603,3 +603,58 @@ func TestFddsSazTakesTheAnswersPushedToItsBranch(t *testing.T) {
 		t.Fatalf("taken again: %d, in time %d", n, fddsSaz.inTime)
 	}
 }
+
+// An answer the kernel takes (`einsteinos fdds answer`, from the live conversation's text) is put on
+// the answers branch by the decoder's -choice run in a checkout of the very commit answered, on this
+// machine; read back from the branch it is not taken a second time.
+func TestFddsSazPutsTheAnswerItTookOnTheAnswersBranch(t *testing.T) {
+	oldRepo, oldNow, oldDir, oldRun, oldPush := FddsSazRepo, fddsSazNow, FddsLayersDir, fddsSazAnswerRunFn, fddsSazAnswerPushFn
+	defer func() {
+		FddsSazRepo, fddsSazNow, FddsLayersDir, fddsSazAnswerRunFn, fddsSazAnswerPushFn = oldRepo, oldNow, oldDir, oldRun, oldPush
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+		fddsSazAnswers.tip, fddsSazAnswers.seeded, fddsSazAnswers.fetching, fddsSazAnswers.seen, fddsSazAnswers.byKernel = "", false, false, nil, nil
+	}()
+	tmp := t.TempDir()
+	git := func(dir string, a ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	exec.Command("git", "init", "-q", "--bare", tmp+"/o.git").Run()
+	git(tmp+"/o.git", "config", "uploadpack.allowAnySHA1InWant", "true")
+	exec.Command("git", "clone", "-q", tmp+"/o.git", tmp+"/w").Run()
+	os.WriteFile(tmp+"/w/seg000001.saz", []byte("seg"), 0o644)
+	git(tmp+"/w", "add", ".")
+	git(tmp+"/w", "commit", "-q", "-m", "hand")
+	hand := git(tmp+"/w", "rev-parse", "HEAD")
+	git(tmp+"/w", "push", "-q", "origin", "HEAD:refs/heads/main")
+	FddsSazRepo, FddsLayersDir = tmp+"/o.git", tmp+"/layers"
+	now := time.Unix(4000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{hand: now.Add(-2 * time.Second)}, order: []string{hand}, answers: map[string]*fddsSazAnswer{}}
+	var ran string
+	fddsSazAnswerRunFn = func(dir, choice string, env []string) (string, error) {
+		head := git(dir, "rev-parse", "HEAD")
+		ran = head + " " + choice
+		w := tmp + "/w"
+		git(w, "commit", "-q", "--allow-empty", "-m", head+" "+choice) // as -choice puts it
+		git(w, "push", "-q", "origin", "HEAD:refs/heads/answers")
+		return "answered=ok " + choice, nil
+	}
+	var asked []string
+	fddsSazAnswerPushFn = func(sha, choice string) { asked = append(asked, sha+" "+choice) }
+	if out := HandleEinsteinCommand("c-live", "einsteinos fdds answer "+hand[:7]+" 7m"); !strings.Contains(out, `"answer":"7m"`) || len(asked) != 1 {
+		t.Fatalf("taken: %s, put asked %v", out, asked)
+	}
+	fddsSazAnswerPush(hand[:7], "7m") // what fddsSazAnswerPushFn runs in the background, here in the test's own time
+	if ran != hand+" 7m" {
+		t.Fatalf("the decoder ran in a checkout of %q, want %s 7m", ran, hand)
+	}
+	tip := git(tmp+"/o.git", "rev-parse", "refs/heads/answers")
+	fddsSazAnswers.seeded = true
+	if n, err := fddsSazAnswersFetch(tip, ""); err != nil || n != 0 || fddsSaz.inTime != 1 {
+		t.Fatalf("read back: %d taken (%v), in time %d", n, err, fddsSaz.inTime)
+	}
+}

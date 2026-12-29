@@ -368,6 +368,7 @@ var fddsSazAnswers struct {
 	seeded   bool            // the answers there before this machine's start, taken as seen, not counted
 	fetching bool            // a fetch of the branch runs
 	seen     map[string]bool // answer commits taken
+	byKernel map[string]bool // the commits answered by the kernel's own take: read back, not taken twice
 }
 
 // fddsSazAnswersDir is where the answers branch is fetched to: beside the layers, or in the temp dir.
@@ -447,6 +448,9 @@ func fddsSazAnswersFetch(tip, ssh string) (int, error) {
 			continue
 		}
 		a.seen[f[0]] = true
+		if a.byKernel[fddsSazFullSha(f[1])] { // fddsSaz.mu inside fddsSazAnswers.mu, never the other way
+			continue // the kernel's own, put there by fddsSazAnswerPush
+		}
 		if !seeding && FddsSazCommitArg(f[1]) {
 			fresh = append(fresh, [2]string{f[1], f[2]})
 		}
@@ -461,6 +465,102 @@ func fddsSazAnswersFetch(tip, ssh string) (int, error) {
 		taken++
 	}
 	return taken, nil
+}
+
+// fddsSazAnswerPushFn puts an answer the kernel took (`einsteinos fdds answer`, from the live
+// conversation's text) on the answers branch, in the background (a test's own).
+var fddsSazAnswerPushFn = func(sha, choice string) { go fddsSazAnswerPush(sha, choice) }
+
+// fddsSazAnswerPushMu: one push at a time, in the one checkout.
+var fddsSazAnswerPushMu sync.Mutex
+
+// fddsSazAnswerRunFn runs the decoder's -choice in a checkout of the commit, and says what it said.
+var fddsSazAnswerRunFn = func(dir, choice string, env []string) (string, error) {
+	dec := fddsLayerDecoderHere()
+	if dec == "-" {
+		return "", fmt.Errorf("no decoder on this machine")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, dec, "-choice", choice, dir)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// fddsSazAnswerPush puts an answer the kernel took on the answers branch, as the decoder's -choice
+// does, so PC1 reads it as it reads the others: the commit (its sha, depth 1) checked out on this
+// machine and the decoder built here run with -choice in it — the same subject, decision, advice and
+// state lines, the same one answer a decision — pushed with this machine's key.  Taken and not put
+// there, an answer reached no one: 12/18 01:11 a55753b4's written answer was taken and PC1, reading
+// the answers branch, never saw it.
+func fddsSazAnswerPush(sha, choice string) {
+	full := fddsSazFullSha(sha)
+	if full == "" {
+		return
+	}
+	fddsSazAnswers.mu.Lock()
+	if fddsSazAnswers.byKernel == nil {
+		fddsSazAnswers.byKernel = map[string]bool{}
+	}
+	fddsSazAnswers.byKernel[full] = true // read back from the branch, it is not taken twice
+	fddsSazAnswers.mu.Unlock()
+	fddsSazAnswerPushMu.Lock()
+	defer fddsSazAnswerPushMu.Unlock()
+	t0 := time.Now()
+	dir := fddsSazAnswersDir() + ".push"
+	ssh := FddsSazSSHCommand()
+	if FddsSazKey != "" {
+		ssh += " -i " + FddsSazKey + " -o IdentitiesOnly=yes"
+	}
+	env := append(os.Environ(), "GIT_SSH_COMMAND="+ssh, "GIT_TERMINAL_PROMPT=0")
+	git := func(timeout time.Duration, a ...string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, a...)...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %v %s", a[0], err, fddsTail(strings.TrimSpace(string(out)), 160))
+		}
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		os.RemoveAll(dir)
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			err = git(time.Minute, "init", "-q")
+		}
+		if err := git(time.Minute, "remote", "add", "origin", FddsSazRepo); err != nil {
+			log.Printf("[fdds_saz] %s %s: not put on %s: %v", short7(full), choice, FddsSazAnswerBranch, err)
+			return
+		}
+	}
+	if err := git(time.Minute, "fetch", "-q", "--depth", "1", "origin", full); err != nil {
+		log.Printf("[fdds_saz] %s %s: not put on %s: %v", short7(full), choice, FddsSazAnswerBranch, err)
+		return
+	}
+	if err := git(time.Minute, "checkout", "-q", "-f", "--detach", full); err != nil {
+		log.Printf("[fdds_saz] %s %s: not put on %s: %v", short7(full), choice, FddsSazAnswerBranch, err)
+		return
+	}
+	out, err := fddsSazAnswerRunFn(dir, choice, env)
+	if err != nil {
+		log.Printf("[fdds_saz] %s %s: not put on %s: %v %s", short7(full), choice, FddsSazAnswerBranch, err, fddsTail(out, 160))
+		return
+	}
+	log.Printf("[fdds_saz] %s %s: put on %s in %.1fs (%s)", short7(full), choice, FddsSazAnswerBranch, time.Since(t0).Seconds(), fddsTail(out, 120))
+}
+
+// fddsSazFullSha: the commit read whose sha begins with sha, "" for none.
+func fddsSazFullSha(sha string) string {
+	s := &fddsSaz
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.order) - 1; i >= 0; i-- {
+		if strings.HasPrefix(s.order[i], sha) {
+			return s.order[i]
+		}
+	}
+	return ""
 }
 
 // fddsSazAnswerSha takes an answer for a commit (its sha or a prefix of 7 or more); one past its
