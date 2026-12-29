@@ -79,9 +79,12 @@ if [ -n "${EINSTEINOS_FDDS_LAYERS:-}" ]; then
     && ok "layers: $EINSTEINOS_FDDS_LAYERS (newest $(N=$(git -C "$EINSTEINOS_FDDS_LAYERS" ls-tree --name-only HEAD 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -1); echo "${N:-none: the first is made when the first hand is over}"))" \
     || bad "layers: $(dirname "$EINSTEINOS_FDDS_LAYERS") is not writable"
   if [ -n "${EINSTEINOS_FDDS_SAZ_REPO:-}" ]; then
+    # a branch that is not there, dry run: write access is what receive-pack asks of the key, a branch
+    # never made — the layers' branch itself, once made, refuses an unrelated commit as not a fast
+    # forward: 12/29 09:53 "the key may not push" after layer 1 was pushed with that very key
     T=$(mktemp -d); git -C "$T" init -q
     C=$(git -C "$T" -c user.name=p -c user.email=p@p commit-tree "$(git -C "$T" hash-object -t tree -w /dev/null)" -m preflight)
-    OUT=$(cd "$T" && GIT_SSH_COMMAND="ssh -i ${EINSTEINOS_FDDS_SAZ_KEY:-$KEY} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10" timeout 30 git push --dry-run "$EINSTEINOS_FDDS_SAZ_REPO" "$C:refs/heads/${EINSTEINOS_FDDS_LAYER_BRANCH:-layers}" 2>&1)
+    OUT=$(cd "$T" && GIT_SSH_COMMAND="ssh -i ${EINSTEINOS_FDDS_SAZ_KEY:-$KEY} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10" timeout 30 git push --dry-run "$EINSTEINOS_FDDS_SAZ_REPO" "$C:refs/heads/${EINSTEINOS_FDDS_LAYER_BRANCH:-layers}-preflight-$$" 2>&1)
     [ $? = 0 ] && ok "the key may push ${EINSTEINOS_FDDS_LAYER_BRANCH:-layers} (dry run)" || bad "the key may not push the layers' lines: $(echo "$OUT" | head -2) — give the deploy key write access"
     rm -rf "$T"
   fi
