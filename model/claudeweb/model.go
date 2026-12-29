@@ -883,6 +883,7 @@ rounds:
 
 		events := ParseSSEStream(body)
 		var textBuf strings.Builder
+		var answers fddsTextScan // the live conversation's written answers, taken as they stream in
 		toolBlocks := map[int]*toolBlock{}
 		var collectedTools []toolBlock
 		var parentMsgUUID string
@@ -965,6 +966,7 @@ rounds:
 				switch ev.Delta.Type {
 				case "text_delta":
 					textBuf.WriteString(ev.Delta.Text)
+					answers.feed(convID, childRole, textBuf.String(), false)
 					if stream {
 						if !yield(&model.LLMResponse{
 							Content: &genai.Content{
@@ -1150,7 +1152,8 @@ rounds:
 
 		// the live fdds conversation's answers written in its text are the kernel's (fdds_text.go);
 		// a round that gave one is not an idle round
-		answeredInText := fddsAnswersIn(convID, childRole, textBuf.String()) > 0
+		answers.feed(convID, childRole, textBuf.String(), true) // the last line, with no line break after it
+		answeredInText := len(answers.taken) > 0
 		if len(collectedTools) == 0 {
 			text := textBuf.String()
 			if text == "" {

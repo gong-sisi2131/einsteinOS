@@ -59,3 +59,30 @@ func TestAnAnswerInACommandIsReadFromTheCommand(t *testing.T) {
 		t.Fatalf("the JSON reads the same, the test shows nothing")
 	}
 }
+
+// The live conversation's answer is taken as soon as its line is whole, while the round goes on — not
+// at its end — and once: the text that streams on after it, and the round's end, take it no second
+// time; an answer on the last line, with no line break after it, is taken at the end.
+func TestTheLiveConversationsAnswerIsTakenAsItStreams(t *testing.T) {
+	kernelInitOnce.Do(kernel.Init)
+	var sc fddsTextScan
+	text := "read the state line\neinsteinos fdds answer 1234567abcdef 7m"
+	if n := sc.feed("c-live-s", kernel.RoleFddsLive, text, false); n != 0 {
+		t.Fatalf("taken before its line was whole: %d", n)
+	}
+	text += "\nreading on"
+	if n := sc.feed("c-live-s", kernel.RoleFddsLive, text, false); n != 1 {
+		t.Fatalf("taken when its line was whole: %d", n)
+	}
+	text += " ...\neinsteinos fdds answer 1234567abcdef 7m\nand einsteinos fdds answer 89abcde0123 pong"
+	if n := sc.feed("c-live-s", kernel.RoleFddsLive, text, false); n != 0 {
+		t.Fatalf("the same answer again, or an unfinished line: %d", n)
+	}
+	if n := sc.feed("c-live-s", kernel.RoleFddsLive, text, true); n != 1 || len(sc.taken) != 2 {
+		t.Fatalf("at the end: %d, %d taken in all", n, len(sc.taken))
+	}
+	var judge fddsTextScan
+	if n := judge.feed("c-judge", "spawn_judge_fdds", text, true); n != 0 {
+		t.Fatalf("another role's text ran %d", n)
+	}
+}

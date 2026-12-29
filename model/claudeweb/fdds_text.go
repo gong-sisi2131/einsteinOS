@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"regexp"
+	"strings"
 
 	"google.golang.org/adk/v2/kernel"
 )
@@ -30,6 +31,51 @@ func fddsAnswersInCommand(convID, role, inputJSON string) int {
 		return 0
 	}
 	return fddsAnswersFrom(convID, role, in.Command+"\n"+in.Code, "in a command")
+}
+
+// fddsTextScan takes the live conversation's written answers while its text streams in: each line as
+// soon as it is whole, each answer once — not when the round is over, which for the round that reads
+// the whole hand (kernel.LiveStream.Stream) is the hand's end.  12/29 the person: 每个决策可以不是一条
+// 消息，远程能一直拉取新的情况.
+type fddsTextScan struct {
+	off   int             // the text read up to: lines before it were looked at
+	taken map[string]bool // the answers taken in this round
+}
+
+// feed looks at the lines of text completed since the last call — all of it when final — and takes
+// each answer in them not taken before; it says how many it took.  A text shorter than what was read
+// (the round's text started again) is read from its start; an answer already taken is not run twice.
+func (sc *fddsTextScan) feed(convID, role, text string, final bool) int {
+	if role != kernel.RoleFddsLive {
+		return 0
+	}
+	if len(text) < sc.off {
+		sc.off = 0
+	}
+	end := len(text)
+	if !final {
+		i := strings.LastIndex(text[sc.off:], "\n")
+		if i < 0 {
+			return 0
+		}
+		end = sc.off + i + 1
+	}
+	part := text[sc.off:end]
+	sc.off = end
+	if sc.taken == nil {
+		sc.taken = map[string]bool{}
+	}
+	n := 0
+	for _, cmd := range fddsAnswerRe.FindAllString(part, -1) {
+		if sc.taken[cmd] {
+			continue
+		}
+		sc.taken[cmd] = true
+		out := kernel.HandleEinsteinCommand(convID, cmd)
+		log.Printf("[kernel-cmd] %s (written): %s → %s", truncate(convID, 8), cmd, truncate(out, 160))
+		n++
+	}
+	return n
 }
 
 func fddsAnswersFrom(convID, role, s, where string) int {
