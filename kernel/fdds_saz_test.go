@@ -737,3 +737,31 @@ func TestThePoolsLinesGiveAPlansForm(t *testing.T) {
 		t.Fatalf("the priming message:\n%s", prime)
 	}
 }
+
+// An answer for a commit of the capture's this machine has not read yet — the conversation's fetch came
+// to it between two reads here — is taken when the mirror finds it, timed from then; one the mirror
+// does not find is refused (12/30 02:27:06 7f93b0f refused as not read).
+func TestFddsSazTakesAnAnswerForACommitTheMirrorFinds(t *testing.T) {
+	oldNow, oldPush, oldLearn := fddsSazNow, fddsSazAnswerPushFn, fddsSazLearnFn
+	defer func() {
+		fddsSazNow, fddsSazAnswerPushFn, fddsSazLearnFn = oldNow, oldPush, oldLearn
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	fddsSazAnswerPushFn = func(string, string) {}
+	now := time.Unix(7000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	full := "7f93b0f408a052e236b1c231d97fa8c27ab95bd1"
+	fddsSazLearnFn = func(sha string) (string, bool) {
+		if strings.HasPrefix(full, sha) {
+			return full, true
+		}
+		return "", false
+	}
+	if err := fddsSazAnswerSha(full[:7], "W"); err != nil || fddsSaz.inTime != 1 || fddsSaz.answers[full] == nil {
+		t.Fatalf("a commit the mirror finds: %v, in time %d", err, fddsSaz.inTime)
+	}
+	if err := fddsSazAnswerSha("1234567", "W"); err == nil || fddsSaz.refused != 1 {
+		t.Fatalf("a commit nowhere: %v, refused %d", err, fddsSaz.refused)
+	}
+}

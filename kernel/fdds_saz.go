@@ -600,6 +600,25 @@ func fddsSazReadLocked(sha string) (string, time.Time) {
 func fddsSazAnswerSha(sha, choice string) error {
 	s := &fddsSaz
 	s.mu.Lock()
+	known, _ := fddsSazReadLocked(sha)
+	s.mu.Unlock()
+	if known == "" {
+		// a commit of the capture's this machine has not read yet — the conversation's fetch came to it
+		// within the second between two reads here (12/30 02:27:06 7f93b0f refused): found by its sha
+		// in the mirror, it is read now and timed from now
+		if full, ok := fddsSazLearnFn(sha); ok {
+			s.mu.Lock()
+			if s.mainSeenAt == nil {
+				s.mainSeenAt = map[string]time.Time{}
+			}
+			if _, seen := s.mainSeenAt[full]; !seen {
+				s.mainSeenAt[full] = fddsSazNow()
+				s.mainOrder = append(s.mainOrder, full)
+			}
+			s.mu.Unlock()
+		}
+	}
+	s.mu.Lock()
 	defer s.mu.Unlock()
 	full, readAt := fddsSazReadLocked(sha)
 	if full == "" {

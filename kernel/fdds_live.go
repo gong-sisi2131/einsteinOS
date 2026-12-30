@@ -142,3 +142,24 @@ func fddsLiveHand(sha string) (*nnmj.Hand, string, error) {
 	}
 	return h, full, nil
 }
+
+// fddsSazLearnFn: a commit of the capture's repository by its sha, found in the mirror (fetched by it
+// when not there), and whether it was (a test's own).
+var fddsSazLearnFn = fddsLiveKnown
+
+// fddsLiveKnown: the full sha of a commit of the capture's repository the mirror has or fetches.
+func fddsLiveKnown(sha string) (string, bool) {
+	if FddsSazRepo == "" {
+		return "", false
+	}
+	l := &fddsLive
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, err := fddsLiveGit(10*time.Second, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		if err := fddsLiveFetchLocked(sha); err != nil {
+			return "", false
+		}
+	}
+	full, err := fddsLiveGit(10*time.Second, "rev-parse", sha+"^{commit}")
+	return full, err == nil
+}
