@@ -1806,6 +1806,9 @@ func (m *Model) RunConversation(pid int64, prompt string) (string, string) {
 		IsTemporary:                    false,
 	}
 
+	if kernel.PeekForkRole() == kernel.RoleFddsLayer { // a layer's: where the game is not (accounts.go markLow)
+		m.client.acc.markLow(convID)
+	}
 	fullPrompt := prompt
 	if facts := localFactsFor(kernel.PeekForkRole()); facts != "" {
 		fullPrompt = kernel.BaguInsert(prompt, facts)

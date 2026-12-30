@@ -54,6 +54,10 @@ type webAccounts struct {
 	// its quota window's question — is kept across a restart; asked, those times
 	clockPath string
 	asked     map[string]time.Time
+	// low: the conversations of layers (markLow), started where the game is not when another account
+	// has quota; gameOrg: the account the game's conversations were last started in
+	low     map[string]bool
+	gameOrg string
 }
 
 // %[1]d accounts, %[2]s their organizations
@@ -887,7 +891,7 @@ func (c *Client) startIn(convID string) {
 	if _, bound := c.acc.candidates(convID); bound {
 		return
 	}
-	_, org, _, mdl := c.acc.forNew()
+	_, org, _, mdl := c.acc.forNewFor(convID)
 	c.acc.bind(convID, org)
 	if mdl != "" {
 		c.acc.setModel(convID, mdl)
@@ -975,4 +979,47 @@ func (c *Client) accountPaged(convID string) error {
 	c.acc.spend(org, "", pageNow().Add(orgRefusedFor))
 	log.Printf(accountPagedFmt, convID[:min(8, len(convID))], org, d.Round(time.Second))
 	return fmt.Errorf("%w: account %s, %s", errAccountPaged, org, d.Round(time.Second))
+}
+
+// markLow: convID is a layer's conversation — started, when another account has quota, where the
+// game's are not, so it spends neither their account's quota nor its rate (12/30 03:52 the account the
+// pool and a layer shared was spent, 40 of 40); the person, 12/30: layer的积累不应该影响当前想跑的.
+func (a *webAccounts) markLow(convID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.low == nil {
+		a.low = map[string]bool{}
+	}
+	a.low[convID] = true
+}
+
+// forNewFor: forNew for convID — a layer's on an account with quota that is not the game's when there
+// is one, any other's as forNew, and the game's account kept as the one its conversations start in.
+func (a *webAccounts) forNewFor(convID string) (base, org, cookie, model string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reload()
+	low := a.low[convID]
+	if low && a.gameOrg != "" {
+		now := time.Now()
+		for rank := 0; rank < 2; rank++ {
+			for _, w := range a.list {
+				if w.dropped || w.org == a.gameOrg {
+					continue
+				}
+				ms := a.models(w)
+				if rank < len(ms) && !w.spentUntil(ms[rank]).After(now) {
+					return w.base, w.org, w.cookie, ms[rank]
+				}
+			}
+		}
+	}
+	w, m := a.pick()
+	if w == nil {
+		return "", "", "", ""
+	}
+	if !low {
+		a.gameOrg = w.org
+	}
+	return w.base, w.org, w.cookie, m
 }

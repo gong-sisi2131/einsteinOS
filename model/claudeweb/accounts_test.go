@@ -1132,3 +1132,24 @@ func TestAnAccountDroppedFromTheFileIsNotListedToStartConversationsOn(t *testing
 		t.Fatalf("accounts to start conversations on: %q", got)
 	}
 }
+
+// A layer's conversation is started on an account with quota that is not the one the game's last
+// started on; with no other account with quota, on the game's.
+func TestALayersConversationStartsWhereTheGameIsNot(t *testing.T) {
+	a := &webAccounts{conv: map[string]string{}, list: []*webAccount{{org: "game-acct"}, {org: "other-acct"}}}
+	if _, org, _, _ := a.forNewFor("pool-1"); org != "game-acct" || a.gameOrg != "game-acct" {
+		t.Fatalf("the game's: %s (kept %s)", org, a.gameOrg)
+	}
+	a.markLow("layer-4")
+	if _, org, _, _ := a.forNewFor("layer-4"); org != "other-acct" {
+		t.Fatalf("the layer's: %s", org)
+	}
+	if a.gameOrg != "game-acct" {
+		t.Fatalf("the game's account after a layer's: %s", a.gameOrg)
+	}
+	a.list[1].spent = map[string]time.Time{"": time.Now().Add(time.Hour)}
+	a.markLow("layer-5")
+	if _, org, _, _ := a.forNewFor("layer-5"); org != "game-acct" {
+		t.Fatalf("the layer's with the other spent: %s", org)
+	}
+}
