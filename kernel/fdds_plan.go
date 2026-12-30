@@ -121,15 +121,34 @@ var fddsPlanApplyFn = fddsPlanApply
 func fddsPlanApply(sha string) {
 	fddsPlans.mu.Lock()
 	p := fddsPlans.plan
+	pending := len(fddsPlans.direct)
 	fddsPlans.mu.Unlock()
-	if p == nil || p.Deal == 0 {
+	if (p == nil || p.Deal == 0) && pending == 0 {
 		return
 	}
 	h, full, err := fddsPlanHandFn(sha)
-	if err != nil || h.Deals != p.Deal || h.Pending == "" || h.Settled {
+	if err != nil || h.Pending == "" || h.Settled {
 		return
 	}
 	key := fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
+	// answered already at PC1's segment, through the feed: now its commit is here, on the answers
+	// branch with it — taken and pushed, not sent again
+	fddsPlans.mu.Lock()
+	dc, direct := fddsPlans.direct[key]
+	delete(fddsPlans.direct, key)
+	fddsPlans.mu.Unlock()
+	if direct {
+		if err := fddsSazAnswerSha(full, dc); err != nil {
+			log.Printf("[fdds_plan] %s %s (%s): the plan's answer at PC1's segment not taken with its commit: %v", short7(full), dc, key, err)
+			return
+		}
+		log.Printf("[fdds_plan] %s %s (%s): the plan's answer at PC1's segment, on the answers branch with its commit", short7(full), dc, key)
+		fddsSazAnswerPushFn(full, dc)
+		return
+	}
+	if p == nil || p.Deal == 0 || h.Deals != p.Deal {
+		return
+	}
 	c := fddsPlanChoice(p, h)
 	if c == "" {
 		return

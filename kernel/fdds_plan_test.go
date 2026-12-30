@@ -142,3 +142,30 @@ func TestAPlanAnswersAtPC1sSegment(t *testing.T) {
 		t.Fatalf("a claim the plan does not say sent")
 	}
 }
+
+// A plan's answer sent at PC1's segment goes on the answers branch when the decision's commit is
+// read — taken and pushed with that commit, not sent to the feed again.
+func TestAPlansAnswerAtPC1sSegmentGoesOnTheBranchWithItsCommit(t *testing.T) {
+	oldHand, oldFeed, oldPush := fddsPlanHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn
+	defer func() {
+		fddsPlanHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn = oldHand, oldFeed, oldPush
+		fddsPlans.plan, fddsPlans.applied, fddsPlans.direct = nil, nil, nil
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	sha := "226d36e382d9a1de5624ab9cdde792270c146590"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{sha: time.Now()}, order: []string{sha}, answers: map[string]*fddsSazAnswer{}}
+	h := nnmj.NewHand()
+	h.Deals, h.Seq, h.Pending, h.Tiles["E"] = 3, 33, "discard", 1
+	fddsPlanHandFn = func(string) (*nnmj.Hand, string, error) { return h, sha, nil }
+	var sent []string
+	fddsFeedPublishFn = func(s, c string) { sent = append(sent, "feed "+c) }
+	fddsSazAnswerPushFn = func(s, c string) { sent = append(sent, "push "+c) }
+	fddsPlans.plan = &fddsPlan{Sha: sha, Discards: []string{"E"}, Deal: 3}
+	fddsPlans.applied = map[string]bool{"3.33 discard": true}
+	fddsPlans.direct = map[string]string{"3.33 discard": "E"}
+	fddsPlanApply(sha)
+	fddsPlanApply(sha)
+	if strings.Join(sent, ",") != "push E" || fddsSaz.answers[sha] == nil || len(fddsPlans.direct) != 0 {
+		t.Fatalf("with its commit: %v, taken %v", sent, fddsSaz.answers[sha] != nil)
+	}
+}
