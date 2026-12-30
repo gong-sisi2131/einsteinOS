@@ -59,7 +59,7 @@ func TestFddsSazOneLiveConversationAnswersByCommit(t *testing.T) {
 	if forks() != 1 || !strings.Contains(prompts[0], "sha=bbbbbbb2222 prev=aaaaaaa1111") ||
 		!strings.Contains(prompts[0], "repo=https://github.com/gong-sisi2131/dds_einsteinOS.git") ||
 		!strings.Contains(prompts[0], "usage: fddsgame [-watch <duration>] [-choice <a tile|pong|pass>] [-deadline 10s] REPOSITORY\nanswer: fddsgame -choice <a tile|pong|pass> REPOSITORY (its line's answered=; to branch answers)") ||
-		!strings.Contains(prompts[0], "decoder=https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/f9cc09ca16759b27612051accb939d34ed7f1ff5/fddsgame sha256=cc7be18e") {
+		!strings.Contains(prompts[0], "decoder=https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/c10f6511f08e5203dfc6117e21338f2a3a73cf9b/fddsgame sha256=80d3506c") {
 		t.Fatalf("forks: %q", prompts)
 	}
 	now = now.Add(3 * time.Second) // ccccccc read 3 s ago, bbbbbbb 5 s ago
