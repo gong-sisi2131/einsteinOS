@@ -417,7 +417,7 @@ func TestFddsSazStartPoolMakesTheStreamOfTheConfig(t *testing.T) {
 	prime := p.format(p.Prime, nil)
 	for _, want := range []string{"sample=/mnt/user-data/uploads/1215_majiang.saz n=3 deadline=10s",
 		"repo=https://github.com/gong-sisi2131/dds_einsteinOS.git branch=main answer_branch=answers", "decoder=https://raw.githubusercontent.com/",
-		"the newest commit's state line, by the decoder", "the answer is a line of your text, einsteinos fdds answer <sha> <choice>, taken by the kernel as you write it and put on answers"} {
+		"the newest commit's state line, by the decoder", "the answer is a line of your text, einsteinos fdds answer <sha> <choice> next:<discard>,… pong:<tile>,…, taken by the kernel as you write it and put on answers"} {
 		if !strings.Contains(prime, want) {
 			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
 		}
@@ -730,10 +730,10 @@ func TestThePoolsLinesNameNoTileOfTheDecoders(t *testing.T) {
 	}
 }
 
-// The priming message gives a plan's form: the conversation's next choices written before its turn.
+// The priming message gives the answer's form with its next choices — next: and pong: on the line.
 func TestThePoolsLinesGiveAPlansForm(t *testing.T) {
 	prime := fddsFormat(FddsSazPrime, fddsSazPoolFields("x")())
-	if !strings.Contains(prime, "plan: einsteinos fdds plan <sha> <discard>,<discard>,… pong:<tile>,…") {
+	if !strings.Contains(prime, "einsteinos fdds answer <sha> <choice> next:<discard>,… pong:<tile>,…") || !strings.Contains(prime, "next: your next discards, first choice first") {
 		t.Fatalf("the priming message:\n%s", prime)
 	}
 }
