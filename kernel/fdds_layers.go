@@ -1000,7 +1000,28 @@ func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
 			}
 		}
 	}
-	return fddsOutcomesIn(recs, answered, answeredAt), nil
+	// the answer's arrival is the earlier of its commit on the branch and its sending to PC1 through
+	// the feed — what the disc was shown by: 12/30 02:30:51 11 of 16 said played before the answer was
+	// there, by the branch's time, the feed's 2-4 s before it; the person, 12/30: 用"推送时间"和"分支时间"
+	// 里更早的那个作为"答案到达"
+	return fddsOutcomesIn(recs, answered, fddsArrival(answered, answeredAt, fddsFeedSentAt())), nil
+}
+
+// fddsArrival: when each answered decision's answer arrived — the earlier of its first commit on the
+// answers branch and its first sending to PC1 through the feed; a decision not answered has none.
+func fddsArrival(answered map[string]string, branch, feed map[string]time.Time) map[string]time.Time {
+	at := map[string]time.Time{}
+	for k := range answered {
+		b, okb := branch[k]
+		f, okf := feed[k]
+		switch {
+		case okb && okf && f.Before(b), okf && !okb:
+			at[k] = f
+		case okb:
+			at[k] = b
+		}
+	}
+	return at
 }
 
 // fddsOutcomesIn follows the records' hands: at each answered decision (answered, by "<deal>.<seq>

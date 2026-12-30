@@ -1011,3 +1011,16 @@ func TestAnAnswerAfterThePlayIsSaidToHaveComeTooLate(t *testing.T) {
 		t.Fatalf("an answer after the play: %+v", outs[0])
 	}
 }
+
+// An answer arrived at the earlier of its commit on the answers branch and its sending through the
+// feed (12/30: the feed 2-4 s before the branch); a decision not answered has no arrival.
+func TestAnAnswerArrivedAtTheEarlierOfTheBranchAndTheFeed(t *testing.T) {
+	t0 := time.Unix(100, 0)
+	answered := map[string]string{"2.7 discard": "F", "2.15 discard": "W", "2.23 discard": "W"}
+	branch := map[string]time.Time{"2.7 discard": t0.Add(13 * time.Second), "2.15 discard": t0.Add(14 * time.Second)}
+	feed := map[string]time.Time{"2.7 discard": t0.Add(9 * time.Second), "2.23 discard": t0.Add(8 * time.Second), "2.99 discard": t0}
+	at := fddsArrival(answered, branch, feed)
+	if !at["2.7 discard"].Equal(t0.Add(9*time.Second)) || !at["2.15 discard"].Equal(t0.Add(14*time.Second)) || !at["2.23 discard"].Equal(t0.Add(8*time.Second)) || len(at) != 3 {
+		t.Fatalf("arrivals: %v", at)
+	}
+}

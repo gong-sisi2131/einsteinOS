@@ -37,10 +37,11 @@ type FddsFeedAnswer struct {
 }
 
 var fddsFeed struct {
-	mu   sync.Mutex
-	subs map[chan []byte]bool
-	addr string // where it listens, once it does
-	sent int
+	mu     sync.Mutex
+	subs   map[chan []byte]bool
+	addr   string // where it listens, once it does
+	sent   int
+	sentAt map[string]time.Time // "<deal>.<seq> <kind>" -> when its first answer was sent to PC1
 }
 
 // fddsFeedHandFn: the hand at a commit (a test's own).
@@ -151,6 +152,14 @@ func fddsFeedPublish(sha, choice string) {
 		}
 	}
 	fddsFeed.sent++
+	if sent > 0 { // when this decision's answer reached PC1's feed first: what its disc was shown by
+		if fddsFeed.sentAt == nil {
+			fddsFeed.sentAt = map[string]time.Time{}
+		}
+		if k := a.Seq + " " + a.Kind; fddsFeed.sentAt[k].IsZero() {
+			fddsFeed.sentAt[k] = time.Now()
+		}
+	}
 	fddsFeed.mu.Unlock()
 	log.Printf("[fdds_feed] %s %s: sent to %d listener(s), %.1fs after its commit was read (the hand read in %.2fs)", short7(full), choice, sent, a.Took, time.Since(t0).Seconds())
 }
@@ -175,4 +184,16 @@ func fddsFeedStop(ctx context.Context) {
 	fddsFeed.mu.Lock()
 	fddsFeed.subs = nil
 	fddsFeed.mu.Unlock()
+}
+
+// fddsFeedSentAt: when each decision's first answer was sent to a listener of the feed, by
+// "<deal>.<seq> <kind>" (a copy).
+func fddsFeedSentAt() map[string]time.Time {
+	fddsFeed.mu.Lock()
+	defer fddsFeed.mu.Unlock()
+	m := make(map[string]time.Time, len(fddsFeed.sentAt))
+	for k, v := range fddsFeed.sentAt {
+		m[k] = v
+	}
+	return m
 }

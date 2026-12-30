@@ -19,6 +19,9 @@ func TestTheFeedSendsAnAnswerTakenWithItsHand(t *testing.T) {
 	defer func() {
 		FddsFeedAddr, fddsFeedHandFn, fddsSazAnswerPushFn = oldAddr, oldHand, oldPush
 		fddsFeedStop(context.Background())
+		fddsFeed.mu.Lock()
+		fddsFeed.sentAt = nil
+		fddsFeed.mu.Unlock()
 		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
 	}()
 	FddsFeedAddr = "0.0.0.0:0"
@@ -72,6 +75,12 @@ func TestTheFeedSendsAnAnswerTakenWithItsHand(t *testing.T) {
 		}
 		if a.Sha != sha || a.Choice != "4m" || a.Seq != "1.65" || a.Kind != "discard" || a.Drawn != "4m" || len(a.Hand) != 2 {
 			t.Fatalf("the answer sent: %+v", a)
+		}
+		for i := 0; i < 50 && fddsFeedSentAt()["1.65 discard"].IsZero(); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if at := fddsFeedSentAt()["1.65 discard"]; at.IsZero() || time.Since(at) > 5*time.Second {
+			t.Fatalf("when the decision's answer reached PC1: %v", at)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatalf("no answer sent")
