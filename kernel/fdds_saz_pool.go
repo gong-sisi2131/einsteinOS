@@ -42,13 +42,13 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 // action … 有工具调用需要使用吗.  12/29 06:46-06:48 1cf627c0 wrote in the lobby a script of the shanten rule of main's old
 // layers/1/infer and ran it once for the hand: its 8 answers, 2-3 s after their commits, were the
 // script's, a greedy moved from linux1 into the sandbox — the person, 12/21: 本地只是作为.format(arg).
-var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; layer= is the hint beside it; the answer is a line of your text, einsteinos fdds answer <sha> <choice> next:<discard>,… if:<drawn>=<discard>,… pong:<tile>,…, taken by the kernel as you write it and put on {answer_branch} by it; no script of yours chooses or pushes\n"
+var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; layer= is the hint beside it; the answer is a line of your text, einsteinos fdds answer <sha> <choice> next:<discard>,… pong:<tile>,…, taken by the kernel as you write it and put on {answer_branch} by it; no script of yours chooses or pushes\n"
 
 // FddsSazPlanLine is the line of the priming message on an answer's next: and pong:, the conversation's
 // next choices written with each answer, answered by the kernel when the next decision comes, before
 // its next read (fdds_plan.go): 12/30 03:20-03:24 a plan of its own form was never written; the person,
 // 12/30: 提前读取策略 … 要设计好 .format 插入什么数据.
-var FddsSazPlanLine = "next: your next discards, first choice first; if: the discard for a tile drawn; pong: the tiles you would pong — the first that applies is your next answer when its decision comes, sent before your next read, and stands\n"
+var FddsSazPlanLine = "next: your next discards, first choice first; pong: the tiles you would pong — the first that applies is your next answer when its decision comes, sent before your next read, and stands\n"
 
 // FddsSazBranchesNotYours is the line of the priming message on where the conversation writes: its
 // -choice to the answers branch and nothing else, the capture's branch PC1's alone.  12/22 18:24-19:23
