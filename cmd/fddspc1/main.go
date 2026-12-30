@@ -247,15 +247,22 @@ func markerShot(sr shotRec, vx, vy, vw, vh int, path string) error {
 	return jpeg.Encode(f, img, &jpeg.Options{Quality: 80})
 }
 
-// newOnce: true the first time an answer (its commit and choice) is seen, from the feed or the
-// answers branch, false every time after — one disc a decision.
+// newOnce: true the first time an answer (its decision and choice, or its commit and choice when the
+// decision is not known) is seen, from the feed or the answers branch, false every time after — one
+// disc a decision.
 func newOnce() func(fddsanswers.Answer) bool {
 	var mu sync.Mutex
 	shown := map[string]bool{}
 	return func(a fddsanswers.Answer) bool {
 		mu.Lock()
 		defer mu.Unlock()
+		// by the decision when it is known (<deal>.<seq> <kind>): the plan's answer sent at PC1's segment
+		// has no commit yet (pc1:<capture>:<seq>), the same answer read with its commit later is the same
+		// decision and its disc
 		k := a.Sha + " " + a.Choice
+		if a.Seq != "" && a.Kind != "" {
+			k = a.Seq + " " + a.Kind + " " + a.Choice
+		}
 		if shown[k] {
 			return false
 		}

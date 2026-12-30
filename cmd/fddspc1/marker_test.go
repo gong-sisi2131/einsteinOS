@@ -110,3 +110,14 @@ func TestTheSegmentsGoWhereTheFeedIs(t *testing.T) {
 		t.Fatalf("%s", u)
 	}
 }
+
+// The plan's answer sent at PC1's segment, before its commit, and the same answer read with its
+// commit later are one decision: marked once.
+func TestAnAnswerAtPC1sSegmentAndWithItsCommitAreMarkedOnce(t *testing.T) {
+	once := newOnce()
+	early := fddsanswers.Answer{Sha: "pc1:fiddler-x:120", Choice: "9m", Seq: "3.41", Kind: "discard"}
+	later := fddsanswers.Answer{Sha: "226d36e382d9a1de5624ab9cdde792270c146590", Choice: "9m", Seq: "3.41", Kind: "discard"}
+	if !once(early) || once(later) || !once(fddsanswers.Answer{Sha: later.Sha, Choice: "E", Seq: "3.41", Kind: "discard"}) {
+		t.Fatalf("once by the decision")
+	}
+}
