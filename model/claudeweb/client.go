@@ -219,7 +219,9 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 
 			if isRateLimit(errStr) {
 				if isProxyThrottle(errStr) {
-					windowFor(cookie).throttled() // the window lets out no more than the proxy took (api_window.go)
+					if throttlesWindow(errStr) {
+						windowFor(cookie).throttled() // the window lets out no more than the proxy took (api_window.go)
+					}
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
 						// the account's quota is spent until then: new conversations go to another
 						// account (accounts.go), and no unit is started only while every account's is
@@ -918,4 +920,12 @@ func (c *Client) movedBack(convID string) (org, model string, ok bool) {
 
 func createRetryable(body string) bool {
 	return contains(body, "could not be created") && contains(body, "try again")
+}
+
+// throttlesWindow: the proxy's refusal says our requests came too often — not that the account's
+// quota is spent until a time it names (onQuota: another account, or a sleep to then), which says
+// nothing of how often: 12/30 03:52:25 a spent quota ("已使用40 … 请2026-12-30 12:21:23后重试") narrowed
+// the window to 2, then 1, and the next account's conversations waited 3m58s, 4m7s for it.
+func throttlesWindow(body string) bool {
+	return isProxyThrottle(body) && parseRetryAfter(body) <= 0
 }

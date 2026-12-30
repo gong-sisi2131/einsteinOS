@@ -275,3 +275,16 @@ func TestRefusalsAtTheWindowDoNotRatchetItDown(t *testing.T) {
 		}
 	}
 }
+
+// A refusal for requests too often narrows the window; one for a quota spent until a named time does
+// not (12/30 03:52:25: the window narrowed to 1 by a spent quota, the next account waiting for it).
+func TestASpentQuotaDoesNotNarrowTheWindow(t *testing.T) {
+	often := `{"error":{"details":{"error_visibility":"user_facing"},"message":" 当前车队模型【claude-sonnet-4-6-low】提问频率过快，请重试或重新发起新对话。The current team's [claude-sonnet-4-6-low] count has reached the limit, please try again or start a new conversation.","type":"permission_error"}}`
+	spent := `{"error":{"details":{"error_visibility":"user_facing"},"message":" 您的账号当前的使用次数已达上限: 已使用40，预占中0，合计占用40/40，本次需要1，剩余0，请2026-12-30 12:21:23后重试或购买更高使用量的套餐。|Your account's current usage count has reached the limit","type":"permission_error"}}`
+	if !isProxyThrottle(often) || !throttlesWindow(often) {
+		t.Fatalf("requests too often: throttle %v, narrows %v", isProxyThrottle(often), throttlesWindow(often))
+	}
+	if parseRetryAfter(spent) <= 0 || throttlesWindow(spent) {
+		t.Fatalf("a spent quota: retry %v, narrows %v", parseRetryAfter(spent), throttlesWindow(spent))
+	}
+}
