@@ -114,6 +114,10 @@ func main() {
 	firstTime := newOnce()
 	var mark func(a fddsanswers.Answer)
 	w.Each = func(a fddsanswers.Answer) {
+		if !shownOnPC1(a) { // a conversation's own push: kept on the branch for the record, no disc
+			say(fmt.Sprintf("（记录）%s %s：对话自己推的答案，不标", a.Seq, a.Choice))
+			return
+		}
 		if firstTime(a) {
 			mark(a)
 		}
@@ -311,3 +315,9 @@ func segmentsURL(feed string) string {
 	}
 	return strings.TrimSuffix(feed, "/answers") + "/segments"
 }
+
+// shownOnPC1: an answer is marked when the kernel pushed it (by: kernel) — the answer it took and
+// showed first, first come first served; a conversation's own -choice from its sandbox (by:
+// conversation, or no by: line) is not: 12/30 10:35-10:39 the conversation's own pushes came after the
+// plan's answers and their discs took the plan's place; the person, 12/30: 改了继续跑.
+func shownOnPC1(a fddsanswers.Answer) bool { return a.By == "kernel" }

@@ -136,3 +136,10 @@ func TestADiscUpClosesTheOneBefore(t *testing.T) {
 		t.Fatalf("closed: %v", closed)
 	}
 }
+
+// Only the kernel's answers are marked: a conversation's own push, or one with no by: line, is not.
+func TestOnlyTheKernelsAnswersAreMarked(t *testing.T) {
+	if !shownOnPC1(fddsanswers.Answer{By: "kernel"}) || shownOnPC1(fddsanswers.Answer{By: "conversation"}) || shownOnPC1(fddsanswers.Answer{}) {
+		t.Fatalf("shown")
+	}
+}
