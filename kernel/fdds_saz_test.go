@@ -729,3 +729,11 @@ func TestThePoolsLinesNameNoTileOfTheDecoders(t *testing.T) {
 		t.Fatalf("the priming message:\n%s", prime)
 	}
 }
+
+// The priming message gives a plan's form: the conversation's next choices written before its turn.
+func TestThePoolsLinesGiveAPlansForm(t *testing.T) {
+	prime := fddsFormat(FddsSazPrime, fddsSazPoolFields("x")())
+	if !strings.Contains(prime, "plan: einsteinos fdds plan <sha> <discard>,<discard>,… pong:<tile>,…") {
+		t.Fatalf("the priming message:\n%s", prime)
+	}
+}

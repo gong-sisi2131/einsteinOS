@@ -30,6 +30,7 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
 	"build: from the sample, in this sandbox, the one command a read is — the newest commit's state line, by the decoder; the hand comes in one message naming a commit (sha=, prev=), and from it you read the hand on, each decision answered within the deadline of its commit\n" +
 	FddsSazDecisionYours +
+	FddsSazPlanLine +
 	FddsSazBranchesNotYours +
 	FddsSazPhases +
 	FddsLayerHints
@@ -42,6 +43,11 @@ var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadl
 // layers/1/infer and ran it once for the hand: its 8 answers, 2-3 s after their commits, were the
 // script's, a greedy moved from linux1 into the sandbox — the person, 12/21: 本地只是作为.format(arg).
 var FddsSazDecisionYours = "decision: each one yours — read its state line and choose; layer= is the hint beside it; the answer is a line of your text, einsteinos fdds answer <sha> <choice>, taken by the kernel as you write it and put on {answer_branch} by it; no script of yours chooses or pushes\n"
+
+// FddsSazPlanLine is the line of the priming message on a plan, its form alone: the conversation's next
+// choices, written while the others play, answered by the kernel when the decision comes (fdds_plan.go)
+// — the person, 12/30: 提前读取策略 … 要设计好 .format 插入什么数据.
+var FddsSazPlanLine = "plan: einsteinos fdds plan <sha> <discard>,<discard>,… pong:<tile>,… — your next choices, first choice first, written before your turn; the first that applies is your answer when it comes\n"
 
 // FddsSazBranchesNotYours is the line of the priming message on where the conversation writes: its
 // -choice to the answers branch and nothing else, the capture's branch PC1's alone.  12/22 18:24-19:23
