@@ -156,3 +156,11 @@ func TestAnAnswersNextChoicesAreTakenWithIt(t *testing.T) {
 		t.Fatalf("answers: %q", m)
 	}
 }
+
+// An answer's line with if: is taken whole: next:, if: and pong: with it.
+func TestAnAnswersIfIsTakenWithIt(t *testing.T) {
+	m := fddsAnswerRe.FindString("einsteinos fdds answer 9ef2456 1p next:4m,W if:1p=1p,5s=9s pong:8m\n")
+	if m != "einsteinos fdds answer 9ef2456 1p next:4m,W if:1p=1p,5s=9s pong:8m" {
+		t.Fatalf("%q", m)
+	}
+}
