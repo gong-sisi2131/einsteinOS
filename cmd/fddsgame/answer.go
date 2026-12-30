@@ -96,8 +96,15 @@ func Choose(dir, line, choice string) string {
 	if !fits(line, pending, choice) {
 		return "- not a choice of " + pending
 	}
-	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice+"\n"+Advice(line, choice)+"\n"+stateOf(line)) + " " + choice
+	return answerPush(dir, sha+" "+choice+"\n\n"+decisionKey(line)+" "+choice+"\n"+Advice(line, choice)+"\n"+stateOf(line)+"\nby: "+answerBy) + " " + choice
 }
+
+// answerBy: who pushes the answer, written in it (by: <who>) — the kernel's push, of the answer it
+// took and showed first, says kernel (-by kernel); any other, a conversation's own -choice in its
+// sandbox, says conversation, and PC1 does not show it: 12/30 10:35-10:39 the conversation's own
+// pushes went on the branch after the plan's answers, PC1 marked them, and first come first served
+// was gone; the person, 12/30: 改了继续跑.
+var answerBy = "conversation"
 
 // fits: a discard is of a tile in the hand (or the one drawn), a claim is pong or pass — a choice for
 // another decision than the pending one is not an answer to it

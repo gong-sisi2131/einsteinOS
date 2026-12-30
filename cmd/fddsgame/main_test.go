@@ -675,3 +675,24 @@ func TestAReadIsOfTheRepositoryAndOneOfItsCaptures(t *testing.T) {
 		t.Fatalf("the capture named: %v %s", err, l)
 	}
 }
+
+// An answer pushed says who pushed it: by: conversation unless -by says otherwise (kernel).
+func TestAnAnswerSaysWhoPushedIt(t *testing.T) {
+	defer func() { answerBy = "conversation" }()
+	url, work, _ := pendingRepo(t, "")
+	l, _, err := Once(url, "", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := Once(url, "", aTile(l), time.Hour); !strings.Contains(c, "answered=pushed") {
+		t.Fatalf("pushed: %s", c)
+	}
+	body := func() string {
+		out, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "log", "-1", "--format=%B", "answers").Output()
+		return string(out)
+	}
+	if b := body(); !strings.Contains(b, "\nby: conversation") {
+		t.Fatalf("a conversation's: %s", b)
+	}
+	_ = work
+}
