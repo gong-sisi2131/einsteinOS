@@ -259,3 +259,45 @@ func TestTheFirstToAnswerADecisionStands(t *testing.T) {
 		t.Fatalf("the plan answered a decision the conversation answered first: %d sent", len(ch))
 	}
 }
+
+// A plan's next discard may be written for the tile drawn — if:<drawn>=<discard>,… — taken when that
+// tile is the one drawn and held, the plan's order otherwise; kept from an answer's line.
+func TestAPlansDiscardMayBeWrittenForTheTileDrawn(t *testing.T) {
+	p := &fddsPlan{Discards: []string{"4m", "W"}, If: map[string]string{"1p": "1p", "5s": "9s"}}
+	h := nnmj.NewHand()
+	h.Pending, h.Tiles["4m"], h.Tiles["W"], h.Tiles["1p"] = "discard", 1, 1, 1
+	h.Drawn = "1p"
+	if c := fddsPlanChoice(p, h); c != "1p" {
+		t.Fatalf("drew 1p: %q", c)
+	}
+	h.Drawn = "5s" // its discard 9s not held: the order
+	if c := fddsPlanChoice(p, h); c != "4m" {
+		t.Fatalf("drew 5s: %q", c)
+	}
+	h.Drawn = "2m"
+	if c := fddsPlanChoice(p, h); c != "4m" {
+		t.Fatalf("drew 2m: %q", c)
+	}
+	next, rest := fddsNextOf([]string{"next:4m,W", "if:1p=1p,5s=9s", "pong:8m"})
+	if next != "4m,W" || len(rest) != 2 {
+		t.Fatalf("the line: %q %v", next, rest)
+	}
+	oldHand := fddsPlanHandFn
+	defer func() {
+		fddsPlanHandFn = oldHand
+		fddsPlans.plan = nil
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	sha := "9ef2456e6f98e57241d86d66b12d90b8fc1e0c41"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{sha: time.Now()}, order: []string{sha}, answers: map[string]*fddsSazAnswer{}}
+	fddsPlanHandFn = func(string) (*nnmj.Hand, string, error) { return nnmj.NewHand(), sha, nil }
+	if err := fddsPlanTake(sha, next, rest); err != nil {
+		t.Fatal(err)
+	}
+	fddsPlans.mu.Lock()
+	kept := fddsPlans.plan.If
+	fddsPlans.mu.Unlock()
+	if kept["1p"] != "1p" || kept["5s"] != "9s" || len(kept) != 2 {
+		t.Fatalf("the plan's if: %v", kept)
+	}
+}
