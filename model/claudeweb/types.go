@@ -4,6 +4,9 @@ import "encoding/json"
 
 // CompletionRequest is the request body sent to the claude.ai web API.
 type CompletionRequest struct {
+	// Low: a layer's request — the game's go first for the rate window (api_window.go acquireAs); not
+	// sent to the proxy
+	Low                      bool                      `json:"-"`
 	Prompt                   string                    `json:"prompt"`
 	Timezone                 string                    `json:"timezone,omitempty"`
 	Locale                   string                    `json:"locale,omitempty"`

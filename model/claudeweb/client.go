@@ -196,7 +196,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		// 5m7s wait for a slot was judged "no byte from the stream for 5m0s" and the
 		// request, not yet sent, was cancelled.
 		watch.pause()
-		slot := windowFor(cookie).acquire()
+		slot := windowFor(cookie).acquireAs(req.Low)
 		watch.touch()
 		resp, err := c.httpClient.Do(httpReq)
 		if err == nil {
@@ -346,7 +346,7 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 		httpReq.Header.Set("Cookie", cookie)
 		httpReq = httpReq.WithContext(httptrace.WithClientTrace(httpReq.Context(), c.stats.trace()))
 		watch.pause()
-		slot := windowFor(cookie).acquire()
+		slot := windowFor(cookie).acquireAs(req.Low)
 		watch.touch()
 		resp, err := c.httpClient.Do(httpReq)
 		if err == nil {

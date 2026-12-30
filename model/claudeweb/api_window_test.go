@@ -1,6 +1,7 @@
 package claudeweb
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -286,5 +287,59 @@ func TestASpentQuotaDoesNotNarrowTheWindow(t *testing.T) {
 	}
 	if !isQuotaSpent(spent) || throttlesWindow(spent) || isQuotaSpent(often) {
 		t.Fatalf("a spent quota: spent %v, narrows %v; too often taken as spent %v", isQuotaSpent(spent), throttlesWindow(spent), isQuotaSpent(often))
+	}
+}
+
+// A layer's request leaves one slot for the game's and waits while one of the game's waits; the
+// game's takes the last slot.
+func TestALayersRequestLeavesASlotForTheGame(t *testing.T) {
+	now := time.Unix(1000, 0)
+	w := newAPIWindow(3, 5*time.Minute)
+	w.now = func() time.Time { return now }
+	slept := 0
+	w.sleep = func(d time.Duration) { slept++; now = now.Add(d) }
+	w.acquireAs(true)
+	w.acquireAs(true) // 2 of 3: one left for the game
+	if slept != 0 || w.used() != 2 {
+		t.Fatalf("two layer requests: used %d, slept %d", w.used(), slept)
+	}
+	w.acquireAs(false) // the game takes the last slot at once
+	if slept != 0 || w.used() != 3 {
+		t.Fatalf("the game's request: used %d, slept %d", w.used(), slept)
+	}
+	w2 := newAPIWindow(3, 5*time.Minute)
+	w2.now = func() time.Time { return now }
+	w2.acquireAs(true)
+	w2.acquireAs(true)
+	w2.sleep = func(d time.Duration) { slept++; now = now.Add(d) }
+	before := slept
+	w2.acquireAs(true) // a third layer request waits for a slot to come back, not taking the game's
+	if slept == before {
+		t.Fatalf("a layer's request took the game's slot")
+	}
+	w3 := newAPIWindow(3, 5*time.Minute)
+	w3.now = func() time.Time { return now }
+	w3.liveWaiting = 1 // a request of the game's waiting
+	looked := 0
+	w3.sleep = func(d time.Duration) {
+		looked++
+		if looked == 2 {
+			w3.mu.Lock()
+			w3.liveWaiting = 0
+			w3.mu.Unlock()
+		}
+		now = now.Add(d)
+	}
+	w3.acquireAs(true)
+	if looked < 2 {
+		t.Fatalf("a layer's request did not wait while the game's waited: looked %d", looked)
+	}
+}
+
+// A request's Low is not sent to the proxy.
+func TestARequestsLowIsNotSent(t *testing.T) {
+	b, _ := json.Marshal(&CompletionRequest{Low: true, Prompt: "p"})
+	if strings.Contains(string(b), "Low") || strings.Contains(string(b), "low") {
+		t.Fatalf("%s", b)
 	}
 }

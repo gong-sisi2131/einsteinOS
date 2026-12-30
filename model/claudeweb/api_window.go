@@ -55,6 +55,9 @@ type apiWindow struct {
 	// slots in the file of another account — or of none — are not counted
 	account   string
 	otherSaid bool
+	// liveWaiting: requests of the live game waiting for a slot now; a low request (a layer's) waits
+	// while any does, and leaves one slot for them (acquireAs)
+	liveWaiting int
 }
 
 func newAPIWindow(limit int, dur time.Duration) *apiWindow {
@@ -271,7 +274,23 @@ func (w *apiWindow) saveLocked() {
 
 // acquire blocks until a slot is free, takes it, and returns its time (the handle
 // refund needs).
-func (w *apiWindow) acquire() time.Time {
+func (w *apiWindow) acquire() time.Time { return w.acquireAs(false) }
+
+// acquireAs is acquire for a request of the live game, or — low — of a layer: a low request waits
+// while a live one waits for a slot, and takes one only when it leaves one free for the game (when the
+// window lets two or more out): 12/30 03:59:54 the pool's priming waited 3m58s for slots a layer's
+// conversation held.
+func (w *apiWindow) acquireAs(low bool) time.Time {
+	if !low {
+		w.mu.Lock()
+		w.liveWaiting++
+		w.mu.Unlock()
+		defer func() {
+			w.mu.Lock()
+			w.liveWaiting--
+			w.mu.Unlock()
+		}()
+	}
 	for {
 		w.mu.Lock()
 		w.mergeFromDiskLocked()
@@ -283,14 +302,26 @@ func (w *apiWindow) acquire() time.Time {
 			w.capSince = w.capSince.Add(w.dur)
 			log.Printf("api_throttle: %v without a refusal from the proxy — the window lets %d out", w.dur, w.cap)
 		}
-		if len(w.times) < w.cap {
+		free := w.cap
+		if low && w.cap >= 2 {
+			free = w.cap - 1 // one left for the game
+		}
+		if len(w.times) < free && (!low || w.liveWaiting == 0) {
 			w.times = append(w.times, now)
 			w.saveLocked()
 			w.mu.Unlock()
 			return now
 		}
-		wait := w.times[0].Add(w.dur).Sub(now) + time.Second
+		wait := time.Second // a low request looks again soon: the game's may have gone
+		if len(w.times) >= free && len(w.times) > 0 {
+			wait = w.times[0].Add(w.dur).Sub(now) + time.Second
+		}
 		n := len(w.times)
+		if low && len(w.times) < free {
+			w.mu.Unlock()
+			w.sleep(wait)
+			continue
+		}
 		w.mu.Unlock()
 		log.Printf("api_throttle: %d requests in the last %v, sleeping %v",
 			n, w.dur, wait.Truncate(time.Second))

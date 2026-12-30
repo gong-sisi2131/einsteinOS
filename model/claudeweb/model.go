@@ -814,6 +814,10 @@ func (m *Model) completionLoop(ctx context.Context, convID string, webReq *Compl
 		}, nil)
 	}
 
+	// a layer's conversation asks only with what the game leaves (api_window.go acquireAs): 12/30 03:59
+	// the pool's priming waited 3m58s for slots a layer's held; the person, 12/30: layer的积累不应该影响
+	// 当前想跑的
+	webReq.Low = isChild && childRole == kernel.RoleFddsLayer
 	// the first send of a new conversation: CreateConversationParams is cleared once it went out
 	newConversation := webReq.CreateConversationParams != nil
 
