@@ -963,7 +963,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	if len(*prompts) != 1 {
 		t.Fatalf("%d conversations", len(*prompts))
 	}
-	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 1 with none played, 1 played before the answer was there") {
+	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 0 at the game's timeout, 1 with none played, 1 played before the answer was there") {
 		t.Fatalf("stat: %s", st)
 	}
 	enc := `played: [["1.3 discard","5p","5p",3.2,7.5],["1.11 discard","W","1p",11.2,6.5],["1.19 discard","8s","-",4.0,null]]`
@@ -1070,5 +1070,23 @@ func TestAHandsResultIsCountedByWhoseAnswersWereShown(t *testing.T) {
 	fddsLayerCountResult(1200000, 0, 4)
 	if st := fddsLayerStat(); !strings.Contains(st, "results: 2 hand(s) -6180000, the plan's shown most in 1 (-7380000), the conversation's in 1 (+1200000)") {
 		t.Fatalf("status: %s", st)
+	}
+}
+
+// A play at the game's timeout is the game's — not counted the same or otherwise; one before it is.
+func TestAPlayAtTheGamesTimeoutIsTheGames(t *testing.T) {
+	cases := map[string]fddsOutcome{
+		"none":     {Answered: "2m", Played: "-"},
+		"timeout":  {Answered: "6m", Played: "3m", PlayedS: 13.5},
+		"same":     {Answered: "9m", Played: "9m", PlayedS: 7.0},
+		"differed": {Answered: "9p", Played: "C", PlayedS: 9.0},
+	}
+	for want, o := range cases {
+		if got := fddsPlayedHow(o); got != want {
+			t.Fatalf("%+v: %s, want %s", o, got, want)
+		}
+	}
+	if got := fddsPlayedHow(fddsOutcome{Answered: "6m", Played: "6m", PlayedS: 13.1}); got != "timeout" {
+		t.Fatalf("the same tile at the timeout: %s", got)
 	}
 }

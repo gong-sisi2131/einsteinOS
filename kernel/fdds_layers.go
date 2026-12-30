@@ -76,6 +76,7 @@ var fddsLayers struct {
 	differed     int    // answered decisions played otherwise (the marker clicked elsewhere, or not followed)
 	unplayed     int    // answered decisions after which this player made no action
 	beforeAnswer int    // answered decisions played before their answer was on the answers branch
+	autoPlayed   int    // answered decisions played at the game's timeout (FddsAutoPlayAfter): by the game
 	// the hands' results (this player's score change at each settlement), all and by whose answers
 	// were mostly the ones shown — the plan's or the conversation's
 	results, planResults, convResults int64
@@ -348,7 +349,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	if outs, err := fddsLayerOutcomesFn(records, head); err != nil {
 		log.Printf("[fdds_layers] the hand %s..%s: answered against played not read: %v", dash7(upto), short7(head), err)
 	} else {
-		followed, differed, none, late := 0, 0, 0, 0
+		followed, differed, none, late, auto := 0, 0, 0, 0, 0
 		secs := func(v float64) string {
 			if v < 0 {
 				return "?"
@@ -357,11 +358,14 @@ func fddsLayerUpdate(n int, upto, head string) {
 		}
 		for _, o := range outs {
 			mark := ""
-			switch {
-			case o.Played == "-":
+			switch fddsPlayedHow(o) {
+			case "none":
 				none++
 				mark = " (none played after it)"
-			case o.Played == o.Answered:
+			case "timeout":
+				auto++
+				mark = " (at the game's timeout: played by the game, not counted the same or otherwise)"
+			case "same":
 				followed++
 			default:
 				differed++
@@ -378,6 +382,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		l.differed += differed
 		l.unplayed += none
 		l.beforeAnswer += late
+		l.autoPlayed += auto
 		l.lastOutcomes = outs
 		l.mu.Unlock()
 		handOuts = outs
@@ -908,8 +913,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -1029,6 +1034,26 @@ func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
 	// there, by the branch's time, the feed's 2-4 s before it; the person, 12/30: 用"推送时间"和"分支时间"
 	// 里更早的那个作为"答案到达"
 	return fddsWithBoth(fddsOutcomesIn(recs, answered, fddsArrival(answered, answeredAt, fddsFeedSentAt()))), nil
+}
+
+// FddsAutoPlayAfter: a play this long or longer after its decision came is the game's own at its
+// timeout, not the player's — 12/30 the person: 实际出牌落在 11～13 秒的情况就是时间到了自动出牌了; and
+// 12/30 13:02: 9.81 and 9.97 played 3m at 13.9 s and 13.5 s, a tile neither answer named.
+var FddsAutoPlayAfter = 11 * time.Second
+
+// fddsPlayedHow: what a decision's play says of its answer — "none" played, "timeout" (played by the
+// game at its timeout, FddsAutoPlayAfter, not counted the same or otherwise: the player did not
+// choose it), "same", or "differed".
+func fddsPlayedHow(o fddsOutcome) string {
+	switch {
+	case o.Played == "-":
+		return "none"
+	case o.PlayedS >= FddsAutoPlayAfter.Seconds():
+		return "timeout"
+	case o.Played == o.Answered:
+		return "same"
+	}
+	return "differed"
 }
 
 // fddsWithBoth: each outcome with the plan's answer and the conversation's own when both answered its
