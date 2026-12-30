@@ -69,31 +69,35 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 var fddsLayers struct {
 	mu           sync.Mutex
 	updating     bool
-	failedFor    string        // the hand's ref a layer was not kept, or not made, for: not tried again until it moves
-	skipped      int           // hands with no decision answered: no layer after the base made from them
-	brokenOff    int           // hands whose segments hold no settlement: the capture broke off, no hand over
-	followed     int           // answered decisions played as answered
-	differed     int           // answered decisions played otherwise (the marker clicked elsewhere, or not followed)
-	unplayed     int           // answered decisions after which this player made no action
-	beforeAnswer int           // answered decisions played before their answer was on the answers branch
-	lastOutcomes []fddsOutcome // the last hand's
-	syncWait     time.Time     // the records not fetched: not tried again before this
-	syncFailed   int
-	made         int
-	failed       int
-	prevHead     string // the layers' repository's HEAD before the layer being made: back to it when it is not kept
-	lastFrom     string // the last hand given to a layer: the hand's ref from …
-	lastTo       string // … to
-	inferring    bool   // a commit's line being pushed
-	pending      string // KEEP_LAST(1): the newest commit read while one was pushed
-	inferred     int
-	pushed       int
-	passed       int // commits passed over for a newer one
-	lastTook     time.Duration
-	lastErr      string
-	lobby        bool   // a layer kept the pool's conversations waiting are not yet told of
-	listHead     string // the layers' repository's HEAD {layers} was read at
-	list         string // {layers}
+	failedFor    string // the hand's ref a layer was not kept, or not made, for: not tried again until it moves
+	skipped      int    // hands with no decision answered: no layer after the base made from them
+	brokenOff    int    // hands whose segments hold no settlement: the capture broke off, no hand over
+	followed     int    // answered decisions played as answered
+	differed     int    // answered decisions played otherwise (the marker clicked elsewhere, or not followed)
+	unplayed     int    // answered decisions after which this player made no action
+	beforeAnswer int    // answered decisions played before their answer was on the answers branch
+	// the hands' results (this player's score change at each settlement), all and by whose answers
+	// were mostly the ones shown — the plan's or the conversation's
+	results, planResults, convResults int64
+	resulted, planHands, convHands    int
+	lastOutcomes                      []fddsOutcome // the last hand's
+	syncWait                          time.Time     // the records not fetched: not tried again before this
+	syncFailed                        int
+	made                              int
+	failed                            int
+	prevHead                          string // the layers' repository's HEAD before the layer being made: back to it when it is not kept
+	lastFrom                          string // the last hand given to a layer: the hand's ref from …
+	lastTo                            string // … to
+	inferring                         bool   // a commit's line being pushed
+	pending                           string // KEEP_LAST(1): the newest commit read while one was pushed
+	inferred                          int
+	pushed                            int
+	passed                            int // commits passed over for a newer one
+	lastTook                          time.Duration
+	lastErr                           string
+	lobby                             bool   // a layer kept the pool's conversations waiting are not yet told of
+	listHead                          string // the layers' repository's HEAD {layers} was read at
+	list                              string // {layers}
 }
 
 // fddsLayerGitEnv: ssh as ls-remote's (its connection kept), the deploy key, and an author.
@@ -377,6 +381,17 @@ func fddsLayerUpdate(n int, upto, head string) {
 		l.lastOutcomes = outs
 		l.mu.Unlock()
 		handOuts = outs
+	}
+	// the hand's result — this player's score change at its settlement — beside whose answers were the
+	// ones shown: what the plan's and the conversation's are compared by, not whether the disc was
+	// followed (12/30 07:41:45: 11 of 11 the plan's "the same", the disc the player followed); the
+	// person, 12/30: 对照加上这一局的结果（结算里的输赢分数）
+	if res, ok, err := fddsLayerResultFn(records, head); err != nil {
+		log.Printf("[fdds_layers] the hand %s..%s: its result not read: %v", dash7(upto), short7(head), err)
+	} else if ok {
+		plan, conv := fddsShownBy(handOuts)
+		log.Printf("[fdds_layers] the hand %s..%s: result %+d — %d decision(s) shown from the plan, %d from the conversation", dash7(upto), short7(head), res, plan, conv)
+		fddsLayerCountResult(res, plan, conv)
 	}
 	// layer 1 is the base, from the records as they are; a layer after it is made from what the remote
 	// decisions of the last hand were — none on the answers branch for its commits, nothing new to
@@ -893,8 +908,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d with none played, %d played before the answer was there; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.unplayed, l.beforeAnswer, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -1059,6 +1074,64 @@ func fddsBothText(o fddsOutcome, secs func(float64) string) string {
 	}
 	return fmt.Sprintf(" — the plan's %s (%s after it, %s), the conversation's %s (%s after it, %s), %s first",
 		o.Plan, secs(o.PlanS), same(o.Plan), o.Conv, secs(o.ConvS), same(o.Conv), first)
+}
+
+// fddsLayerResultFn: the hand's result at head — this player's score change at its settlement — and
+// whether there is one (a test's own).
+var fddsLayerResultFn = fddsLayerResult
+
+func fddsLayerResult(records, head string) (int64, bool, error) {
+	_, recs, err := fddsLayerHandRecords(records, head)
+	if err != nil {
+		return 0, false, err
+	}
+	tb := nnmj.NewTable()
+	h := nnmj.NewHand()
+	for _, r := range recs {
+		for _, e := range tb.Feed(r) {
+			h.Follow(e)
+		}
+	}
+	return h.Result, h.Settled && h.MySeat >= 0, nil
+}
+
+// fddsShownBy: how many of a hand's answered decisions showed the plan's answer and how many the
+// conversation's — the one that came first when both answered, the plan's when it alone did.
+func fddsShownBy(outs []fddsOutcome) (plan, conv int) {
+	fddsPlans.mu.Lock()
+	defer fddsPlans.mu.Unlock()
+	for _, o := range outs {
+		switch {
+		case o.Plan != "" && o.Conv != "":
+			if o.PlanFirst {
+				plan++
+			} else {
+				conv++
+			}
+		case fddsPlans.planned[o.Key] != "":
+			plan++
+		default:
+			conv++
+		}
+	}
+	return plan, conv
+}
+
+// fddsLayerCountResult adds a hand's result to the status's, and to the plan's or the conversation's
+// by whose answers were shown most in it.
+func fddsLayerCountResult(res int64, plan, conv int) {
+	l := &fddsLayers
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.resulted++
+	l.results += res
+	if plan > conv {
+		l.planHands++
+		l.planResults += res
+	} else if conv > 0 {
+		l.convHands++
+		l.convResults += res
+	}
 }
 
 // fddsArrival: when each answered decision's answer arrived — the earlier of its first commit on the

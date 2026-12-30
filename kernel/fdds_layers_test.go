@@ -1042,3 +1042,33 @@ func TestAnOutcomeHasThePlansAnswerAndTheConversations(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 }
+
+// A hand's result goes to the status, and to the plan's or the conversation's by whose answers were
+// shown most in it — the one that came first when both answered.
+func TestAHandsResultIsCountedByWhoseAnswersWereShown(t *testing.T) {
+	oldDir := FddsLayersDir
+	FddsLayersDir = t.TempDir()
+	defer func() {
+		FddsLayersDir = oldDir
+		fddsPlans.planned = nil
+		l := &fddsLayers
+		l.mu.Lock()
+		l.results, l.planResults, l.convResults, l.resulted, l.planHands, l.convHands = 0, 0, 0, 0, 0, 0
+		l.mu.Unlock()
+	}()
+	fddsPlans.planned = map[string]string{"6.74 discard": "4p"}
+	outs := []fddsOutcome{
+		{Key: "6.17 discard", Plan: "6p", Conv: "F", PlanFirst: true},
+		{Key: "6.74 discard"},
+		{Key: "6.3 discard"},
+	}
+	plan, conv := fddsShownBy(outs)
+	if plan != 2 || conv != 1 {
+		t.Fatalf("shown: plan %d, conversation %d", plan, conv)
+	}
+	fddsLayerCountResult(-7380000, plan, conv)
+	fddsLayerCountResult(1200000, 0, 4)
+	if st := fddsLayerStat(); !strings.Contains(st, "results: 2 hand(s) -6180000, the plan's shown most in 1 (-7380000), the conversation's in 1 (+1200000)") {
+		t.Fatalf("status: %s", st)
+	}
+}
