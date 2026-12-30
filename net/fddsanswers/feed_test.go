@@ -34,7 +34,7 @@ func TestTheFeedGivesTheKernelsAnswersAsTheyCome(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		select {
 		case a := <-got:
-			if a.Sha != fmt.Sprintf("4b1c663%d", i) || a.Choice != "4m" || a.Seq != "1.65" || a.Pending != "discard" || a.Drawn != "4m" || len(a.Hand) != 2 {
+			if a.Sha != fmt.Sprintf("4b1c663%d", i) || a.Choice != "4m" || a.Seq != "1.65" || a.Pending != "discard" || a.Drawn != "4m" || len(a.Hand) != 2 || a.By != "kernel" {
 				t.Fatalf("answer %d: %+v", i, a)
 			}
 		case <-time.After(5 * time.Second):

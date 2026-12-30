@@ -194,7 +194,8 @@ func (w *Watcher) answerLine(at, msg string) (string, bool) {
 	// the answer to its hook first, before anything that goes to the network: the marker on PC1 is
 	// due now (12/18 20:46-20:51 it waited on a fetch of the segment commit a answer, 10-20 s each)
 	if w.Each != nil {
-		a := Answer{Sha: sha, Choice: choice, Pending: stateField(body, "pending"), Drawn: stateField(body, "drawn"), Hand: stateHand(body)}
+		a := Answer{Sha: sha, Choice: choice, Pending: stateField(body, "pending"), Drawn: stateField(body, "drawn"), Hand: stateHand(body),
+			By: strings.TrimSpace(strings.TrimPrefix(firstWith(body, "by:"), "by:"))}
 		if ds := strings.Fields(firstWith(body, "decision ")); len(ds) >= 4 {
 			a.Seq, a.Kind = ds[2], ds[3]
 		}
@@ -370,6 +371,10 @@ func (w *Watcher) canvasFor(sha string) string {
 type Answer struct {
 	Sha, Choice, Seq, Kind, Pending, Drawn string
 	Hand                                   []string
+	// By: who pushed it, its commit's "by:" line — kernel for the kernel's push of the answer it took
+	// and showed first, conversation for a conversation's own -choice (cmd/fddsgame answerBy); "" for
+	// an answer older than the line
+	By string
 }
 
 func firstWith(body, prefix string) string {

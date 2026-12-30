@@ -44,7 +44,7 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 		t.Fatalf("start: %v %q", err, mails)
 	}
 	run(at("2026-12-18T08:49:03Z"), pc1, "commit", "-q", "--allow-empty", "-m", seg+" N",
-		"-m", "decision c 17 discard\n建议 打 北风；摸到 四条；手牌 字 北风\nstate pending=discard drawn=4s hand=[4s N]")
+		"-m", "decision c 17 discard\n建议 打 北风；摸到 四条；手牌 字 北风\nstate pending=discard drawn=4s hand=[4s N]\nby: kernel")
 	run(at("2026-12-18T08:49:30Z"), pc1, "commit", "-q", "--allow-empty", "-m", "not an answer")
 	run(at("2026-12-18T08:49:40Z"), pc1, "commit", "-q", "--allow-empty", "-m", seg+" pong")
 	run(nil, pc1, "push", "-q", "origin", "answers")
@@ -53,7 +53,7 @@ func TestAnswersPushedAreMailedWithTheirAdviceAndTime(t *testing.T) {
 	if err := w.Step(); err != nil {
 		t.Fatal(err)
 	}
-	if len(each) != 2 || each[0].Seq != "17" || each[0].Kind != "discard" || each[0].Drawn != "4s" || len(each[0].Hand) != 2 || each[1].Choice != "pong" {
+	if len(each) != 2 || each[0].Seq != "17" || each[0].Kind != "discard" || each[0].Drawn != "4s" || len(each[0].Hand) != 2 || each[1].Choice != "pong" || each[0].By != "kernel" || each[1].By != "" {
 		t.Fatalf("each: %+v", each)
 	}
 	want := "fdds 建议 打 北风（2 个决策）\n建议 打 北风；摸到 四条；手牌 字 北风；从左数第1张 中心=(1229.0,967.9)｜6s 按时\npong｜43s 超时\n"

@@ -75,7 +75,7 @@ func feedOnce(ctx context.Context, url string, each func(Answer, float64), say f
 		if err := json.Unmarshal([]byte(l), &f); err != nil || f.Sha == "" || f.Choice == "" {
 			continue
 		}
-		each(Answer{Sha: f.Sha, Choice: f.Choice, Seq: f.Seq, Kind: f.Kind, Pending: f.Pending, Drawn: f.Drawn, Hand: f.Hand}, f.Took)
+		each(Answer{Sha: f.Sha, Choice: f.Choice, Seq: f.Seq, Kind: f.Kind, Pending: f.Pending, Drawn: f.Drawn, Hand: f.Hand, By: "kernel"}, f.Took) // the feed sends the kernel's only
 	}
 	if err := sc.Err(); err != nil {
 		return err
