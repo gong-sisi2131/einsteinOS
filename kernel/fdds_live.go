@@ -27,12 +27,14 @@ var fddsLive struct {
 	fetched  string     // the newest commit fetched
 }
 
-// fddsLiveDir is the mirror: beside the layers, or in the temp dir.
+// fddsLiveDir is the mirror: beside the layers, or in the temp dir — its own directory, not the
+// layers' .live checkout (fdds_layers.go), whose git the mirror's ran into: 12/30 02:27:29 "the mirror
+// at 4c6816c: … a git process may have crashed in this repository earlier: remove the file manually".
 func fddsLiveDir() string {
 	if FddsLayersDir != "" {
-		return FddsLayersDir + ".live"
+		return FddsLayersDir + ".mirror"
 	}
-	return filepath.Join(os.TempDir(), "fdds_live")
+	return filepath.Join(os.TempDir(), "fdds_mirror")
 }
 
 // fddsSazGitEnv: the environment git reaches the capture's repository with — this machine's key.

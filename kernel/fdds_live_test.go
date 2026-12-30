@@ -188,3 +188,13 @@ func TestTheLiveMirrorReadsTheHandAtACommit(t *testing.T) {
 	}
 	t.Fatalf("main moved and the mirror did not follow")
 }
+
+// The mirror is a directory of its own, not the layers' .live checkout whose git it ran into.
+func TestTheMirrorIsNotTheLayersCheckout(t *testing.T) {
+	old := FddsLayersDir
+	defer func() { FddsLayersDir = old }()
+	FddsLayersDir = "/root/fdds_layers"
+	if d := fddsLiveDir(); d == FddsLayersDir+".live" || d != "/root/fdds_layers.mirror" {
+		t.Fatalf("the mirror: %s", d)
+	}
+}
