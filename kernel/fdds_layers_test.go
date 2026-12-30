@@ -933,10 +933,17 @@ func TestEachAnswerIsSetAgainstWhatThePlayerPlayedNext(t *testing.T) {
 		}
 		recs = append(recs, r)
 	}
-	outs := fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p", "1.11 discard": "W", "1.38 claim": "pong", "1.99 discard": "E"})
-	want := []fddsOutcome{{"1.3 discard", "5p", "5p"}, {"1.11 discard", "W", "1p"}, {"1.38 claim", "pong", "pong"}, {"1.99 discard", "E", "-"}}
-	if fmt.Sprint(outs) != fmt.Sprint(want) {
-		t.Fatalf("outcomes:\n%v\nwant\n%v", outs, want)
+	outs := fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p", "1.11 discard": "W", "1.38 claim": "pong", "1.99 discard": "E"}, nil)
+	var got []string
+	for _, o := range outs {
+		got = append(got, o.Key+" "+o.Answered+" "+o.Played)
+	}
+	want := []string{"1.3 discard 5p 5p", "1.11 discard W 1p", "1.38 claim pong pong", "1.99 discard E -"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("outcomes:\n%v\nwant\n%v", got, want)
+	}
+	if outs[0].PlayedS < 0 || outs[0].PlayedS > 60 || outs[0].AnswerS != -1 || outs[0].Late {
+		t.Fatalf("with no answer's time: %+v", outs[0])
 	}
 }
 
@@ -945,7 +952,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	repo, hand := fddsLayerCapture(t)
 	_, prompts := fddsLayerTest(t, repo)
 	fddsLayerOutcomesFn = func(records, head string) ([]fddsOutcome, error) {
-		return []fddsOutcome{{"1.3 discard", "5p", "5p"}, {"1.11 discard", "W", "1p"}, {"1.19 discard", "8s", "-"}}, nil
+		return []fddsOutcome{{Key: "1.3 discard", Answered: "5p", Played: "5p", AnswerS: 3.2, PlayedS: 7.5}, {Key: "1.11 discard", Answered: "W", Played: "1p", AnswerS: 11.2, PlayedS: 6.5, Late: true}, {Key: "1.19 discard", Answered: "8s", Played: "-", AnswerS: 4, PlayedS: -1}}, nil
 	}
 	now := time.Unix(5000, 0)
 	fddsSazNow = func() time.Time { return now }
@@ -956,7 +963,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	if len(*prompts) != 1 {
 		t.Fatalf("%d conversations", len(*prompts))
 	}
-	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 1 with none played") {
+	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 1 with none played, 1 played before the answer was there") {
 		t.Fatalf("stat: %s", st)
 	}
 	enc := `played: [["1.3 discard","5p","5p"],["1.11 discard","W","1p"],["1.19 discard","8s","-"]]`
@@ -965,5 +972,42 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	}
 	if hints := fddsFormat(FddsLayerHints, fddsLayerFields()); !strings.Contains(hints, enc) {
 		t.Fatalf("the pool's lines lack them:\n%s", hints)
+	}
+}
+
+// Each answered decision of the 1215 hand is set against when its answer came and when its action
+// was played, from the decision: an answer committed after the play is "played before the answer was
+// there" (12/30 1.73: answered F, played 4m — the last decision's answer still on the screen).
+func TestAnAnswerAfterThePlayIsSaidToHaveComeTooLate(t *testing.T) {
+	f, err := os.Open("../net/nnmj/testdata/1215_game.tap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var recs []any
+	rd := fiddler.NewReader(f)
+	for {
+		r, err := rd.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+	}
+	first := fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p"}, nil)
+	if len(first) != 1 || first[0].PlayedS < 0 {
+		t.Fatalf("the play's time: %+v", first)
+	}
+	// an answer committed long before the hand, and one a day after it
+	outs := fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p"}, map[string]time.Time{"1.3 discard": time.Unix(0, 0)})
+	if outs[0].Late || outs[0].AnswerS >= 0 && outs[0].AnswerS > outs[0].PlayedS {
+		t.Fatalf("an answer long before: %+v", outs[0])
+	}
+	far := time.Now().Add(24 * time.Hour)
+	outs = fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p"}, map[string]time.Time{"1.3 discard": far})
+	if !outs[0].Late || outs[0].AnswerS <= outs[0].PlayedS {
+		t.Fatalf("an answer after the play: %+v", outs[0])
 	}
 }

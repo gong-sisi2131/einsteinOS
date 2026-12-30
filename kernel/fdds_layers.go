@@ -75,6 +75,7 @@ var fddsLayers struct {
 	followed     int           // answered decisions played as answered
 	differed     int           // answered decisions played otherwise (the marker clicked elsewhere, or not followed)
 	unplayed     int           // answered decisions after which this player made no action
+	beforeAnswer int           // answered decisions played before their answer was on the answers branch
 	lastOutcomes []fddsOutcome // the last hand's
 	syncWait     time.Time     // the records not fetched: not tried again before this
 	syncFailed   int
@@ -343,7 +344,13 @@ func fddsLayerUpdate(n int, upto, head string) {
 	if outs, err := fddsLayerOutcomesFn(records, head); err != nil {
 		log.Printf("[fdds_layers] the hand %s..%s: answered against played not read: %v", dash7(upto), short7(head), err)
 	} else {
-		followed, differed, none := 0, 0, 0
+		followed, differed, none, late := 0, 0, 0, 0
+		secs := func(v float64) string {
+			if v < 0 {
+				return "?"
+			}
+			return fmt.Sprintf("%.1fs", v)
+		}
 		for _, o := range outs {
 			mark := ""
 			switch {
@@ -356,12 +363,17 @@ func fddsLayerUpdate(n int, upto, head string) {
 				differed++
 				mark = " (differed)"
 			}
-			log.Printf("[fdds_layers] %s: answered %s, played %s%s", o.Key, o.Answered, o.Played, mark)
+			if o.Late {
+				late++
+				mark += " — played before the answer was there"
+			}
+			log.Printf("[fdds_layers] %s: answered %s (%s after it), played %s (%s after it)%s", o.Key, o.Answered, secs(o.AnswerS), o.Played, secs(o.PlayedS), mark)
 		}
 		l.mu.Lock()
 		l.followed += followed
 		l.differed += differed
 		l.unplayed += none
+		l.beforeAnswer += late
 		l.lastOutcomes = outs
 		l.mu.Unlock()
 		handOuts = outs
@@ -871,8 +883,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d with none played; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.unplayed, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d with none played, %d played before the answer was there; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.unplayed, l.beforeAnswer, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -931,6 +943,11 @@ func fddsLayerHandSettled(records, head string) (bool, string) {
 // server took next from this player ("-": none came).
 type fddsOutcome struct {
 	Key, Answered, Played string
+	// AnswerS and PlayedS: the seconds from the decision (the event that put it before the player, the
+	// server's time as PC1 read it) to its first answer on the answers branch (that commit's time) and to
+	// the action played (its event's time); -1 unknown. Late: played before the answer was there.
+	AnswerS, PlayedS float64
+	Late             bool
 }
 
 // fddsLayerOutcomesFn: the answered decisions of the hand up to head and what was played at each.
@@ -945,31 +962,46 @@ func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := fddsLayerGit(records, time.Minute, "log", "--format=%b%x1e", "-500", "refs/remotes/origin/"+FddsSazAnswerBranch, "--")
+	out, err := fddsLayerGit(records, time.Minute, "log", "--format=%ct%x1f%b%x1e", "-500", "refs/remotes/origin/"+FddsSazAnswerBranch, "--")
 	if err != nil {
 		return nil, fmt.Errorf("the answers branch: %v", err)
 	}
-	answered := map[string]string{} // "<deal>.<seq> <kind>" -> choice, the newest answer of each
-	for _, body := range strings.Split(out, "\x1e") {
+	answered := map[string]string{}      // "<deal>.<seq> <kind>" -> choice, the newest answer of each
+	answeredAt := map[string]time.Time{} // and when its first answer was committed
+	for _, rec := range strings.Split(out, "\x1e") {
+		ct, body, ok := strings.Cut(strings.TrimLeft(rec, "\n"), "\x1f")
+		if !ok {
+			continue
+		}
+		at := time.Time{}
+		if n, err := strconv.ParseInt(strings.TrimSpace(ct), 10, 64); err == nil {
+			at = time.Unix(n, 0)
+		}
 		for _, l := range strings.Split(body, "\n") {
 			f := strings.Fields(l)
 			if len(f) == 5 && f[0] == "decision" && f[1] == capture {
-				if _, ok := answered[f[2]+" "+f[3]]; !ok {
-					answered[f[2]+" "+f[3]] = f[4]
+				k := f[2] + " " + f[3]
+				if _, ok := answered[k]; !ok {
+					answered[k] = f[4]
+				}
+				if !at.IsZero() { // newest first: the last one seen is the first committed
+					answeredAt[k] = at
 				}
 			}
 		}
 	}
-	return fddsOutcomesIn(recs, answered), nil
+	return fddsOutcomesIn(recs, answered, answeredAt), nil
 }
 
 // fddsOutcomesIn follows the records' hands: at each answered decision (answered, by "<deal>.<seq>
 // <kind>"), the action this player made next as the server took it; the last deal's, in order, and
 // those answered after which no action of this player came, with "-".
-func fddsOutcomesIn(recs []any, answered map[string]string) []fddsOutcome {
+func fddsOutcomesIn(recs []any, answered map[string]string, answeredAt map[string]time.Time) []fddsOutcome {
 	tb := nnmj.NewTable()
 	h := nnmj.NewHand()
 	played := map[string]string{}
+	decidedAt := map[string]time.Time{} // when each decision came before the player
+	playedAt := map[string]time.Time{}  // when its action was played
 	var order []string
 	key := "" // the decision last pending: the client's own my_discard clears it before the server's discard comes
 	for _, r := range recs {
@@ -979,30 +1011,60 @@ func fddsOutcomesIn(recs []any, answered map[string]string) []fddsOutcome {
 			}
 			before := h.Acts
 			h.Follow(e)
+			at := fddsEventAt(e)
+			if h.Pending != "" {
+				k := fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
+				if _, ok := decidedAt[k]; !ok && !at.IsZero() {
+					decidedAt[k] = at
+				}
+			}
 			if key != "" && h.Acts > before {
 				if _, ok := played[key]; !ok {
 					played[key] = h.Played
+					playedAt[key] = at
 					order = append(order, key)
 				}
 				key = ""
 			}
 		}
 	}
+	since := func(k string, t time.Time) float64 {
+		d, ok := decidedAt[k]
+		if !ok || t.IsZero() {
+			return -1
+		}
+		return t.Sub(d).Seconds()
+	}
+	outcome := func(k, a, p string) fddsOutcome {
+		o := fddsOutcome{Key: k, Answered: a, Played: p, AnswerS: since(k, answeredAt[k]), PlayedS: since(k, playedAt[k])}
+		o.Late = p != "-" && !answeredAt[k].IsZero() && !playedAt[k].IsZero() && answeredAt[k].After(playedAt[k])
+		return o
+	}
 	last := fmt.Sprintf("%d.", h.Deals)
 	var res []fddsOutcome
 	seen := map[string]bool{}
 	for _, k := range order {
 		if a, ok := answered[k]; ok && strings.HasPrefix(k, last) {
-			res = append(res, fddsOutcome{k, a, played[k]})
+			res = append(res, outcome(k, a, played[k]))
 			seen[k] = true
 		}
 	}
 	for k, a := range answered { // answered, and no action of this player came after it
 		if strings.HasPrefix(k, last) && !seen[k] {
-			res = append(res, fddsOutcome{k, a, "-"})
+			res = append(res, outcome(k, a, "-"))
 		}
 	}
 	return res
+}
+
+// fddsEventAt: an event's time — the frame's DoneRead as PC1's Fiddler wrote it; zero for none.
+func fddsEventAt(e nnmj.Event) time.Time {
+	s, _ := e["at"].(string)
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // fddsLayerHandRecords reads the hand's capture as it was at head — the directory head's commit wrote
