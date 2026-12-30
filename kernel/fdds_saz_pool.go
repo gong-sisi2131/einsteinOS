@@ -146,6 +146,9 @@ func fddsSazMain(sha string) {
 	s := &fddsSaz
 	s.mu.Lock()
 	p, moved := fddsSazPool, sha != "" && s.mainSha != "" && sha != s.mainSha
+	if sha != "" && sha != s.mainSha {
+		fddsLiveMoved(sha) // the mirror follows main: an answer's commit is here when it is taken
+	}
 	if sha != "" {
 		s.mainSha = sha
 		if s.mainSeenAt == nil {

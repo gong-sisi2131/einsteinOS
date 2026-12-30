@@ -1,0 +1,139 @@
+package kernel
+
+// fdds_live: the capture's branch mirrored on this machine as PC1 pushes it — fetched in the
+// background each time main moves (fddsSazMain), its newest commit only (depth 1: the whole tree at
+// it, the segments new since the last fetch the only objects that come) — so that a commit an answer
+// names is here, and the hand at it read here, by the time the answer is taken: the answer goes to
+// PC1 with the state it was made for, at once, not after it went through GitHub.
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/adk/v2/net/nnmj"
+)
+
+// fddsLive: the mirror's state.
+var fddsLive struct {
+	mu       sync.Mutex // one git at a time in the mirror
+	fetching bool       // a background fetch runs
+	fetched  string     // the newest commit fetched
+}
+
+// fddsLiveDir is the mirror: beside the layers, or in the temp dir.
+func fddsLiveDir() string {
+	if FddsLayersDir != "" {
+		return FddsLayersDir + ".live"
+	}
+	return filepath.Join(os.TempDir(), "fdds_live")
+}
+
+// fddsSazGitEnv: the environment git reaches the capture's repository with — this machine's key.
+func fddsSazGitEnv() []string {
+	ssh := FddsSazSSHCommand()
+	if FddsSazKey != "" {
+		ssh += " -i " + FddsSazKey + " -o IdentitiesOnly=yes"
+	}
+	return append(os.Environ(), "GIT_SSH_COMMAND="+ssh, "GIT_TERMINAL_PROMPT=0")
+}
+
+// fddsLiveGit runs git in the mirror; fddsLive.mu held.
+func fddsLiveGit(timeout time.Duration, a ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", fddsLiveDir()}, a...)...)
+	cmd.Env = fddsSazGitEnv()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v %s", a[0], err, fddsTail(strings.TrimSpace(string(out)), 160))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// fddsLiveFetchLocked brings the mirror to the capture's branch now — or to sha, when sha is not
+// on it; fddsLive.mu held.
+func fddsLiveFetchLocked(sha string) error {
+	dir := fddsLiveDir()
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		if out, err := exec.Command("git", "init", "-q", "--bare", dir).CombinedOutput(); err != nil {
+			return fmt.Errorf("git init: %v %s", err, out)
+		}
+	}
+	if _, err := fddsLiveGit(time.Minute, "fetch", "-q", "--depth", "1", FddsSazRepo, "+refs/heads/"+FddsSazBranch+":refs/heads/live"); err != nil {
+		return err
+	}
+	if sha != "" {
+		if _, err := fddsLiveGit(10*time.Second, "cat-file", "-e", sha+"^{commit}"); err != nil {
+			if _, err := fddsLiveGit(time.Minute, "fetch", "-q", "--depth", "1", FddsSazRepo, sha); err != nil {
+				return err
+			}
+		}
+	}
+	if head, err := fddsLiveGit(10*time.Second, "rev-parse", "refs/heads/live"); err == nil {
+		fddsLive.fetched = head
+	}
+	return nil
+}
+
+// fddsLiveMoved: main moved to sha — the mirror fetched in the background, one fetch at a time.
+func fddsLiveMoved(sha string) {
+	if FddsSazRepo == "" || sha == "" {
+		return
+	}
+	l := &fddsLive
+	l.mu.Lock()
+	if l.fetching || l.fetched == sha {
+		l.mu.Unlock()
+		return
+	}
+	l.fetching = true
+	l.mu.Unlock()
+	go func() {
+		l.mu.Lock()
+		err := fddsLiveFetchLocked("")
+		l.fetching = false
+		l.mu.Unlock()
+		if err != nil {
+			log.Printf("[fdds_live] the mirror at %s: %v", short7(sha), fddsTail(err.Error(), 160))
+		}
+	}()
+}
+
+// fddsLiveHand: the hand at sha, read from the mirror (sha fetched first when not there yet) as the
+// decoder reads it — its capture as at sha, every segment in its order, followed by net/nnmj.
+func fddsLiveHand(sha string) (*nnmj.Hand, string, error) {
+	l := &fddsLive
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, err := fddsLiveGit(10*time.Second, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		if err := fddsLiveFetchLocked(sha); err != nil {
+			return nil, "", err
+		}
+	}
+	full, err := fddsLiveGit(10*time.Second, "rev-parse", sha+"^{commit}")
+	if err != nil {
+		return nil, "", err
+	}
+	_, recs, err := fddsLayerHandRecords(fddsLiveDir(), full)
+	if err != nil {
+		return nil, full, err
+	}
+	tb := nnmj.NewTable()
+	h := nnmj.NewHand()
+	for _, r := range recs {
+		for _, e := range tb.Feed(r) {
+			h.Follow(e)
+		}
+	}
+	return h, full, nil
+}

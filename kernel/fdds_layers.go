@@ -1080,7 +1080,8 @@ func fddsEventAt(e nnmj.Event) time.Time {
 // fddsLayerHandRecords reads the hand's capture as it was at head — the directory head's commit wrote
 // its segments in, from the records' git, every segment in its order — as records.
 func fddsLayerHandRecords(records, head string) (string, []any, error) {
-	files, err := fddsLayerGit(records, time.Minute, "diff-tree", "--no-commit-id", "--name-only", "-r", head)
+	// --root: in a shallow clone (the live mirror, depth 1) the commit has no parent here
+	files, err := fddsLayerGit(records, time.Minute, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", head)
 	if err != nil {
 		return "", nil, fmt.Errorf("diff-tree %s: %s", short7(head), fddsTail(err.Error(), 120))
 	}
