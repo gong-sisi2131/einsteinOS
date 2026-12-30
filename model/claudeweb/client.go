@@ -927,5 +927,12 @@ func createRetryable(body string) bool {
 // nothing of how often: 12/30 03:52:25 a spent quota ("已使用40 … 请2026-12-30 12:21:23后重试") narrowed
 // the window to 2, then 1, and the next account's conversations waited 3m58s, 4m7s for it.
 func throttlesWindow(body string) bool {
-	return isProxyThrottle(body) && parseRetryAfter(body) <= 0
+	return isProxyThrottle(body) && !isQuotaSpent(body)
+}
+
+// isQuotaSpent: the proxy's refusal says the account's quota is spent (使用次数已达上限, "usage count
+// has reached") — by what it says, not by whether the time it names is still ahead: once that time is
+// past, parseRetryAfter gives 0 and the refusal would have narrowed the window again.
+func isQuotaSpent(body string) bool {
+	return strings.Contains(body, "使用次数已达上限") || strings.Contains(body, "usage count has reached")
 }

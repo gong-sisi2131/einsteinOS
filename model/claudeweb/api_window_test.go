@@ -284,7 +284,7 @@ func TestASpentQuotaDoesNotNarrowTheWindow(t *testing.T) {
 	if !isProxyThrottle(often) || !throttlesWindow(often) {
 		t.Fatalf("requests too often: throttle %v, narrows %v", isProxyThrottle(often), throttlesWindow(often))
 	}
-	if parseRetryAfter(spent) <= 0 || throttlesWindow(spent) {
-		t.Fatalf("a spent quota: retry %v, narrows %v", parseRetryAfter(spent), throttlesWindow(spent))
+	if !isQuotaSpent(spent) || throttlesWindow(spent) || isQuotaSpent(often) {
+		t.Fatalf("a spent quota: spent %v, narrows %v; too often taken as spent %v", isQuotaSpent(spent), throttlesWindow(spent), isQuotaSpent(often))
 	}
 }
