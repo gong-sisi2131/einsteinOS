@@ -1153,3 +1153,24 @@ func TestALayersConversationStartsWhereTheGameIsNot(t *testing.T) {
 		t.Fatalf("the layer's with the other spent: %s", org)
 	}
 }
+
+// The game's conversations are started spread over the accounts with quota, each where there are
+// fewest so far — two accounts, three conversations: 2 and 1 — and a layer's where the game has fewest.
+func TestTheGamesConversationsAreSpreadOverTheAccounts(t *testing.T) {
+	a := &webAccounts{conv: map[string]string{}, list: []*webAccount{{org: "234960c9"}, {org: "80008ad8"}}}
+	var got []string
+	for _, c := range []string{"pool-1", "pool-2", "pool-3"} {
+		_, org, _, _ := a.forNewFor(c)
+		got = append(got, org)
+	}
+	if strings.Join(got, ",") != "234960c9,80008ad8,234960c9" {
+		t.Fatalf("the pool: %v", got)
+	}
+	a.markLow("layer-8")
+	if _, org, _, _ := a.forNewFor("layer-8"); org != "80008ad8" {
+		t.Fatalf("the layer's: %s", org)
+	}
+	if a.gameN["80008ad8"] != 1 {
+		t.Fatalf("a layer's counted as the game's: %v", a.gameN)
+	}
+}

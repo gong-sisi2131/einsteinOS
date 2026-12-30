@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,8 @@ type webAccounts struct {
 	// has quota; gameOrg: the account the game's conversations were last started in
 	low     map[string]bool
 	gameOrg string
+	// gameN: the game's conversations started in each account — the next goes where there are fewest
+	gameN map[string]int
 }
 
 // %[1]d accounts, %[2]s their organizations
@@ -1000,28 +1003,47 @@ func (a *webAccounts) forNewFor(convID string) (base, org, cookie, model string)
 	defer a.mu.Unlock()
 	a.reload()
 	low := a.low[convID]
-	if low && a.gameOrg != "" {
-		now := time.Now()
-		for rank := 0; rank < 2; rank++ {
-			for _, w := range a.list {
-				if w.dropped || w.org == a.gameOrg {
-					continue
+	// the accounts with quota, the fewest of the game's conversations first (the list's order between
+	// equals): the game's conversations spread over them — a refusal in one account hands its message
+	// to a conversation in another (kernel LiveStream.HandOn) — and a layer's where the game has
+	// fewest: 12/30 09:48:32 every waiter in one account, its request refused, the other idle; the
+	// person, 12/30: 对话池分开开在两个账号上
+	order := make([]*webAccount, 0, len(a.list))
+	for _, w := range a.list {
+		if !w.dropped {
+			order = append(order, w)
+		}
+	}
+	sort.SliceStable(order, func(i, j int) bool { return a.gameN[order[i].org] < a.gameN[order[j].org] })
+	now := time.Now()
+	for rank := 0; rank < 2; rank++ {
+		for _, w := range order {
+			ms := a.models(w)
+			if rank < len(ms) && !w.spentUntil(ms[rank]).After(now) {
+				if !low {
+					a.countGameLocked(w.org)
 				}
-				ms := a.models(w)
-				if rank < len(ms) && !w.spentUntil(ms[rank]).After(now) {
-					return w.base, w.org, w.cookie, ms[rank]
-				}
+				return w.base, w.org, w.cookie, ms[rank]
 			}
 		}
 	}
-	w, m := a.pick()
+	w, m := a.pick() // every quota spent: the one that comes back first
 	if w == nil {
 		return "", "", "", ""
 	}
 	if !low {
-		a.gameOrg = w.org
+		a.countGameLocked(w.org)
 	}
 	return w.base, w.org, w.cookie, m
+}
+
+// countGameLocked: a game's conversation was started in org; a.mu held.
+func (a *webAccounts) countGameLocked(org string) {
+	if a.gameN == nil {
+		a.gameN = map[string]int{}
+	}
+	a.gameN[org]++
+	a.gameOrg = org
 }
 
 // orgOf: the account a conversation was started in, "" when not bound.
