@@ -1,0 +1,111 @@
+package kernel
+
+// fdds_plan: the live conversation's next choices written ahead of its turn — `einsteinos fdds plan
+// <sha> <discard>,<discard>,… [pong:<tile>,…]`: the discards it would make, its first choice first,
+// and the tiles it would pong — while the others draw and discard; when its decision comes, the first
+// of its own choices that applies is its answer at once, not after a read and a step of its own.  The
+// choosing is the conversation's, its order; here it is only kept and applied.  The person, 12/30:
+// 提前读取策略 … 别人出牌、摸牌的时候，模型就先把轮到自己时怎么打想好.
+
+import (
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/adk/v2/net/nnmj"
+)
+
+// fddsPlan is the newest plan written.
+type fddsPlan struct {
+	Sha      string   // the commit it was written at
+	Discards []string // its discards, the first choice first
+	Pong     []string // the tiles it would pong; nil: claims not planned
+	PongSet  bool     // pong: given (an empty list: pass every offer)
+	Deal     int      // the hand's deal at its commit, 0 until read
+	At       time.Time
+}
+
+var fddsPlans struct {
+	mu      sync.Mutex
+	plan    *fddsPlan
+	applied map[string]bool // the decisions (<deal>.<seq> <kind>) a plan answered
+	used    int
+}
+
+// fddsPlanTake keeps a plan the conversation wrote: its commit one this machine read, its discards
+// tiles; the deal at its commit read in the background (a plan applies within its deal).
+func fddsPlanTake(sha, discards string, rest []string) error {
+	s := &fddsSaz
+	s.mu.Lock()
+	full, _ := fddsSazReadLocked(sha)
+	s.mu.Unlock()
+	if full == "" {
+		return fmt.Errorf("commit %s: not one this machine has read", sha)
+	}
+	p := &fddsPlan{Sha: full, At: fddsSazNow()}
+	for _, t := range strings.Split(discards, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			p.Discards = append(p.Discards, t)
+		}
+	}
+	for _, r := range rest {
+		if v, ok := strings.CutPrefix(r, "pong:"); ok {
+			p.PongSet = true
+			for _, t := range strings.Split(v, ",") {
+				if t = strings.TrimSpace(t); t != "" && t != "-" {
+					p.Pong = append(p.Pong, t)
+				}
+			}
+		}
+	}
+	if len(p.Discards) == 0 && !p.PongSet {
+		return fmt.Errorf("a plan with no discard and no pong:")
+	}
+	fddsPlans.mu.Lock()
+	fddsPlans.plan = p
+	fddsPlans.mu.Unlock()
+	go func() {
+		h, _, err := fddsPlanHandFn(full)
+		if err != nil {
+			log.Printf("[fdds_plan] the plan at %s: its deal not read: %v", short7(full), fddsTail(err.Error(), 120))
+			return
+		}
+		fddsPlans.mu.Lock()
+		if fddsPlans.plan == p {
+			p.Deal = h.Deals
+		}
+		fddsPlans.mu.Unlock()
+	}()
+	log.Printf("[fdds_plan] at %s: discards %s, pong %v", short7(full), strings.Join(p.Discards, ","), p.Pong)
+	return nil
+}
+
+// fddsPlanHandFn: the hand at a commit (a test's own).
+var fddsPlanHandFn = fddsLiveHand
+
+// fddsPlanChoice: the plan's answer for the hand's pending decision — the first of its discards the
+// hand holds, or for an offer pong when the offered tile is one it would pong and pass when its pong:
+// was given and the tile is not in it; "" when the plan does not say.
+func fddsPlanChoice(p *fddsPlan, h *nnmj.Hand) string {
+	switch h.Pending {
+	case "discard":
+		for _, t := range p.Discards {
+			if h.Tiles[t] > 0 {
+				return t
+			}
+		}
+	case "claim":
+		if !p.PongSet {
+			return ""
+		}
+		for _, t := range p.Pong {
+			if t == h.Offer {
+				return "pong"
+			}
+		}
+		return "pass"
+	}
+	return ""
+}

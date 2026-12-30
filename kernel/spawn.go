@@ -445,6 +445,12 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 		if len(args) >= 3 && args[2] == "state" {
 			return jsonOut(map[string]string{"state": FddsShadowState()})
 		}
+		if len(args) >= 5 && args[2] == "plan" && FddsSazCommitArg(args[3]) { // its next choices, ahead (fdds_plan.go)
+			if err := fddsPlanTake(args[3], args[4], args[5:]); err != nil {
+				return errOut(err.Error())
+			}
+			return jsonOut(map[string]string{"sha": args[3], "plan": strings.Join(args[4:], " ")})
+		}
 		if len(args) >= 5 && args[2] == "answer" {
 			if FddsSazCommitArg(args[3]) { // a commit of the capture's repository (fdds_saz.go)
 				if err := fddsSazAnswerSha(args[3], args[4]); err != nil {
