@@ -625,3 +625,33 @@ func TestTheStateLineHasNoTileOfThisPrograms(t *testing.T) {
 		t.Fatalf("the line: %v %s", err, l)
 	}
 }
+
+// A read of the repository's URL fetches its capture's branch and its layers', not the others: a
+// commit on answers since the last read is not fetched, and the read is at main's newest commit.
+func TestAReadFetchesTheCaptureAndTheLayersOnly(t *testing.T) {
+	url, work, _ := pendingRepo(t, "")
+	if _, _, err := Once(url, "", "", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	git := func(a ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("commit", "-q", "--allow-empty", "-m", "an answer meanwhile")
+	git("push", "-q", "-f", "origin", "HEAD:refs/heads/answers")
+	ans := git("rev-parse", "HEAD")
+	dir, head, err := Checkout(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, _ := exec.Command("git", "-C", strings.TrimPrefix(url, "file://"), "rev-parse", "main").Output()
+	if head != strings.TrimSpace(string(main)) {
+		t.Fatalf("read at %s, main is %s", head, main)
+	}
+	if out, err := exec.Command("git", "-C", dir, "cat-file", "-e", ans).CombinedOutput(); err == nil {
+		t.Fatalf("the answers branch fetched too: %s", out)
+	}
+}

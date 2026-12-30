@@ -242,7 +242,11 @@ func Checkout(arg string) (string, string, error) {
 			return "", "", fmt.Errorf("git clone: %v: %s", err, strings.TrimSpace(redact(string(out), arg)))
 		}
 	} else {
-		for _, a := range [][]string{{"fetch", "-q", "origin"}, {"reset", "-q", "--hard", "origin/HEAD"}} {
+		// the capture's branch and the layers' only — not answers, hand and logs, which move as often
+		// in a hand and are not read here (12/30 01:27-01:29: a read a tool call, 2-3 s each); the
+		// layers' as a pattern, so a repository with none is fetched too
+		fetch := []string{"fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/" + layerBranch + "*:refs/remotes/origin/" + layerBranch + "*"}
+		for _, a := range [][]string{fetch, {"reset", "-q", "--hard", "origin/main"}} {
 			if out, err := exec.Command("git", append([]string{"-C", dir}, a...)...).CombinedOutput(); err != nil {
 				return "", "", fmt.Errorf("git %s: %v: %s", a[0], err, strings.TrimSpace(redact(string(out), arg)))
 			}
