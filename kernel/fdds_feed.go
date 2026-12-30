@@ -142,8 +142,16 @@ func fddsFeedPublish(sha, choice string) {
 	if readAt := fddsSazReadAt(full); !readAt.IsZero() {
 		a.Took = fddsSazNow().Sub(readAt).Seconds()
 	}
+	sent := fddsFeedSend(a)
+	log.Printf("[fdds_feed] %s %s: sent to %d listener(s), %.1fs after its commit was read (the hand read in %.2fs)", short7(full), choice, sent, a.Took, time.Since(t0).Seconds())
+}
+
+// fddsFeedSend sends an answer to every listener of the feed, keeping when its decision's first
+// answer was sent; it says to how many.
+func fddsFeedSend(a FddsFeedAnswer) int {
 	b, _ := json.Marshal(a)
 	fddsFeed.mu.Lock()
+	defer fddsFeed.mu.Unlock()
 	sent := 0
 	for ch := range fddsFeed.subs {
 		select {
@@ -161,8 +169,7 @@ func fddsFeedPublish(sha, choice string) {
 			fddsFeed.sentAt[k] = time.Now()
 		}
 	}
-	fddsFeed.mu.Unlock()
-	log.Printf("[fdds_feed] %s %s: sent to %d listener(s), %.1fs after its commit was read (the hand read in %.2fs)", short7(full), choice, sent, a.Took, time.Since(t0).Seconds())
+	return sent
 }
 
 // fddsFeedAnswerOf: the feed's answer for a commit, its choice and the hand there.

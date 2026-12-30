@@ -105,3 +105,40 @@ func TestAPlanAnswersTheDecisionWhenItComes(t *testing.T) {
 		t.Fatalf("a claim the plan does not say: %v", sent)
 	}
 }
+
+// A decision a segment straight from PC1 puts before the player is answered by the plan through the
+// feed at once — once, with the segment's hand — and kept to go on the answers branch with its commit;
+// one of another deal, or one the plan does not say, is not.
+func TestAPlanAnswersAtPC1sSegment(t *testing.T) {
+	defer func() {
+		fddsPlans.plan, fddsPlans.applied, fddsPlans.direct = nil, nil, nil
+		fddsFeed.mu.Lock()
+		fddsFeed.subs, fddsFeed.sentAt = nil, nil
+		fddsFeed.mu.Unlock()
+	}()
+	ch := make(chan []byte, 4)
+	fddsFeed.mu.Lock()
+	fddsFeed.subs = map[chan []byte]bool{ch: true}
+	fddsFeed.mu.Unlock()
+	h := nnmj.NewHand()
+	h.Deals, h.Seq, h.Pending, h.Tiles["9m"] = 3, 41, "discard", 1
+	fddsPlans.plan = &fddsPlan{Sha: "7ec1f8b411cf2894a42897a9e845ff5aea31fd38", Discards: []string{"F", "9m"}, Deal: 2}
+	fddsPlanDirect("fiddler-x", 120, "3.41 discard", h, time.Now())
+	if len(ch) != 0 {
+		t.Fatalf("a plan of another deal sent")
+	}
+	fddsPlans.plan.Deal = 3
+	fddsPlanDirect("fiddler-x", 120, "3.41 discard", h, time.Now())
+	fddsPlanDirect("fiddler-x", 121, "3.41 discard", h, time.Now())
+	if len(ch) != 1 || fddsPlans.direct["3.41 discard"] != "9m" {
+		t.Fatalf("sent %d, kept %v", len(ch), fddsPlans.direct)
+	}
+	if b := string(<-ch); !strings.Contains(b, `"sha":"pc1:fiddler-x:120"`) || !strings.Contains(b, `"choice":"9m"`) || !strings.Contains(b, `"seq":"3.41"`) {
+		t.Fatalf("the answer sent: %s", b)
+	}
+	h.Pending, h.Seq = "claim", 42
+	fddsPlanDirect("fiddler-x", 125, "3.42 claim", h, time.Now())
+	if len(ch) != 0 {
+		t.Fatalf("a claim the plan does not say sent")
+	}
+}

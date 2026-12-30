@@ -30,7 +30,8 @@ type fddsPlan struct {
 var fddsPlans struct {
 	mu      sync.Mutex
 	plan    *fddsPlan
-	applied map[string]bool // the decisions (<deal>.<seq> <kind>) a plan answered
+	applied map[string]bool   // the decisions (<deal>.<seq> <kind>) a plan answered
+	direct  map[string]string // those answered at PC1's segment, by their choice, not yet on the answers branch
 	used    int
 }
 
@@ -155,4 +156,36 @@ func fddsPlanApply(sha string) {
 	log.Printf("[fdds_plan] %s %s (%s): the plan's, written at %s, taken %.1fs after the commit was read", short7(full), c, key, short7(p.Sha), took)
 	fddsFeedPublishFn(full, c)
 	fddsSazAnswerPushFn(full, c)
+}
+
+// fddsPlanDirect: a decision put before the player by a segment straight from PC1 — when the plan, in
+// its deal, says it, its answer goes to PC1 through the feed at once, with the hand of that segment,
+// before any commit of it is pushed or read: the disc up within a second of the game putting the
+// decision; the commit, when read, puts it on the answers branch (fddsPlanApply).
+func fddsPlanDirect(capture string, seq int, key string, h *nnmj.Hand, at time.Time) {
+	fddsPlans.mu.Lock()
+	p := fddsPlans.plan
+	if p == nil || p.Deal == 0 || p.Deal != h.Deals || fddsPlans.applied[key] {
+		fddsPlans.mu.Unlock()
+		return
+	}
+	c := fddsPlanChoice(p, h)
+	if c == "" {
+		fddsPlans.mu.Unlock()
+		return
+	}
+	if fddsPlans.applied == nil {
+		fddsPlans.applied = map[string]bool{}
+	}
+	if fddsPlans.direct == nil {
+		fddsPlans.direct = map[string]string{}
+	}
+	fddsPlans.applied[key] = true
+	fddsPlans.direct[key] = c
+	fddsPlans.used++
+	fddsPlans.mu.Unlock()
+	a := fddsFeedAnswerOf(fmt.Sprintf("pc1:%s:%d", capture, seq), c, h)
+	a.Took = time.Since(at).Seconds()
+	sent := fddsFeedSend(a)
+	log.Printf("[fdds_plan] %s %s: the plan's, written at %s, at PC1's segment %d — sent to %d listener(s) %.2fs after the segment came", key, c, short7(p.Sha), seq, sent, a.Took)
 }

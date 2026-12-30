@@ -39,7 +39,7 @@ var fddsDirect struct {
 
 // fddsDirectDecisionFn: a decision put before the player by a segment that came straight from PC1 —
 // its capture, the segment, the decision's key and the hand then (a copy) — when it came (a test's own).
-var fddsDirectDecisionFn = func(capture string, seq int, key string, h *nnmj.Hand, at time.Time) {}
+var fddsDirectDecisionFn = fddsPlanDirect
 
 // fddsDirectServe takes one segment: POST /segments?capture=<name>&seq=<n>, its .saz the body.  The
 // first segment of a capture (seq 1) starts it again; one out of order is refused with 409 and the
