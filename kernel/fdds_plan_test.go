@@ -69,3 +69,39 @@ func TestAPlanIsKeptForACommitRead(t *testing.T) {
 	}
 	t.Fatalf("the plan's deal not read")
 }
+
+// A commit that puts a decision the plan says before the player is answered by it at once — taken,
+// sent to the feed and put on the answers branch — once; one in another deal, or one the plan does
+// not say, is left to the conversation.
+func TestAPlanAnswersTheDecisionWhenItComes(t *testing.T) {
+	oldHand, oldFeed, oldPush := fddsPlanHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn
+	defer func() {
+		fddsPlanHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn = oldHand, oldFeed, oldPush
+		fddsPlans.plan, fddsPlans.applied = nil, nil
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	sha := "7ec1f8b411cf2894a42897a9e845ff5aea31fd38"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{sha: time.Now()}, order: []string{sha}, answers: map[string]*fddsSazAnswer{}}
+	h := nnmj.NewHand()
+	h.Deals, h.Seq, h.Pending, h.Tiles["9m"] = 1, 113, "discard", 1
+	fddsPlanHandFn = func(string) (*nnmj.Hand, string, error) { return h, sha, nil }
+	var sent []string
+	fddsFeedPublishFn = func(s, c string) { sent = append(sent, "feed "+c) }
+	fddsSazAnswerPushFn = func(s, c string) { sent = append(sent, "push "+c) }
+	fddsPlans.plan = &fddsPlan{Sha: sha, Discards: []string{"F", "9m"}, Deal: 2}
+	fddsPlanApply(sha)
+	if len(sent) != 0 {
+		t.Fatalf("a plan of another deal applied: %v", sent)
+	}
+	fddsPlans.plan.Deal = 1
+	fddsPlanApply(sha)
+	fddsPlanApply(sha)
+	if strings.Join(sent, ",") != "feed 9m,push 9m" || fddsSaz.inTime != 1 || fddsSaz.answers[sha] == nil {
+		t.Fatalf("answered by the plan: %v, in time %d", sent, fddsSaz.inTime)
+	}
+	h.Pending, h.Seq = "claim", 114
+	fddsPlanApply(sha)
+	if len(sent) != 2 {
+		t.Fatalf("a claim the plan does not say: %v", sent)
+	}
+}

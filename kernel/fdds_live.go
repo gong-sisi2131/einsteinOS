@@ -101,11 +101,14 @@ func fddsLiveMoved(sha string) {
 	go func() {
 		l.mu.Lock()
 		err := fddsLiveFetchLocked("")
+		head := l.fetched
 		l.fetching = false
 		l.mu.Unlock()
 		if err != nil {
 			log.Printf("[fdds_live] the mirror at %s: %v", short7(sha), fddsTail(err.Error(), 160))
+			return
 		}
+		fddsPlanApplyFn(head) // a decision there the conversation's plan says is answered now (fdds_plan.go)
 	}()
 }
 

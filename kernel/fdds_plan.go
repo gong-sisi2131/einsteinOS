@@ -109,3 +109,50 @@ func fddsPlanChoice(p *fddsPlan, h *nnmj.Hand) string {
 	}
 	return ""
 }
+
+// fddsPlanApplyFn answers a commit by the plan, when it puts a decision the plan says (a test's own).
+var fddsPlanApplyFn = fddsPlanApply
+
+// fddsPlanApply: a commit of main read and mirrored — when a plan is kept and the hand at the commit,
+// in the plan's deal, has a decision pending that the plan says and no plan has answered yet, the
+// plan's answer is taken as the conversation's at once, and goes to PC1 through the feed and to the
+// answers branch as any answer: no read and no step of the conversation's between.
+func fddsPlanApply(sha string) {
+	fddsPlans.mu.Lock()
+	p := fddsPlans.plan
+	fddsPlans.mu.Unlock()
+	if p == nil || p.Deal == 0 {
+		return
+	}
+	h, full, err := fddsPlanHandFn(sha)
+	if err != nil || h.Deals != p.Deal || h.Pending == "" || h.Settled {
+		return
+	}
+	key := fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
+	c := fddsPlanChoice(p, h)
+	if c == "" {
+		return
+	}
+	fddsPlans.mu.Lock()
+	if fddsPlans.applied == nil {
+		fddsPlans.applied = map[string]bool{}
+	}
+	if fddsPlans.applied[key] {
+		fddsPlans.mu.Unlock()
+		return
+	}
+	fddsPlans.applied[key] = true
+	fddsPlans.used++
+	fddsPlans.mu.Unlock()
+	if err := fddsSazAnswerSha(full, c); err != nil {
+		log.Printf("[fdds_plan] %s %s (%s): not taken: %v", short7(full), c, key, err)
+		return
+	}
+	took := -1.0
+	if at := fddsSazReadAt(full); !at.IsZero() {
+		took = fddsSazNow().Sub(at).Seconds()
+	}
+	log.Printf("[fdds_plan] %s %s (%s): the plan's, written at %s, taken %.1fs after the commit was read", short7(full), c, key, short7(p.Sha), took)
+	fddsFeedPublishFn(full, c)
+	fddsSazAnswerPushFn(full, c)
+}
