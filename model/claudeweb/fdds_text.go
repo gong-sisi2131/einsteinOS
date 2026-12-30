@@ -12,7 +12,9 @@ import (
 // fddsAnswerRe: an answer for a commit of the capture's repository, wherever it is written — a
 // line of the conversation's text ("**answer:** einsteinos fdds answer 07abd6d… pass"), or a
 // command after `cd … &&` or inside a loop
-var fddsAnswerRe = regexp.MustCompile("einsteinos fdds answer [0-9a-f]{7,40} [^\\s`'\"*;&|)]+")
+// … and its plans, its next choices written ahead of its turn (kernel/fdds_plan.go): einsteinos fdds
+// plan <sha> <discard>,<discard>,… [pong:<tile>,…]
+var fddsAnswerRe = regexp.MustCompile("einsteinos fdds (?:answer [0-9a-f]{7,40} [^\\s`'\"*;&|)]+|plan [0-9a-f]{7,40} [^\\s`'\"*;&|)]+(?: pong:[^\\s`'\"*;&|)]*)?)")
 
 // fddsAnswersIn runs, as the kernel's commands, the answers written in s by the live conversation
 // (kernel.RoleFddsLive) and says how many it took: 12/18 01:11 a55753b4 wrote

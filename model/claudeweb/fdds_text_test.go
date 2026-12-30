@@ -135,3 +135,16 @@ func TestTheLiveConversationsRequestsGoWithNoThinking(t *testing.T) {
 		t.Fatalf("live %q, layer %q", live.ThinkingMode, other.ThinkingMode)
 	}
 }
+
+// The live conversation's plan written in its text is taken as it streams, as an answer is: its sha,
+// its discards and its pong: (kernel/fdds_plan.go).
+func TestTheLiveConversationsPlanIsTakenAsItStreams(t *testing.T) {
+	kernelInitOnce.Do(kernel.Init)
+	m := fddsAnswerRe.FindAllString("next: einsteinos fdds plan 7db589f F,9m,4m pong:W,E\nand einsteinos fdds plan 7db589f 9m\n", -1)
+	if len(m) != 2 || m[0] != "einsteinos fdds plan 7db589f F,9m,4m pong:W,E" || m[1] != "einsteinos fdds plan 7db589f 9m" {
+		t.Fatalf("plans: %q", m)
+	}
+	if m := fddsAnswerRe.FindString("einsteinos fdds answer 7db589f 9m"); m != "einsteinos fdds answer 7db589f 9m" {
+		t.Fatalf("an answer: %q", m)
+	}
+}
