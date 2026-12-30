@@ -148,3 +148,11 @@ func TestTheLiveConversationsPlanIsTakenAsItStreams(t *testing.T) {
 		t.Fatalf("an answer: %q", m)
 	}
 }
+
+// An answer's line with its next choices is taken whole as it streams: next: and pong: with it.
+func TestAnAnswersNextChoicesAreTakenWithIt(t *testing.T) {
+	m := fddsAnswerRe.FindAllString("einsteinos fdds answer fad86dd 1m next:5p,9s pong:W\neinsteinos fdds answer fad86dd 1m next:5p\neinsteinos fdds answer fad86dd 1m\n", -1)
+	if len(m) != 3 || m[0] != "einsteinos fdds answer fad86dd 1m next:5p,9s pong:W" || m[1] != "einsteinos fdds answer fad86dd 1m next:5p" || m[2] != "einsteinos fdds answer fad86dd 1m" {
+		t.Fatalf("answers: %q", m)
+	}
+}
