@@ -787,3 +787,18 @@ func FddsSazSSHCommand() string {
 		" -o ControlMaster=auto -o ControlPersist=600 -o ControlPath=" + filepath.Join(os.TempDir(), "fdds-ssh-%r@%h:%p") +
 		" -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 }
+
+// fddsSazRefuse counts an answer refused.
+func fddsSazRefuse() {
+	fddsSaz.mu.Lock()
+	fddsSaz.refused++
+	fddsSaz.mu.Unlock()
+}
+
+// dashIf: "-" for "", or s.
+func dashIf(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

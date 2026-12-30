@@ -86,3 +86,30 @@ func TestTheFeedSendsAnAnswerTakenWithItsHand(t *testing.T) {
 		t.Fatalf("no answer sent")
 	}
 }
+
+// An answer for a commit at which no decision is before the player — the lobby, a settled hand, by
+// the hand read from the mirror — is refused: not taken, not sent to PC1, not pushed.
+func TestAnAnswerWhereNoDecisionIsPendingIsRefused(t *testing.T) {
+	oldHand, oldFeed, oldPush := fddsFeedHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn
+	defer func() {
+		fddsFeedHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn = oldHand, oldFeed, oldPush
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	sha := "9f1627eb77fb150b9749176ab3605e66965a4fd7"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{sha: time.Now()}, order: []string{sha}, answers: map[string]*fddsSazAnswer{}}
+	h := nnmj.NewHand()
+	h.Deals, h.Settled = 3, true
+	fddsFeedHandFn = func(string) (*nnmj.Hand, string, error) { return h, sha, nil }
+	var sent []string
+	fddsFeedPublishFn = func(s, c string) { sent = append(sent, "feed "+c) }
+	fddsSazAnswerPushFn = func(s, c string) { sent = append(sent, "push "+c) }
+	out := HandleEinsteinCommand("c-live-l", "einsteinos fdds answer "+sha[:7]+" C next:C,S")
+	if !strings.Contains(out, "no decision before the player") || len(sent) != 0 || fddsSaz.refused != 1 || fddsSaz.answers[sha] != nil {
+		t.Fatalf("in the lobby: %s, sent %v, refused %d", out, sent, fddsSaz.refused)
+	}
+	h.Settled, h.Pending = false, "discard"
+	h.Tiles["C"] = 1
+	if out := HandleEinsteinCommand("c-live-l", "einsteinos fdds answer "+sha[:7]+" C"); !strings.Contains(out, `"answer":"C"`) {
+		t.Fatalf("a decision pending: %s", out)
+	}
+}

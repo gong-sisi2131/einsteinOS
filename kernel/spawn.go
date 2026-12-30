@@ -453,6 +453,13 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 		}
 		if len(args) >= 5 && args[2] == "answer" {
 			if FddsSazCommitArg(args[3]) { // a commit of the capture's repository (fdds_saz.go)
+				// no decision before the player at that commit, by the hand read from the mirror — the
+				// lobby, a hand settled: not an answer (12/30 04:04:57 9f1627e C, read in the lobby from
+				// the last hand's end, was sent to PC1's screen and the decoder said "-")
+				if h, _, err := fddsFeedHandFn(args[3]); err == nil && (h.Pending == "" || h.Settled) {
+					fddsSazRefuse()
+					return errOut(fmt.Sprintf("commit %s: no decision before the player there (pending=%s settled=%v)", args[3], dashIf(h.Pending), h.Settled))
+				}
 				if err := fddsSazAnswerSha(args[3], args[4]); err != nil {
 					return errOut(err.Error())
 				}
