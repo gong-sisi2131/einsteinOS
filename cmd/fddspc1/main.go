@@ -35,6 +35,7 @@ func main() {
 	fast := flag.Bool("fast", true, "read the answers branch over one kept connection to api.github.com (net/ghfast): 0.5 s a read with an answer in it where git's ls-remote and fetch were 3.5 s through SSR; git when it fails")
 	proxy := flag.String("proxy", "", "-fast's proxy to GitHub (default: the clone's http.proxy, else the environment's)")
 	feed := flag.String("feed", "http://127.0.0.1:8867/answers", "the kernel's feed of answers as it takes them, through ssh -L (kernel/fdds_feed.go): marked at once, the answers branch read as before beside it; empty: none")
+	segs := flag.String("segs", filepath.Join("..", "fdds"), "the captures' folder Fiddler seals segments in (Captures\\fdds): the newest capture's segments sent straight to the kernel through the feed's tunnel (POST /segments), its plan's answers then shown within a second; empty: none")
 	tunnel := flag.String("tunnel", "", "an ssh host (tokyo) the feed's port is forwarded from — ssh -N -L <port>:127.0.0.1:<port> <host>, run here and again when it drops; empty: none (forward it yourself)")
 	flag.Parse()
 	console.DisableQuickEdit()
@@ -119,6 +120,9 @@ func main() {
 	}
 	if *tunnel != "" && *feed != "" {
 		go holdTunnel(*tunnel, *feed, say)
+	}
+	if *feed != "" && *segs != "" {
+		go fddsanswers.PostSegments(context.Background(), *segs, segmentsURL(*feed), 100*time.Millisecond, say)
 	}
 	if *feed != "" {
 		go fddsanswers.Feed(context.Background(), *feed, func(a fddsanswers.Answer, took float64) {
@@ -289,4 +293,14 @@ func holdTunnel(host, feed string, say func(string)) {
 		say(fmt.Sprintf("fddspc1: the tunnel to %s ended (%v) %s; again in 2s", host, err, strings.TrimSpace(string(out))))
 		time.Sleep(2 * time.Second)
 	}
+}
+
+// segmentsURL: where the kernel takes PC1's segments — the feed's address, /segments for /answers.
+func segmentsURL(feed string) string {
+	if u, err := url.Parse(feed); err == nil {
+		u.Path = "/segments"
+		u.RawQuery = ""
+		return u.String()
+	}
+	return strings.TrimSuffix(feed, "/answers") + "/segments"
 }

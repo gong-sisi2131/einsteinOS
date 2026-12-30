@@ -103,3 +103,10 @@ func TestTheTunnelForwardsTheFeedsPort(t *testing.T) {
 		t.Fatalf("another port: %q", a)
 	}
 }
+
+// The segments go to the feed's address, /segments for /answers.
+func TestTheSegmentsGoWhereTheFeedIs(t *testing.T) {
+	if u := segmentsURL("http://127.0.0.1:8867/answers"); u != "http://127.0.0.1:8867/segments" {
+		t.Fatalf("%s", u)
+	}
+}
