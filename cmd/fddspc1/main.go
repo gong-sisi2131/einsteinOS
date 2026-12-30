@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/adk/v2/cmd/internal/console"
@@ -32,6 +33,7 @@ func main() {
 	jsonl := flag.String("jsonl", "", "one JSON line an answer with everything its marker's place was computed from and where it went (default: the -log file's name with .jsonl)")
 	fast := flag.Bool("fast", true, "read the answers branch over one kept connection to api.github.com (net/ghfast): 0.5 s a read with an answer in it where git's ls-remote and fetch were 3.5 s through SSR; git when it fails")
 	proxy := flag.String("proxy", "", "-fast's proxy to GitHub (default: the clone's http.proxy, else the environment's)")
+	feed := flag.String("feed", "http://127.0.0.1:8867/answers", "the kernel's feed of answers as it takes them, through ssh -L (kernel/fdds_feed.go): marked at once, the answers branch read as before beside it; empty: none")
 	flag.Parse()
 	console.DisableQuickEdit()
 	if *repo == "" && *gitRepo != "" {
@@ -104,7 +106,24 @@ func main() {
 	if *calibrate != "" {
 		os.MkdirAll(*calibrate, 0o755)
 	}
+	// one disc a decision: the feed's answer marked at once, the same answer read from the answers
+	// branch later not marked again (12/30: the branch 2.8-5.6 s behind the answer taken)
+	firstTime := newOnce()
+	var mark func(a fddsanswers.Answer)
 	w.Each = func(a fddsanswers.Answer) {
+		if firstTime(a) {
+			mark(a)
+		}
+	}
+	if *feed != "" {
+		go fddsanswers.Feed(context.Background(), *feed, func(a fddsanswers.Answer, took float64) {
+			if firstTime(a) {
+				say(fmt.Sprintf("建议 %s（%s %s，来自 kernel，取到后 %.1fs）", a.Choice, a.Seq, a.Kind, took))
+				mark(a)
+			}
+		}, say)
+	}
+	mark = func(a fddsanswers.Answer) {
 		// the advised action marked where it is in the window as it is now: a disc over the card to
 		// discard, or over 碰 or 过 — shown, not clicked.  Each answer leaves one line in -jsonl with
 		// what its place was computed from (the canvas as measured, the client area and its place on
@@ -217,4 +236,21 @@ func markerShot(sr shotRec, vx, vy, vw, vh int, path string) error {
 	}
 	defer f.Close()
 	return jpeg.Encode(f, img, &jpeg.Options{Quality: 80})
+}
+
+// newOnce: true the first time an answer (its commit and choice) is seen, from the feed or the
+// answers branch, false every time after — one disc a decision.
+func newOnce() func(fddsanswers.Answer) bool {
+	var mu sync.Mutex
+	shown := map[string]bool{}
+	return func(a fddsanswers.Answer) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		k := a.Sha + " " + a.Choice
+		if shown[k] {
+			return false
+		}
+		shown[k] = true
+		return true
+	}
 }

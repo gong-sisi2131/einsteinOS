@@ -81,3 +81,13 @@ func TestPlaceRecordIsOneReadableLine(t *testing.T) {
 		}
 	}
 }
+
+// An answer from the feed is marked once: the same answer read from the answers branch after it is
+// not marked again; another choice for the same commit is.
+func TestAnAnswerIsMarkedOnceFromTheFeedOrTheBranch(t *testing.T) {
+	once := newOnce()
+	a := fddsanswers.Answer{Sha: "4b1c663", Choice: "4m"}
+	if !once(a) || once(a) || !once(fddsanswers.Answer{Sha: "4b1c663", Choice: "F"}) {
+		t.Fatalf("once")
+	}
+}
