@@ -367,7 +367,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 				late++
 				mark += " — played before the answer was there"
 			}
-			log.Printf("[fdds_layers] %s: answered %s (%s after it), played %s (%s after it)%s", o.Key, o.Answered, secs(o.AnswerS), o.Played, secs(o.PlayedS), mark)
+			log.Printf("[fdds_layers] %s: answered %s (%s after it), played %s (%s after it)%s%s", o.Key, o.Answered, secs(o.AnswerS), o.Played, secs(o.PlayedS), mark, fddsBothText(o, secs))
 		}
 		l.mu.Lock()
 		l.followed += followed
@@ -961,6 +961,12 @@ type fddsOutcome struct {
 	// the action played (its event's time); -1 unknown. Late: played before the answer was there.
 	AnswerS, PlayedS float64
 	Late             bool
+	DecidedAt        time.Time // when the decision came before the player, zero unknown
+	// Plan, Conv: the plan's answer and the conversation's own when both answered (fddsPlanFirst),
+	// each with its seconds from the decision; PlanFirst: the plan's came first
+	Plan, Conv   string
+	PlanS, ConvS float64
+	PlanFirst    bool
 }
 
 // fddsLayerOutcomesFn: the answered decisions of the hand up to head and what was played at each.
@@ -1007,7 +1013,52 @@ func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
 	// the feed — what the disc was shown by: 12/30 02:30:51 11 of 16 said played before the answer was
 	// there, by the branch's time, the feed's 2-4 s before it; the person, 12/30: 用"推送时间"和"分支时间"
 	// 里更早的那个作为"答案到达"
-	return fddsOutcomesIn(recs, answered, fddsArrival(answered, answeredAt, fddsFeedSentAt())), nil
+	return fddsWithBoth(fddsOutcomesIn(recs, answered, fddsArrival(answered, answeredAt, fddsFeedSentAt()))), nil
+}
+
+// fddsWithBoth: each outcome with the plan's answer and the conversation's own when both answered its
+// decision, the seconds of each from the decision and which came first — the one shown is the first,
+// the other kept beside it: 12/30 07:00:42 5.17 said "answered S, played 4p (differed)", S the
+// conversation's that came after the plan's 4p the player followed; the person, 12/30:
+// 对照里把两个答案都记下来.
+func fddsWithBoth(outs []fddsOutcome) []fddsOutcome {
+	fddsPlans.mu.Lock()
+	defer fddsPlans.mu.Unlock()
+	for i := range outs {
+		o := &outs[i]
+		p, okp := fddsPlans.planned[o.Key]
+		c, okc := fddsPlans.conv[o.Key]
+		if !okp || !okc {
+			continue
+		}
+		o.Plan, o.Conv = p, c
+		o.PlanS, o.ConvS = -1, -1
+		if !o.DecidedAt.IsZero() {
+			o.PlanS = fddsPlans.plannedAt[o.Key].Sub(o.DecidedAt).Seconds()
+			o.ConvS = fddsPlans.convAt[o.Key].Sub(o.DecidedAt).Seconds()
+		}
+		o.PlanFirst = fddsPlans.plannedAt[o.Key].Before(fddsPlans.convAt[o.Key])
+	}
+	return outs
+}
+
+// fddsBothText: an outcome's two answers against what was played, "" when one answered.
+func fddsBothText(o fddsOutcome, secs func(float64) string) string {
+	if o.Plan == "" || o.Conv == "" {
+		return ""
+	}
+	same := func(c string) string {
+		if c == o.Played {
+			return "the same"
+		}
+		return "differed"
+	}
+	first := "the conversation's"
+	if o.PlanFirst {
+		first = "the plan's"
+	}
+	return fmt.Sprintf(" — the plan's %s (%s after it, %s), the conversation's %s (%s after it, %s), %s first",
+		o.Plan, secs(o.PlanS), same(o.Plan), o.Conv, secs(o.ConvS), same(o.Conv), first)
 }
 
 // fddsArrival: when each answered decision's answer arrived — the earlier of its first commit on the
@@ -1070,7 +1121,7 @@ func fddsOutcomesIn(recs []any, answered map[string]string, answeredAt map[strin
 		return t.Sub(d).Seconds()
 	}
 	outcome := func(k, a, p string) fddsOutcome {
-		o := fddsOutcome{Key: k, Answered: a, Played: p, AnswerS: since(k, answeredAt[k]), PlayedS: since(k, playedAt[k])}
+		o := fddsOutcome{Key: k, Answered: a, Played: p, AnswerS: since(k, answeredAt[k]), PlayedS: since(k, playedAt[k]), DecidedAt: decidedAt[k]}
 		o.Late = p != "-" && !answeredAt[k].IsZero() && !playedAt[k].IsZero() && answeredAt[k].After(playedAt[k])
 		return o
 	}

@@ -1024,3 +1024,21 @@ func TestAnAnswerArrivedAtTheEarlierOfTheBranchAndTheFeed(t *testing.T) {
 		t.Fatalf("arrivals: %v", at)
 	}
 }
+
+// A decision both the plan and the conversation answered has both in its outcome — each with its
+// seconds from the decision, against what was played, and which came first.
+func TestAnOutcomeHasThePlansAnswerAndTheConversations(t *testing.T) {
+	defer func() { fddsPlans.planned, fddsPlans.conv, fddsPlans.plannedAt, fddsPlans.convAt = nil, nil, nil, nil }()
+	t0 := time.Unix(1000, 0)
+	fddsPlans.planned, fddsPlans.plannedAt = map[string]string{"5.17 discard": "4p"}, map[string]time.Time{"5.17 discard": t0.Add(400 * time.Millisecond)}
+	fddsPlans.conv, fddsPlans.convAt = map[string]string{"5.17 discard": "S"}, map[string]time.Time{"5.17 discard": t0.Add(6 * time.Second)}
+	outs := fddsWithBoth([]fddsOutcome{{Key: "5.17 discard", Answered: "S", Played: "4p", DecidedAt: t0}, {Key: "5.9 discard", Answered: "1s", Played: "1s"}})
+	o := outs[0]
+	if o.Plan != "4p" || o.Conv != "S" || !o.PlanFirst || o.PlanS < 0.39 || o.PlanS > 0.41 || o.ConvS != 6 || outs[1].Plan != "" {
+		t.Fatalf("outcomes: %+v", outs)
+	}
+	secs := func(v float64) string { return fmt.Sprintf("%.1fs", v) }
+	if s := fddsBothText(o, secs); s != " — the plan's 4p (0.4s after it, the same), the conversation's S (6.0s after it, differed), the plan's first" {
+		t.Fatalf("%q", s)
+	}
+}
