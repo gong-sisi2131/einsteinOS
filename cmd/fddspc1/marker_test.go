@@ -1,6 +1,7 @@
 package main
 
 import (
+	"time"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -141,5 +142,12 @@ func TestADiscUpClosesTheOneBefore(t *testing.T) {
 func TestOnlyTheKernelsAnswersAreMarked(t *testing.T) {
 	if !shownOnPC1(fddsanswers.Answer{By: "kernel"}) || shownOnPC1(fddsanswers.Answer{By: "conversation"}) || shownOnPC1(fddsanswers.Answer{}) {
 		t.Fatalf("shown")
+	}
+}
+
+// A disc stays up by default past the game's timeout, the next disc replacing it before.
+func TestADiscStaysUpPastTheGamesTimeout(t *testing.T) {
+	if defaultMarker < 13*time.Second {
+		t.Fatalf("the disc's default %s, shorter than the game's timeout", defaultMarker)
 	}
 }

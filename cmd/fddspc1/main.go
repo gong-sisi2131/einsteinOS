@@ -28,7 +28,7 @@ func main() {
 	window := flag.String("window", "微乐*麻将*", "the game window's title (a filepath.Match pattern)")
 	titlebar := flag.Float64("titlebar", 85, "the mini program's own top bar inside the window, pixels")
 	calibrate := flag.String("calibrate", "", "a directory for a screenshot of the window with the slots drawn, each discard")
-	marker := flag.Duration("marker", 3*time.Second, "how long the Tiffany-blue disc stays on the advised card or button (0: none)")
+	marker := flag.Duration("marker", defaultMarker, "how long the Tiffany-blue disc stays on the advised card or button, at most — the next disc replaces it (0: none)")
 	every := flag.Duration("every", 500*time.Millisecond, "between two reads of the answers branch")
 	logFile := flag.String("log", "fddspc1.log", "every line shown, appended here too")
 	jsonl := flag.String("jsonl", "", "one JSON line an answer with everything its marker's place was computed from and where it went (default: the -log file's name with .jsonl)")
@@ -321,3 +321,9 @@ func segmentsURL(feed string) string {
 // conversation, or no by: line) is not: 12/30 10:35-10:39 the conversation's own pushes came after the
 // plan's answers and their discs took the plan's place; the person, 12/30: 改了继续跑.
 func shownOnPC1(a fddsanswers.Answer) bool { return a.By == "kernel" }
+
+// defaultMarker: a disc stays up past the game's timeout (11-13 s) unless the next disc replaces it
+// first (oneDisc) — not 3 s: 12/30 20:58-21:01 (PC1) the plan's answers came on the feed 0.0 s after
+// their decisions, each disc was gone 3 s later, and the player waited to the last 1-2 s and played by
+// the branch's text line 9-12 s after; the person, 12/30: 已经每次等到最后一两秒了，还没来决策.
+const defaultMarker = 15 * time.Second
