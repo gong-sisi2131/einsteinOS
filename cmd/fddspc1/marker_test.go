@@ -91,3 +91,15 @@ func TestAnAnswerIsMarkedOnceFromTheFeedOrTheBranch(t *testing.T) {
 		t.Fatalf("once")
 	}
 }
+
+// -tunnel forwards the port the feed's URL names, from the host to here, ssh exiting when the port
+// cannot be forwarded.
+func TestTheTunnelForwardsTheFeedsPort(t *testing.T) {
+	a, err := tunnelArgs("tokyo", "http://127.0.0.1:8867/answers")
+	if err != nil || strings.Join(a, " ") != "-N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -L 8867:127.0.0.1:8867 tokyo" {
+		t.Fatalf("%v %q", err, a)
+	}
+	if a, _ := tunnelArgs("tokyo", "http://127.0.0.1:9001/answers"); !strings.Contains(strings.Join(a, " "), "-L 9001:127.0.0.1:9001") {
+		t.Fatalf("another port: %q", a)
+	}
+}
