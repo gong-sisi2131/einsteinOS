@@ -486,7 +486,7 @@ var fddsSazAnswerRunFn = func(dir, choice string, env []string) (string, error) 
 	defer cancel()
 	// the kernel judged the deadline from its own read of the commit; the decoder's own, from PC1's
 	// commit time, is not judged again here
-	cmd := exec.CommandContext(ctx, dec, "-deadline", "30s", "-choice", choice, dir)
+	cmd := exec.CommandContext(ctx, dec, fddsSazAnswerArgs(choice, dir)...)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
@@ -818,4 +818,11 @@ func FddsHandInProgress() bool {
 	}
 	t, ok := s.seenAt[s.order[len(s.order)-1]]
 	return ok && fddsSazNow().Sub(t) < FddsHandQuiet
+}
+
+// fddsSazAnswerArgs: the decoder's arguments for the kernel's push of an answer — said by the kernel
+// (by: kernel), the answer PC1 shows (cmd/fddsgame answerBy): a conversation's own -choice says
+// conversation, and is not shown.
+func fddsSazAnswerArgs(choice, dir string) []string {
+	return []string{"-deadline", "30s", "-by", "kernel", "-choice", choice, dir}
 }

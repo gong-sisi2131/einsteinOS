@@ -788,3 +788,10 @@ func TestFddsSazAHandIsInProgressWhileItsCommitsCome(t *testing.T) {
 		t.Fatalf("the last commit 35 s ago")
 	}
 }
+
+// The kernel's push of an answer says it is the kernel's: by: kernel, the answer PC1 shows.
+func TestFddsSazTheKernelsPushSaysItIsTheKernels(t *testing.T) {
+	if a := strings.Join(fddsSazAnswerArgs("1m", "/c"), " "); a != "-deadline 30s -by kernel -choice 1m /c" {
+		t.Fatalf("%s", a)
+	}
+}
