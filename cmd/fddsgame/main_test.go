@@ -655,3 +655,23 @@ func TestAReadFetchesTheCaptureAndTheLayersOnly(t *testing.T) {
 		t.Fatalf("the answers branch fetched too: %s", out)
 	}
 }
+
+// The repository argument is the repository, and -capture one of its captures: a capture's directory
+// given as the repository, or a group of a capture's segments given as the capture, is refused with
+// what to give instead (12/30: "-capture s0038 fiddler-20261230-090013" read one group, an old hand).
+func TestAReadIsOfTheRepositoryAndOneOfItsCaptures(t *testing.T) {
+	url, work, _ := pendingRepo(t, "")
+	if _, _, err := Once(url, "", "", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	capDir := filepath.Join(work, "fiddler-20261218-134803")
+	if _, _, err := Once(capDir, "s0000", "", time.Hour); err == nil || !strings.Contains(err.Error(), "not the repository: give") {
+		t.Fatalf("a capture's directory as the repository: %v", err)
+	}
+	if _, _, err := Once(work, "s0000", "", time.Hour); err == nil || !strings.Contains(err.Error(), "no capture s0000 in the repository") || !strings.Contains(err.Error(), "fiddler-20261218-134803") {
+		t.Fatalf("a group as the capture: %v", err)
+	}
+	if l, _, err := Once(work, "fiddler-20261218-134803", "", time.Hour); err != nil || field(l, "capture") != "fiddler-20261218-134803" {
+		t.Fatalf("the capture named: %v %s", err, l)
+	}
+}

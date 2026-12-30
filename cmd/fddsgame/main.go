@@ -77,6 +77,19 @@ func Once(arg, capture, choice string, deadline time.Duration) (string, []nnmj.E
 	if err != nil {
 		return "", nil, err
 	}
+	// the repository itself, and a capture of it — not a capture's directory given as the repository,
+	// nor a group of a capture's segments (s0038) as the capture: 12/30 10:35-10:50 "-capture s0038
+	// fiddler-20261230-090013" read one group of 100 segments, an old or broken hand, and its
+	// conversation ended its round thinking no hand was on; "-capture s0042" read a decision pending
+	// in the lobby
+	if err := isTheRepository(repo, arg); err != nil {
+		return "", nil, err
+	}
+	if capture != "" {
+		if fi, err := os.Stat(filepath.Join(repo, capture)); strings.ContainsAny(capture, `/\`) || err != nil || !fi.IsDir() {
+			return "", nil, fmt.Errorf("no capture %s in the repository: its captures are its fiddler-<date>-<time> directories, the newest %s (leave -capture out for it)", capture, dash(newestCapture(repo)))
+		}
+	}
 	if capture == "" {
 		if capture = newestCapture(repo); capture == "" {
 			return "", nil, fmt.Errorf("no <capture>/seg*.saz in %s", repo)
@@ -288,3 +301,24 @@ func gitHead(dir string) string {
 
 // redact: git's messages carry the URL, token and all
 func redact(s, url string) string { return strings.ReplaceAll(s, url, "<repository>") }
+
+// isTheRepository: a local repository argument is the repository's top, not a directory in it (a
+// capture's) — said with the top to give instead.  A URL's clone is always its top.
+func isTheRepository(repo, arg string) error {
+	if strings.Contains(arg, "://") || strings.HasPrefix(arg, "git@") {
+		return nil
+	}
+	out, err := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return nil // not a git checkout: as it was read before
+	}
+	top, _ := filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+	abs, _ := filepath.Abs(repo)
+	if here, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = here
+	}
+	if top != "" && top != abs {
+		return fmt.Errorf("%s is a directory in the repository %s, not the repository: give %s (its newest capture is read when -capture is left out)", repo, top, top)
+	}
+	return nil
+}
