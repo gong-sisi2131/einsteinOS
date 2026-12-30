@@ -114,5 +114,15 @@ func startSazWatch() {
 	if m, ok := mail.FromEnv(); ok {
 		kernel.FddsDigest = func(s, b string) error { return mail.Send(m, s, b) }
 	}
+	// EINSTEINOS_FDDS_FEED: the loopback address each answer taken is sent on at once, with the state
+	// it was made for (kernel/fdds_feed.go) — PC1 reaches it through `ssh -L`; "off": no feed.
+	if a := os.Getenv("EINSTEINOS_FDDS_FEED"); a == "off" {
+		kernel.FddsFeedAddr = ""
+	} else if a != "" {
+		kernel.FddsFeedAddr = a
+	}
+	if err := kernel.FddsFeedStart(); err != nil {
+		log.Printf("fdds feed: %v", err)
+	}
 	go kernel.FddsSazWatch(context.Background())
 }

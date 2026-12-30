@@ -450,7 +450,8 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 				if err := fddsSazAnswerSha(args[3], args[4]); err != nil {
 					return errOut(err.Error())
 				}
-				fddsSazAnswerPushFn(args[3], args[4]) // to the answers branch, where PC1 reads it
+				fddsFeedPublishFn(args[3], args[4])   // to PC1 at once, with the state it was made for (fdds_feed.go)
+				fddsSazAnswerPushFn(args[3], args[4]) // to the answers branch, for the record
 				return jsonOut(map[string]string{"sha": args[3], "answer": args[4]})
 			}
 			seq, err := strconv.Atoi(args[3])
