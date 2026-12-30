@@ -456,12 +456,31 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 				// no decision before the player at that commit, by the hand read from the mirror — the
 				// lobby, a hand settled: not an answer (12/30 04:04:57 9f1627e C, read in the lobby from
 				// the last hand's end, was sent to PC1's screen and the decoder said "-")
-				if h, _, err := fddsFeedHandFn(args[3]); err == nil && (h.Pending == "" || h.Settled) {
-					fddsSazRefuse()
-					return errOut(fmt.Sprintf("commit %s: no decision before the player there (pending=%s settled=%v)", args[3], dashIf(h.Pending), h.Settled))
+				key := "" // the decision, by the hand read from the mirror
+				if h, _, err := fddsFeedHandFn(args[3]); err == nil {
+					if h.Pending == "" || h.Settled {
+						fddsSazRefuse()
+						return errOut(fmt.Sprintf("commit %s: no decision before the player there (pending=%s settled=%v)", args[3], dashIf(h.Pending), h.Settled))
+					}
+					key = fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
 				}
 				if err := fddsSazAnswerSha(args[3], args[4]); err != nil {
 					return errOut(err.Error())
+				}
+				planFirst := false
+				if key != "" {
+					if pc, first := fddsPlanFirstFn(key, args[4]); first {
+						planFirst = true
+						log.Printf("[fdds_plan] %s %s (%s): the conversation's, kept beside the plan's %s — the plan's answered first and stands", short7(args[3]), args[4], key, pc)
+					}
+				}
+				if planFirst { // first come, first served: the plan's disc stays; this one is kept, not sent
+					if next, rest := fddsNextOf(args[5:]); next != "" || len(rest) > 0 {
+						if err := fddsPlanTake(args[3], next, rest); err != nil {
+							log.Printf("[fdds_plan] the next choices with %s: %v", args[3], err)
+						}
+					}
+					return jsonOut(map[string]string{"sha": args[3], "answer": args[4], "kept": "beside the plan's"})
 				}
 				fddsFeedPublishFn(args[3], args[4])   // to PC1 at once, with the state it was made for (fdds_feed.go)
 				fddsSazAnswerPushFn(args[3], args[4]) // to the answers branch, for the record

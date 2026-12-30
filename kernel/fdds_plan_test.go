@@ -211,3 +211,51 @@ func TestAnAnswersNextChoicesAreItsPlan(t *testing.T) {
 		t.Fatalf("the plan answered the decision its line answered: %v", sent)
 	}
 }
+
+// First come, first served: a decision the plan answered first keeps the plan's — the conversation's
+// later answer taken and kept beside it, not sent to PC1 or pushed; a decision the conversation answered
+// first is not answered by the plan.
+func TestTheFirstToAnswerADecisionStands(t *testing.T) {
+	oldHand, oldFeed, oldPush, oldPlanHand := fddsFeedHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn, fddsPlanHandFn
+	defer func() {
+		fddsFeedHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn, fddsPlanHandFn = oldHand, oldFeed, oldPush, oldPlanHand
+		fddsPlans.plan, fddsPlans.applied, fddsPlans.direct = nil, nil, nil
+		fddsPlans.planned, fddsPlans.conv, fddsPlans.plannedAt, fddsPlans.convAt = nil, nil, nil, nil
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+		fddsFeed.mu.Lock()
+		fddsFeed.subs = nil
+		fddsFeed.mu.Unlock()
+	}()
+	sha := "1690ae4d5735c5b0d8a757ea6c7a1bb1a2c01c7c"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{sha: time.Now()}, order: []string{sha}, answers: map[string]*fddsSazAnswer{}}
+	h := nnmj.NewHand()
+	h.Deals, h.Seq, h.Pending, h.Tiles["4m"], h.Tiles["1p"] = 5, 71, "discard", 1, 1
+	fddsFeedHandFn = func(string) (*nnmj.Hand, string, error) { return h, sha, nil }
+	fddsPlanHandFn = fddsFeedHandFn
+	var sent []string
+	fddsFeedPublishFn = func(s, c string) { sent = append(sent, "feed "+c) }
+	fddsSazAnswerPushFn = func(s, c string) { sent = append(sent, "push "+c) }
+	ch := make(chan []byte, 4)
+	fddsFeed.mu.Lock()
+	fddsFeed.subs = map[chan []byte]bool{ch: true}
+	fddsFeed.mu.Unlock()
+	fddsPlans.plan = &fddsPlan{Sha: sha, Discards: []string{"4m"}, Deal: 5}
+	fddsPlanDirect("fiddler-x", 2712, "5.71 discard", h, time.Now())
+	if len(ch) != 1 || fddsPlans.planned["5.71 discard"] != "4m" {
+		t.Fatalf("the plan's first: sent %d, planned %v", len(ch), fddsPlans.planned)
+	}
+	out := HandleEinsteinCommand("c-live-ff", "einsteinos fdds answer "+sha[:7]+" 1p next:W pong:-")
+	if !strings.Contains(out, `"kept":"beside the plan's"`) || len(sent) != 0 || fddsPlans.conv["5.71 discard"] != "1p" {
+		t.Fatalf("the conversation's after the plan's: %s, sent %v, conv %v", out, sent, fddsPlans.conv)
+	}
+	// the conversation first, at another decision: the plan does not answer it
+	h.Seq = 79
+	fddsPlans.plan = &fddsPlan{Sha: sha, Discards: []string{"4m"}, Deal: 5}
+	if out := HandleEinsteinCommand("c-live-ff", "einsteinos fdds answer "+sha[:7]+" 1p"); !strings.Contains(out, `"answer":"1p"`) || strings.Contains(out, "kept") {
+		t.Fatalf("the conversation's first: %s", out)
+	}
+	fddsPlanDirect("fiddler-x", 2723, "5.79 discard", h, time.Now())
+	if len(ch) != 1 || fddsPlans.planned["5.79 discard"] != "" {
+		t.Fatalf("the plan answered a decision the conversation answered first: %d sent", len(ch))
+	}
+}

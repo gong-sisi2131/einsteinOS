@@ -34,6 +34,41 @@ var fddsPlans struct {
 	applied map[string]bool   // the decisions (<deal>.<seq> <kind>) a plan answered
 	direct  map[string]string // those answered at PC1's segment, by their choice, not yet on the answers branch
 	used    int
+	// planned, conv: each decision's plan's answer and the conversation's own, the first of each, and
+	// when — the first to answer a decision is the one shown and pushed (fddsPlanFirst)
+	planned, conv     map[string]string
+	plannedAt, convAt map[string]time.Time
+}
+
+// fddsPlanNoteLocked keeps the plan's answer to a decision and when; fddsPlans.mu held.
+func fddsPlanNoteLocked(key, choice string) {
+	if fddsPlans.planned == nil {
+		fddsPlans.planned, fddsPlans.plannedAt = map[string]string{}, map[string]time.Time{}
+	}
+	if _, ok := fddsPlans.planned[key]; !ok {
+		fddsPlans.planned[key], fddsPlans.plannedAt[key] = choice, time.Now()
+	}
+}
+
+// fddsPlanFirstFn: the conversation answered a decision — its answer kept, and the plan's, when the
+// plan answered it first (a test's own).
+var fddsPlanFirstFn = fddsPlanFirst
+
+// fddsPlanFirst keeps the conversation's first answer to a decision and says whether the plan had
+// answered it before: then the plan's stands, shown and pushed, and the conversation's is kept beside
+// it for the comparison, not sent — 12/30 06:58 5.71 the plan's 4m up at 0.1 s and the conversation's
+// 1p after it, two discs; the person, 12/30: 先到先得.
+func fddsPlanFirst(key, choice string) (string, bool) {
+	fddsPlans.mu.Lock()
+	defer fddsPlans.mu.Unlock()
+	if fddsPlans.conv == nil {
+		fddsPlans.conv, fddsPlans.convAt = map[string]string{}, map[string]time.Time{}
+	}
+	if _, ok := fddsPlans.conv[key]; !ok {
+		fddsPlans.conv[key], fddsPlans.convAt[key] = choice, time.Now()
+	}
+	p, ok := fddsPlans.planned[key]
+	return p, ok
 }
 
 // fddsPlanTake keeps a plan the conversation wrote: its commit one this machine read, its discards
@@ -161,12 +196,13 @@ func fddsPlanApply(sha string) {
 	if fddsPlans.applied == nil {
 		fddsPlans.applied = map[string]bool{}
 	}
-	if fddsPlans.applied[key] {
+	if _, convFirst := fddsPlans.conv[key]; fddsPlans.applied[key] || convFirst {
 		fddsPlans.mu.Unlock()
 		return
 	}
 	fddsPlans.applied[key] = true
 	fddsPlans.used++
+	fddsPlanNoteLocked(key, c)
 	fddsPlans.mu.Unlock()
 	if err := fddsSazAnswerSha(full, c); err != nil {
 		log.Printf("[fdds_plan] %s %s (%s): not taken: %v", short7(full), c, key, err)
@@ -188,7 +224,8 @@ func fddsPlanApply(sha string) {
 func fddsPlanDirect(capture string, seq int, key string, h *nnmj.Hand, at time.Time) {
 	fddsPlans.mu.Lock()
 	p := fddsPlans.plan
-	if p == nil || p.Deal == 0 || p.Deal != h.Deals || key == p.Key || fddsPlans.applied[key] {
+	_, convFirst := fddsPlans.conv[key] // the conversation answered it first: its answer stands
+	if p == nil || p.Deal == 0 || p.Deal != h.Deals || key == p.Key || fddsPlans.applied[key] || convFirst {
 		fddsPlans.mu.Unlock()
 		return
 	}
@@ -206,6 +243,7 @@ func fddsPlanDirect(capture string, seq int, key string, h *nnmj.Hand, at time.T
 	fddsPlans.applied[key] = true
 	fddsPlans.direct[key] = c
 	fddsPlans.used++
+	fddsPlanNoteLocked(key, c)
 	fddsPlans.mu.Unlock()
 	a := fddsFeedAnswerOf(fmt.Sprintf("pc1:%s:%d", capture, seq), c, h)
 	a.Took = time.Since(at).Seconds()
