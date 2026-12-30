@@ -54,3 +54,24 @@ func TestHandSaysEachDecisionThePlayerMade(t *testing.T) {
 		t.Fatalf("settled=%v seat=%d", h.Settled, h.MySeat)
 	}
 }
+
+// A hand followed to its settlement has this player's score change — its seat's delta.
+func TestAHandHasItsResultAtTheSettlement(t *testing.T) {
+	evs, _ := decodeAll(t, readTap(t))
+	h := NewHand()
+	var settle Event
+	for _, e := range evs {
+		h.Follow(e)
+		if e["ev"] == "settle" {
+			settle = e
+		}
+	}
+	d, _ := settle["delta"].([]any)
+	if !h.Settled || h.MySeat < 0 || len(d) != 4 {
+		t.Fatalf("settled %v seat %d delta %v", h.Settled, h.MySeat, d)
+	}
+	if want := int64(num(d[h.MySeat])); h.Result != want {
+		t.Fatalf("result %d, the seat's delta %d", h.Result, want)
+	}
+	t.Logf("seat %d result %+d of %v", h.MySeat, h.Result, d)
+}

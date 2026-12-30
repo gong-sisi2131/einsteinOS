@@ -23,9 +23,13 @@ type Hand struct {
 	// or pass for an offer it let go — whatever was clicked; After, the others' actions since it, each
 	// [seat, action] (draw, a discard's tile, a meld's kind): what the conversation reads its answer's
 	// outcome by.  12/29 the person: 要知道自己出的是什么，以及出了这个别人怎么应对的.
-	Played  string
-	After   []Act
-	Acts    int    // this player's actions so far in the hand: one more each time Played is set
+	Played string
+	After  []Act
+	Acts   int // this player's actions so far in the hand: one more each time Played is set
+	// Result: this player's score change at the hand's settlement (its seat's delta), when Settled
+	// and its seat known — the hand's outcome the answers are judged by, not whether the player
+	// followed them (12/30: the person, 对照加上这一局的结果（结算里的输赢分数）)
+	Result  int64
 	mine    string // the tile this player said it discards (my_discard), until its discard is seen
 	claimed bool   // this player answered an offer (my_claim), until a meld is seen
 }
@@ -135,6 +139,9 @@ func (h *Hand) Follow(e Event) {
 		h.claimed = k == "pong"
 	case "settle":
 		h.Pending, h.Settled = "", true
+		if d, ok := e["delta"].([]any); ok && h.MySeat >= 0 && h.MySeat < len(d) {
+			h.Result = int64(num(d[h.MySeat]))
+		}
 	}
 }
 
