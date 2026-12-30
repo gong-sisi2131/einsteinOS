@@ -9,7 +9,7 @@ import (
 )
 
 // A plan's answer is the conversation's own: the first of its discards the hand holds, pong for an
-// offered tile it named, pass for another once its pong: was given, nothing it did not plan.
+// offered tile it named, nothing for an offer it did not name, nothing it did not plan.
 func TestAPlansAnswerIsTheFirstOfItsChoicesThatApplies(t *testing.T) {
 	p := &fddsPlan{Discards: []string{"F", "9m", "4m"}}
 	h := nnmj.NewHand()
@@ -30,8 +30,8 @@ func TestAPlansAnswerIsTheFirstOfItsChoicesThatApplies(t *testing.T) {
 		t.Fatalf("an offer it named: %q", c)
 	}
 	h.Offer = "E"
-	if c := fddsPlanChoice(p, h); c != "pass" {
-		t.Fatalf("an offer it did not name: %q", c)
+	if c := fddsPlanChoice(p, h); c != "" {
+		t.Fatalf("an offer it did not name, left to the conversation: %q", c)
 	}
 }
 

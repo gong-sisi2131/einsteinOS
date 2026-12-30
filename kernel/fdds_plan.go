@@ -137,8 +137,7 @@ func fddsPlanTake(sha, discards string, rest []string) error {
 var fddsPlanHandFn = fddsLiveHand
 
 // fddsPlanChoice: the plan's answer for the hand's pending decision — the first of its discards the
-// hand holds, or for an offer pong when the offered tile is one it would pong and pass when its pong:
-// was given and the tile is not in it; "" when the plan does not say.
+// hand holds, or pong for an offered tile it named; "" when the plan does not say.
 func fddsPlanChoice(p *fddsPlan, h *nnmj.Hand) string {
 	switch h.Pending {
 	case "discard":
@@ -153,15 +152,14 @@ func fddsPlanChoice(p *fddsPlan, h *nnmj.Hand) string {
 			}
 		}
 	case "claim":
-		if !p.PongSet {
-			return ""
-		}
+		// only an offer it named: pong — an offer it did not name is not "pass" by the plan but left to
+		// the conversation (12/30 07:38-07:39 6.12, 6.30: the plan "passed" offers its pong: did not
+		// name, the conversation pong'd them, and the plan's pass stood — said by this program, not by it)
 		for _, t := range p.Pong {
 			if t == h.Offer {
 				return "pong"
 			}
 		}
-		return "pass"
 	}
 	return ""
 }
