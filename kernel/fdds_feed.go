@@ -197,3 +197,10 @@ func fddsFeedSentAt() map[string]time.Time {
 	}
 	return m
 }
+
+// fddsFeedListening: someone listens on the feed.
+func fddsFeedListening() bool {
+	fddsFeed.mu.Lock()
+	defer fddsFeed.mu.Unlock()
+	return len(fddsFeed.subs) > 0
+}

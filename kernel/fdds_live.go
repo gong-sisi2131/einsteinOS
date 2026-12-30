@@ -25,7 +25,13 @@ var fddsLive struct {
 	mu       sync.Mutex // one git at a time in the mirror
 	fetching bool       // a background fetch runs
 	fetched  string     // the newest commit fetched
+	hands    map[string]*nnmj.Hand
+	order    []string // hands' commits, oldest first, fddsLiveKeep at most
+	hits     int      // hands given from the cache
 }
+
+// fddsLiveKeep: how many commits' hands are kept read.
+const fddsLiveKeep = 64
 
 // fddsLiveDir is the mirror: beside the layers, or in the temp dir — its own directory, not the
 // layers' .live checkout (fdds_layers.go), whose git the mirror's ran into: 12/30 02:27:29 "the mirror
@@ -110,6 +116,14 @@ func fddsLiveMoved(sha string) {
 			log.Printf("[fdds_live] the mirror at %s: %v", short7(sha), fddsTail(err.Error(), 160))
 			return
 		}
+		// the hand at the new commit read now, while the conversation reads and decides — so its answer
+		// goes to PC1 without a read between (12/30 02:26-02:30 the hand read in 0.74-4.05 s after the
+		// answer was taken)
+		if fddsFeedListening() {
+			if _, _, err := fddsLiveHand(head); err != nil {
+				log.Printf("[fdds_live] the hand at %s: %v", short7(head), fddsTail(err.Error(), 160))
+			}
+		}
 		fddsPlanApplyFn(head) // a decision there the conversation's plan says is answered now (fdds_plan.go)
 	}()
 }
@@ -129,6 +143,10 @@ func fddsLiveHand(sha string) (*nnmj.Hand, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	if h, ok := l.hands[full]; ok { // read when the mirror fetched it (fddsLiveMoved)
+		l.hits++
+		return h, full, nil
+	}
 	_, recs, err := fddsLayerHandRecords(fddsLiveDir(), full)
 	if err != nil {
 		return nil, full, err
@@ -139,6 +157,15 @@ func fddsLiveHand(sha string) (*nnmj.Hand, string, error) {
 		for _, e := range tb.Feed(r) {
 			h.Follow(e)
 		}
+	}
+	if l.hands == nil {
+		l.hands = map[string]*nnmj.Hand{}
+	}
+	l.hands[full] = h
+	l.order = append(l.order, full)
+	if len(l.order) > fddsLiveKeep {
+		delete(l.hands, l.order[0])
+		l.order = l.order[1:]
 	}
 	return h, full, nil
 }

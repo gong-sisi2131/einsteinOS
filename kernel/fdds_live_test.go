@@ -154,7 +154,7 @@ func TestTheLiveMirrorReadsTheHandAtACommit(t *testing.T) {
 	oldRepo, oldDir := FddsSazRepo, FddsLayersDir
 	defer func() {
 		FddsSazRepo, FddsLayersDir = oldRepo, oldDir
-		fddsLive.fetched = ""
+		fddsLive.fetched, fddsLive.hands, fddsLive.order = "", nil, nil
 	}()
 	FddsSazRepo, FddsLayersDir = origin, filepath.Join(t.TempDir(), "layers")
 	last := commits[len(commits)-1]
@@ -175,6 +175,10 @@ func TestTheLiveMirrorReadsTheHandAtACommit(t *testing.T) {
 	}
 	if pendingAt == "" {
 		t.Fatalf("no decision pending at any commit")
+	}
+	hits := fddsLive.hits
+	if _, _, err := fddsLiveHand(last); err != nil || fddsLive.hits != hits+1 {
+		t.Fatalf("a hand read before not given from the cache: %v, hits %d -> %d", err, hits, fddsLive.hits)
 	}
 	fddsLiveMoved(last)
 	for i := 0; i < 50; i++ {
