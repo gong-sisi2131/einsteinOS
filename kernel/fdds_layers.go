@@ -851,7 +851,9 @@ func fddsLayerLastOutcomes() []fddsOutcome {
 }
 
 // fddsOutcomesText is the outcomes as a game's trajectory writes its steps — [["<deal>.<seq>
-// <kind>","answered","played"],…] — the data put in by .format, not words about it: the person, 12/29,
+// <kind>","answered","played",answer_s,played_s],…], the seconds from the decision to its answer on
+// the answers branch and to its play (null unknown): an answer after the play came too late — the data
+// put in by .format, not words about it: the person, 12/29,
 // .format 的绝不是文字prompt, 而是我刚刚给你那种编码格式 (the uno trajectories' [state, action, …]).
 func fddsOutcomesText(outs []fddsOutcome) string {
 	var b strings.Builder
@@ -860,10 +862,18 @@ func fddsOutcomesText(outs []fddsOutcome) string {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		fmt.Fprintf(&b, "[%q,%q,%q]", o.Key, o.Answered, o.Played)
+		fmt.Fprintf(&b, "[%q,%q,%q,%s,%s]", o.Key, o.Answered, o.Played, fddsSecsText(o.AnswerS), fddsSecsText(o.PlayedS))
 	}
 	b.WriteByte(']')
 	return b.String()
+}
+
+// fddsSecsText: seconds as a trajectory's number, one decimal; null for unknown (below 0).
+func fddsSecsText(v float64) string {
+	if v < 0 {
+		return "null"
+	}
+	return strconv.FormatFloat(v, 'f', 1, 64)
 }
 
 // dash7: a commit's 7 characters, "-" for none.

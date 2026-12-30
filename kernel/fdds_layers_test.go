@@ -966,7 +966,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 1 with none played, 1 played before the answer was there") {
 		t.Fatalf("stat: %s", st)
 	}
-	enc := `played: [["1.3 discard","5p","5p"],["1.11 discard","W","1p"],["1.19 discard","8s","-"]]`
+	enc := `played: [["1.3 discard","5p","5p",3.2,7.5],["1.11 discard","W","1p",11.2,6.5],["1.19 discard","8s","-",4.0,null]]`
 	if !strings.Contains((*prompts)[0], enc) {
 		t.Fatalf("the layer's message lacks the hand's answered and played, encoded:\n%s", (*prompts)[0])
 	}
