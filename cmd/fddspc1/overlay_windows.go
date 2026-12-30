@@ -22,6 +22,7 @@ var (
 	procTranslateMessage           = user32.NewProc("TranslateMessage")
 	procDispatchMessageW           = user32.NewProc("DispatchMessageW")
 	procDestroyWindow              = user32.NewProc("DestroyWindow")
+	procPostMessageW               = user32.NewProc("PostMessageW")
 	procPostQuitMessage            = user32.NewProc("PostQuitMessage")
 	procBeginPaint                 = user32.NewProc("BeginPaint")
 	procEndPaint                   = user32.NewProc("EndPaint")
@@ -132,6 +133,9 @@ func showMarker(x, y, r int, d time.Duration) {
 		procSetLayeredWindowAttributes.Call(h, 0, markerAlpha, lwaColorkey|lwaAlpha)
 		procShowWindow.Call(h, swShowNoActivate)
 		procSetTimer.Call(h, 1, uintptr(d.Milliseconds()), 0)
+		// the one disc on the screen: this one up closes the one before it — its own timer's message,
+		// posted to it, destroys it on its own thread (marker.go oneDisc)
+		discs.up(func() { procPostMessageW.Call(h, wmTimer, 1, 0) })
 		var m msg
 		for {
 			ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)

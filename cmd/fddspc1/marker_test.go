@@ -121,3 +121,18 @@ func TestAnAnswerAtPC1sSegmentAndWithItsCommitAreMarkedOnce(t *testing.T) {
 		t.Fatalf("once by the decision")
 	}
 }
+
+// A disc going up closes the one before it: one disc on the screen.
+func TestADiscUpClosesTheOneBefore(t *testing.T) {
+	var d oneDisc
+	closed := []string{}
+	d.up(func() { closed = append(closed, "plan 4m") })
+	d.up(func() { closed = append(closed, "conversation 1p") })
+	if strings.Join(closed, ",") != "plan 4m" {
+		t.Fatalf("closed: %v", closed)
+	}
+	d.up(func() {})
+	if strings.Join(closed, ",") != "plan 4m,conversation 1p" {
+		t.Fatalf("closed: %v", closed)
+	}
+}

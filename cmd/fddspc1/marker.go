@@ -3,6 +3,7 @@ package main
 import (
 	"strconv"
 	"strings"
+	"sync"
 
 	"google.golang.org/adk/v2/net/fddsanswers"
 	"google.golang.org/adk/v2/net/mjlayout"
@@ -59,3 +60,26 @@ func target(a fddsanswers.Answer, canvas string) (x, y, r float64, ok bool) {
 	l, ok := locate(a, canvas)
 	return l.X, l.Y, l.R, ok
 }
+
+// oneDisc: the one disc on the screen — a disc going up closes the one before it, so a decision whose
+// answer changed (the plan's first, the conversation's after it) shows the newest alone: 12/30 06:58
+// 5.17 the plan's 4p and the conversation's S, 5.71 the plan's 4m and its 1p, both discs up at once;
+// the person, 12/30: 一个决策只保留一个圈.
+type oneDisc struct {
+	mu    sync.Mutex
+	close func()
+}
+
+// up: a disc is up, close closing it; the one before it is closed.
+func (d *oneDisc) up(close func()) {
+	d.mu.Lock()
+	prev := d.close
+	d.close = close
+	d.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
+}
+
+// discs: the disc of the overlay (overlay_windows.go).
+var discs oneDisc
