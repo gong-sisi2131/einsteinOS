@@ -69,6 +69,7 @@ func FddsFeedStart() error {
 	fddsFeed.mu.Unlock()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/answers", fddsFeedServe)
+	mux.HandleFunc("/segments", fddsDirectServe) // PC1's segments straight here (fdds_direct.go)
 	go http.Serve(ln, mux)
 	log.Printf("[fdds_feed] the answers sent as they are taken on http://%s/answers (PC1: ssh -N -L %s:%s tokyo)", ln.Addr(), portOf(ln.Addr().String()), ln.Addr())
 	return nil
