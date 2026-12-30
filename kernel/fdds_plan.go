@@ -19,13 +19,12 @@ import (
 
 // fddsPlan is the newest plan written.
 type fddsPlan struct {
-	Sha      string            // the commit it was written at
-	Discards []string          // its discards, the first choice first
-	Pong     []string          // the tiles it would pong; nil: claims not planned
-	PongSet  bool              // pong: given (an empty list: pass every offer)
-	If       map[string]string // if:<drawn>=<discard>,… — the discard when that tile is the one drawn
-	Deal     int               // the hand's deal at its commit, 0 until read
-	Key      string            // the decision pending at its commit, answered by the conversation itself: never by the plan
+	Sha      string   // the commit it was written at
+	Discards []string // its discards, the first choice first
+	Pong     []string // the tiles it would pong; nil: claims not planned
+	PongSet  bool     // pong: given (an empty list: pass every offer)
+	Deal     int      // the hand's deal at its commit, 0 until read
+	Key      string   // the decision pending at its commit, answered by the conversation itself: never by the plan
 	At       time.Time
 }
 
@@ -89,16 +88,6 @@ func fddsPlanTake(sha, discards string, rest []string) error {
 		}
 	}
 	for _, r := range rest {
-		if v, ok := strings.CutPrefix(r, "if:"); ok {
-			for _, kv := range strings.Split(v, ",") {
-				if d, c, ok := strings.Cut(strings.TrimSpace(kv), "="); ok && d != "" && c != "" {
-					if p.If == nil {
-						p.If = map[string]string{}
-					}
-					p.If[d] = c
-				}
-			}
-		}
 		if v, ok := strings.CutPrefix(r, "pong:"); ok {
 			p.PongSet = true
 			for _, t := range strings.Split(v, ",") {
@@ -108,7 +97,7 @@ func fddsPlanTake(sha, discards string, rest []string) error {
 			}
 		}
 	}
-	if len(p.Discards) == 0 && !p.PongSet && len(p.If) == 0 {
+	if len(p.Discards) == 0 && !p.PongSet {
 		return fmt.Errorf("a plan with no discard and no pong:")
 	}
 	fddsPlans.mu.Lock()
@@ -141,11 +130,10 @@ var fddsPlanHandFn = fddsLiveHand
 func fddsPlanChoice(p *fddsPlan, h *nnmj.Hand) string {
 	switch h.Pending {
 	case "discard":
-		// the tile drawn named: its discard, written for it (12/30 06:58-06:59 the plan's 4m, W
-		// written before the draw, the conversation's 1p after it: two answers)
-		if c, ok := p.If[h.Drawn]; ok && h.Drawn != "" && h.Tiles[c] > 0 {
-			return c
-		}
+		// next: alone, its first choice first — not if:, which the conversation filled for every tile
+		// and which went against its own first choice: 12/30 07:38-07:41 7 of 10 discards the plan's
+		// from if: (6.25 2m for any man drawn), the conversation's own after it next:'s first (F); the
+		// person, 12/30: 回到只用 next:
 		for _, t := range p.Discards {
 			if h.Tiles[t] > 0 {
 				return t
@@ -265,14 +253,15 @@ func fddsPlanDirect(capture string, seq int, key string, h *nnmj.Hand, at time.T
 	log.Printf("[fdds_plan] %s %s: the plan's, written at %s, at PC1's segment %d — sent to %d listener(s) %.2fs after the segment came", key, c, short7(p.Sha), seq, sent, a.Took)
 }
 
-// fddsNextOf: an answer line's next choices — next:<discard>,… as the plan's discards, if:… and pong:… beside.
+// fddsNextOf: an answer line's next choices — next:<discard>,… as the plan's discards, pong:… beside
+// (an if: on the line is not read).
 func fddsNextOf(extra []string) (string, []string) {
 	next := ""
 	var rest []string
 	for _, a := range extra {
 		if v, ok := strings.CutPrefix(a, "next:"); ok {
 			next = v
-		} else if strings.HasPrefix(a, "pong:") || strings.HasPrefix(a, "if:") {
+		} else if strings.HasPrefix(a, "pong:") {
 			rest = append(rest, a)
 		}
 	}
