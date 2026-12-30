@@ -913,11 +913,14 @@ func fddsLayerHandSettled(records, head string) (bool, string) {
 	if err != nil {
 		return false, "diff-tree " + short7(head) + ": " + fddsTail(err.Error(), 120)
 	}
+	// the newest capture among the commit's segments — their names are their start times
+	// (fiddler-YYYYMMDD-HHMMSS): with --root in the shallow mirror every file of the tree is listed, and
+	// the first is the oldest capture's (12/30 13:33-13:37 the feed's answers came with an empty hand,
+	// "0.0", the plan's deal 0: the hand of fiddler-20261218-… read for commits of fiddler-20261230-090013)
 	capture := ""
 	for _, f := range strings.Split(files, "\n") {
-		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") {
+		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") && f[:i] > capture {
 			capture = f[:i]
-			break
 		}
 	}
 	if capture == "" {
@@ -1106,11 +1109,10 @@ func fddsLayerHandRecords(records, head string) (string, []any, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("diff-tree %s: %s", short7(head), fddsTail(err.Error(), 120))
 	}
-	capture := ""
+	capture := "" // the newest capture among the commit's segments, as fddsLayerHandSettled
 	for _, f := range strings.Split(files, "\n") {
-		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") {
+		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") && f[:i] > capture {
 			capture = f[:i]
-			break
 		}
 	}
 	if capture == "" {

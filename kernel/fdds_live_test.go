@@ -132,6 +132,14 @@ func fddsTestCaptureRepo(t *testing.T) (origin string, commits []string) {
 	exec.Command("git", "clone", "-q", origin, work).Run()
 	os.MkdirAll(all, 0o755)
 	n := fddsTestSegments(t, all, fddsTestTap(t), 7)
+	// an older capture already in the repository, as on main: its name first in the tree
+	old := filepath.Join(work, "fiddler-20261218-120000", "s0000")
+	os.MkdirAll(old, 0o755)
+	b1, _ := os.ReadFile(filepath.Join(all, "seg000001.saz"))
+	os.WriteFile(filepath.Join(old, "seg000001.saz"), b1, 0o644)
+	git(work, "add", ".")
+	git(work, "commit", "-q", "-m", "an older capture")
+	git(work, "push", "-q", "origin", "HEAD:main")
 	capDir := filepath.Join(work, "fiddler-20261218-134803", "s0000")
 	os.MkdirAll(capDir, 0o755)
 	for i := 1; i <= n; i++ {
@@ -159,8 +167,8 @@ func TestTheLiveMirrorReadsTheHandAtACommit(t *testing.T) {
 	FddsSazRepo, FddsLayersDir = origin, filepath.Join(t.TempDir(), "layers")
 	last := commits[len(commits)-1]
 	h, full, err := fddsLiveHand(last[:7])
-	if err != nil || full != last || !h.Settled {
-		t.Fatalf("the hand's last commit: %v %s settled %v", err, full, h != nil && h.Settled)
+	if err != nil || full != last || !h.Settled || h.Deals == 0 {
+		t.Fatalf("the hand's last commit: %v %s settled %v deals %d", err, full, h != nil && h.Settled, h.Deals)
 	}
 	pendingAt := ""
 	for _, c := range commits {
