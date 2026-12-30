@@ -48,7 +48,7 @@ var FddsSazDecisionYours = "decision: each one yours — read its state line and
 // next choices written with each answer, answered by the kernel when the next decision comes, before
 // its next read (fdds_plan.go): 12/30 03:20-03:24 a plan of its own form was never written; the person,
 // 12/30: 提前读取策略 … 要设计好 .format 插入什么数据.
-var FddsSazPlanLine = "next: your next discards, first choice first; pong: the tiles you would pong — the first that applies is your next answer when its decision comes, sent before your next read, and stands\n"
+var FddsSazPlanLine = "next: the discards after this answer's, first choice first; pong: the tiles you would pong — the first that applies is your next answer when its decision comes, sent before your next read, and stands\n"
 
 // FddsSazBranchesNotYours is the line of the priming message on where the conversation writes: its
 // -choice to the answers branch and nothing else, the capture's branch PC1's alone.  12/22 18:24-19:23

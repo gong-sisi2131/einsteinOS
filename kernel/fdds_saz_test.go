@@ -733,7 +733,7 @@ func TestThePoolsLinesNameNoTileOfTheDecoders(t *testing.T) {
 // The priming message gives the answer's form with its next choices — next: and pong: on the line.
 func TestThePoolsLinesGiveAPlansForm(t *testing.T) {
 	prime := fddsFormat(FddsSazPrime, fddsSazPoolFields("x")())
-	if !strings.Contains(prime, "einsteinos fdds answer <sha> <choice> next:<discard>,… pong:<tile>,…") || strings.Contains(prime, "if:") {
+	if !strings.Contains(prime, "einsteinos fdds answer <sha> <choice> next:<discard>,… pong:<tile>,…") || strings.Contains(prime, "if:") || !strings.Contains(prime, "next: the discards after this answer's, first choice first") {
 		t.Fatalf("the priming message:\n%s", prime)
 	}
 }
