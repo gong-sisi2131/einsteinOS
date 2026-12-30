@@ -169,3 +169,45 @@ func TestAPlansAnswerAtPC1sSegmentGoesOnTheBranchWithItsCommit(t *testing.T) {
 		t.Fatalf("with its commit: %v, taken %v", sent, fddsSaz.answers[sha] != nil)
 	}
 }
+
+// An answer's line may carry its next choices — next:<discard>,… pong:<tile>,… — kept as the plan at
+// that commit, which never answers the decision the line answered itself.
+func TestAnAnswersNextChoicesAreItsPlan(t *testing.T) {
+	oldHand, oldFeed, oldPush := fddsPlanHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn
+	defer func() {
+		fddsPlanHandFn, fddsFeedPublishFn, fddsSazAnswerPushFn = oldHand, oldFeed, oldPush
+		fddsPlans.plan, fddsPlans.applied, fddsPlans.direct = nil, nil, nil
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	sha := "fad86dd430a88438cb7b6e05c29a49b823d6827a"
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{sha: time.Now()}, order: []string{sha}, answers: map[string]*fddsSazAnswer{}}
+	h := nnmj.NewHand()
+	h.Deals, h.Seq, h.Pending, h.Tiles["1m"], h.Tiles["5p"] = 3, 85, "discard", 1, 1
+	fddsPlanHandFn = func(string) (*nnmj.Hand, string, error) { return h, sha, nil }
+	var sent []string
+	fddsFeedPublishFn = func(s, c string) { sent = append(sent, "feed "+c) }
+	fddsSazAnswerPushFn = func(s, c string) { sent = append(sent, "push "+c) }
+	if out := HandleEinsteinCommand("c-live-n", "einsteinos fdds answer "+sha[:7]+" 1m next:5p,9s pong:W"); !strings.Contains(out, `"answer":"1m"`) {
+		t.Fatalf("the answer: %s", out)
+	}
+	var p fddsPlan
+	for i := 0; i < 50; i++ {
+		fddsPlans.mu.Lock()
+		if fddsPlans.plan != nil {
+			p = *fddsPlans.plan
+		}
+		fddsPlans.mu.Unlock()
+		if p.Deal == 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if strings.Join(p.Discards, ",") != "5p,9s" || !p.PongSet || p.Key != "3.85 discard" {
+		t.Fatalf("the plan: %+v", p)
+	}
+	sent = nil
+	fddsPlanApply(sha) // the same decision still pending: the line answered it, the plan does not
+	if len(sent) != 0 {
+		t.Fatalf("the plan answered the decision its line answered: %v", sent)
+	}
+}

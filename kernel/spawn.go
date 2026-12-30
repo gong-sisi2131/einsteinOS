@@ -458,6 +458,13 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 				}
 				fddsFeedPublishFn(args[3], args[4])   // to PC1 at once, with the state it was made for (fdds_feed.go)
 				fddsSazAnswerPushFn(args[3], args[4]) // to the answers branch, for the record
+				// its next choices on the same line — next:<discard>,… pong:<tile>,… — kept as its plan,
+				// answered when the next decision comes (fdds_plan.go)
+				if next, rest := fddsNextOf(args[5:]); next != "" || len(rest) > 0 {
+					if err := fddsPlanTake(args[3], next, rest); err != nil {
+						log.Printf("[fdds_plan] the next choices with %s: %v", args[3], err)
+					}
+				}
 				return jsonOut(map[string]string{"sha": args[3], "answer": args[4]})
 			}
 			seq, err := strconv.Atoi(args[3])

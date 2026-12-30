@@ -24,6 +24,7 @@ type fddsPlan struct {
 	Pong     []string // the tiles it would pong; nil: claims not planned
 	PongSet  bool     // pong: given (an empty list: pass every offer)
 	Deal     int      // the hand's deal at its commit, 0 until read
+	Key      string   // the decision pending at its commit, answered by the conversation itself: never by the plan
 	At       time.Time
 }
 
@@ -76,6 +77,9 @@ func fddsPlanTake(sha, discards string, rest []string) error {
 		fddsPlans.mu.Lock()
 		if fddsPlans.plan == p {
 			p.Deal = h.Deals
+			if h.Pending != "" {
+				p.Key = fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
+			}
 		}
 		fddsPlans.mu.Unlock()
 	}()
@@ -146,7 +150,7 @@ func fddsPlanApply(sha string) {
 		fddsSazAnswerPushFn(full, dc)
 		return
 	}
-	if p == nil || p.Deal == 0 || h.Deals != p.Deal {
+	if p == nil || p.Deal == 0 || h.Deals != p.Deal || key == p.Key {
 		return
 	}
 	c := fddsPlanChoice(p, h)
@@ -184,7 +188,7 @@ func fddsPlanApply(sha string) {
 func fddsPlanDirect(capture string, seq int, key string, h *nnmj.Hand, at time.Time) {
 	fddsPlans.mu.Lock()
 	p := fddsPlans.plan
-	if p == nil || p.Deal == 0 || p.Deal != h.Deals || fddsPlans.applied[key] {
+	if p == nil || p.Deal == 0 || p.Deal != h.Deals || key == p.Key || fddsPlans.applied[key] {
 		fddsPlans.mu.Unlock()
 		return
 	}
@@ -207,4 +211,18 @@ func fddsPlanDirect(capture string, seq int, key string, h *nnmj.Hand, at time.T
 	a.Took = time.Since(at).Seconds()
 	sent := fddsFeedSend(a)
 	log.Printf("[fdds_plan] %s %s: the plan's, written at %s, at PC1's segment %d — sent to %d listener(s) %.2fs after the segment came", key, c, short7(p.Sha), seq, sent, a.Took)
+}
+
+// fddsNextOf: an answer line's next choices — next:<discard>,… as the plan's discards, pong:… beside.
+func fddsNextOf(extra []string) (string, []string) {
+	next := ""
+	var rest []string
+	for _, a := range extra {
+		if v, ok := strings.CutPrefix(a, "next:"); ok {
+			next = v
+		} else if strings.HasPrefix(a, "pong:") {
+			rest = append(rest, a)
+		}
+	}
+	return next, rest
 }
