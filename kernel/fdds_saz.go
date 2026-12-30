@@ -802,3 +802,20 @@ func dashIf(s string) string {
 	}
 	return s
 }
+
+// FddsHandQuiet: how long after the last commit of a hand was read the hand is taken as no longer
+// being played — commits come every 2-15 s while it is (12/30 03:20-03:24).
+var FddsHandQuiet = 30 * time.Second
+
+// FddsHandInProgress: a hand is being played now — a commit of it read within FddsHandQuiet. A
+// layer's conversation asks nothing then (claudeweb), the game's requests alone going out.
+func FddsHandInProgress() bool {
+	s := &fddsSaz
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.order) == 0 {
+		return false
+	}
+	t, ok := s.seenAt[s.order[len(s.order)-1]]
+	return ok && fddsSazNow().Sub(t) < FddsHandQuiet
+}

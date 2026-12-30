@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"google.golang.org/adk/v2/kernel"
 	"log"
 	"os"
 	"path/filepath"
@@ -302,6 +303,11 @@ func (w *apiWindow) acquireAs(low bool) time.Time {
 			w.capSince = w.capSince.Add(w.dur)
 			log.Printf("api_throttle: %v without a refusal from the proxy — the window lets %d out", w.dur, w.cap)
 		}
+		if low && gameBusy() { // a hand is being played: a layer asks nothing until it is over
+			w.mu.Unlock()
+			w.sleep(5 * time.Second)
+			continue
+		}
 		free := w.cap
 		if low && w.cap >= 2 {
 			free = w.cap - 1 // one left for the game
@@ -371,3 +377,7 @@ func requestNeverSent(err error) bool {
 	}
 	return false
 }
+
+// gameBusy: a hand is being played now (kernel.FddsHandInProgress); a layer's request waits it out
+// (a test's own).
+var gameBusy = kernel.FddsHandInProgress

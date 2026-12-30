@@ -765,3 +765,26 @@ func TestFddsSazTakesAnAnswerForACommitTheMirrorFinds(t *testing.T) {
 		t.Fatalf("a commit nowhere: %v, refused %d", err, fddsSaz.refused)
 	}
 }
+
+// A hand is in progress while a commit of it was read within FddsHandQuiet, not after.
+func TestFddsSazAHandIsInProgressWhileItsCommitsCome(t *testing.T) {
+	oldNow := fddsSazNow
+	defer func() {
+		fddsSazNow = oldNow
+		fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	}()
+	now := time.Unix(9000, 0)
+	fddsSazNow = func() time.Time { return now }
+	fddsSaz = fddsSazState{seenAt: map[string]time.Time{}, answers: map[string]*fddsSazAnswer{}}
+	if FddsHandInProgress() {
+		t.Fatalf("no hand read")
+	}
+	fddsSaz.seenAt["c1"], fddsSaz.order = now.Add(-10*time.Second), []string{"c1"}
+	if !FddsHandInProgress() {
+		t.Fatalf("a commit 10 s ago")
+	}
+	now = now.Add(25 * time.Second)
+	if FddsHandInProgress() {
+		t.Fatalf("the last commit 35 s ago")
+	}
+}

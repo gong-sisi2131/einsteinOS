@@ -343,3 +343,31 @@ func TestARequestsLowIsNotSent(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A layer's request waits while a hand is being played, and goes when it is over; the game's does not
+// wait for it.
+func TestALayersRequestWaitsWhileAHandIsPlayed(t *testing.T) {
+	old := gameBusy
+	defer func() { gameBusy = old }()
+	busy := true
+	gameBusy = func() bool { return busy }
+	now := time.Unix(1000, 0)
+	w := newAPIWindow(3, 5*time.Minute)
+	w.now = func() time.Time { return now }
+	waited := 0
+	w.sleep = func(d time.Duration) {
+		waited++
+		if waited == 3 {
+			busy = false
+		}
+		now = now.Add(d)
+	}
+	w.acquireAs(false)
+	if waited != 0 {
+		t.Fatalf("the game's request waited for the hand")
+	}
+	w.acquireAs(true)
+	if waited != 3 || w.used() != 2 {
+		t.Fatalf("a layer's request in a hand: waited %d, used %d", waited, w.used())
+	}
+}
