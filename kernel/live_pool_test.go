@@ -460,3 +460,60 @@ func TestALiveStreamsEndedReaderLetsAnotherReadOn(t *testing.T) {
 		t.Fatalf("alone, it reads on: %s", g)
 	}
 }
+
+// A request refused in one account hands its message to the conversation waiting in another, which
+// reads on; with none waiting in another account it is not handed on.
+func TestARefusedRequestHandsItsPointerToAnotherAccount(t *testing.T) {
+	s := &LiveStream{Name: "bus", Role: "live_test_handon", N: 3, Stream: true, Message: "ptr={pointer}"}
+	type got struct {
+		who string
+		msg string
+	}
+	out := make(chan got, 8)
+	ctxs := map[string]context.Context{}
+	ask := func(who, acct string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		ctxs[who] = ctx
+		go func() { m, _ := s.NextAs(ctx, acct); out <- got{who, m} }()
+		time.Sleep(20 * time.Millisecond)
+	}
+	recv := func() got {
+		select {
+		case g := <-out:
+			return g
+		case <-time.After(time.Second):
+			t.Fatalf("no message")
+			return got{}
+		}
+	}
+	ask("a1", "234960c9-acct")
+	ask("a2", "234960c9-acct")
+	ask("b1", "80008ad8-acct")
+	s.Dispatch("p1")
+	g := recv()
+	if g.who != "a1" {
+		t.Fatalf("first: %+v", g)
+	}
+	if !s.HandOn(ctxs["a1"], "234960c9-acct", g.msg) {
+		t.Fatalf("not handed on with a conversation waiting in the other account")
+	}
+	if g := recv(); g.who != "b1" || g.msg != "ptr=p1" {
+		t.Fatalf("handed on to: %+v", g)
+	}
+	s.mu.Lock()
+	reader := s.reader
+	s.mu.Unlock()
+	if reader != ctxs["b1"] {
+		t.Fatalf("the reader is not the conversation handed the pointer")
+	}
+	if s.HandOn(ctxs["b1"], "80008ad8-acct", "ptr=p1") == false {
+		t.Fatalf("a2 waits in the other account: the message should go to it")
+	}
+	if g := recv(); g.who != "a2" {
+		t.Fatalf("handed back to: %+v", g)
+	}
+	if s.HandOn(ctxs["a2"], "234960c9-acct", "ptr=p1") {
+		t.Fatalf("handed on with no conversation waiting in another account")
+	}
+}

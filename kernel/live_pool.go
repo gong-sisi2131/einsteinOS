@@ -63,9 +63,10 @@ type livePointer struct {
 // liveWaiter is a conversation whose round is over, in the line for its next message; id numbers it
 // in the log, from 1, as the stream saw it ask
 type liveWaiter struct {
-	id  int
-	ch  chan liveMsg
-	ctx context.Context // its conversation's: the same for every round of it (claudeweb's completionLoop)
+	id   int
+	ch   chan liveMsg
+	ctx  context.Context // its conversation's: the same for every round of it (claudeweb's completionLoop)
+	acct string          // the account its conversation is in ("" not said): a refusal in one goes to another (HandOn)
 }
 
 type liveMsg struct {
@@ -312,7 +313,12 @@ func (s *LiveStream) Next() (string, bool) { return s.NextCtx(context.Background
 // NextCtx is Next for a conversation that can be ended while it waits (a hand over, a kill): its
 // place in the line is given up when ctx is done, so that the next pointer goes to one that is there
 // and is not lost on one that is not.
-func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
+func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) { return s.NextAs(ctx, "") }
+
+// NextAs is NextCtx for a conversation in account acct: its place in the line says its account, so
+// that a request refused in one account hands its pointer to a conversation waiting in another
+// (HandOn).
+func (s *LiveStream) NextAs(ctx context.Context, acct string) (string, bool) {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -358,7 +364,7 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 		s.dropped++
 		log.Printf("[live %s] pointer %s dropped: %.1fs old when waiter #%d asked, past %s (%d dropped)", s.Name, short7(p.id), age.Seconds(), id, s.Deadline, s.dropped)
 	}
-	w := &liveWaiter{id: id, ch: make(chan liveMsg, 1), ctx: ctx}
+	w := &liveWaiter{id: id, ch: make(chan liveMsg, 1), ctx: ctx, acct: acct}
 	s.waiters = append(s.waiters, w)
 	log.Printf("[live %s] waiter #%d waits for the next pointer (%d waiting)", s.Name, id, len(s.waiters))
 	s.mu.Unlock()
@@ -379,6 +385,40 @@ func (s *LiveStream) NextCtx(ctx context.Context) (string, bool) {
 		m := <-w.ch // a pointer was sent in the same moment: it is not lost
 		return m.text, m.ok
 	}
+}
+
+// HandOn: the request of the conversation of ctx, in account acct, carrying msg (a pointer's message
+// it was sent), was refused by the proxy for asking too often — msg goes at once to the conversation
+// waiting longest in another account, which reads on; the refused conversation asks again for its next
+// message and waits at the end of the line.  False when no conversation waits in another account: the
+// refused one waits out the refusal as before.  12/30 09:48:32 the reading conversation's round ended
+// after one tool, the next waiter's request was refused (429) and waited 2 minutes, the hand read by
+// no one, all three waiters in one account and the other idle; the person, 12/30: 429 时立刻换账号.
+func (s *LiveStream) HandOn(ctx context.Context, acct, msg string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || acct == "" {
+		return false
+	}
+	for i, w := range s.waiters {
+		if w.acct == "" || w.acct == acct {
+			continue
+		}
+		s.waiters = append(s.waiters[:i], s.waiters[i+1:]...)
+		w.ch <- liveMsg{text: msg, ok: true}
+		s.reading, s.reader = s.Stream, w.ctx
+		log.Printf("[live %s] a request refused in account %s: its message goes to waiter #%d in account %s, which reads on", s.Name, short8(acct), w.id, short8(w.acct))
+		return true
+	}
+	return false
+}
+
+// short8: an account's first 8 characters.
+func short8(a string) string {
+	if len(a) > 8 {
+		return a[:8]
+	}
+	return a
 }
 
 // Stop ends the stream: the conversations waiting are told there is no next message, none is
