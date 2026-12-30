@@ -371,3 +371,21 @@ func TestALayersRequestWaitsWhileAHandIsPlayed(t *testing.T) {
 		t.Fatalf("a layer's request in a hand: waited %d, used %d", waited, w.used())
 	}
 }
+
+// A live stream's message refused for asking too often is handed on when another account's
+// conversation takes it; a spent quota, or a request with no hand-on, is not.
+func TestARefusedLiveMessageIsHandedOn(t *testing.T) {
+	often := `{"error":{"message":" 当前车队模型【claude-sonnet-4-6-low】提问频率过快，请重试或重新发起新对话。","type":"permission_error"}}`
+	spent := `{"error":{"message":" 您的账号当前的使用次数已达上限: 已使用40，预占中0，合计占用40/40，本次需要1，剩余0，请2026-12-30 12:21:23后重试","type":"permission_error"}}`
+	taken := 0
+	req := &CompletionRequest{HandOn: func() bool { taken++; return true }}
+	if !handedOn(often, req) || taken != 1 {
+		t.Fatalf("too often: not handed on (%d)", taken)
+	}
+	if handedOn(spent, req) || taken != 1 {
+		t.Fatalf("a spent quota handed on (%d)", taken)
+	}
+	if handedOn(often, &CompletionRequest{}) || handedOn(often, &CompletionRequest{HandOn: func() bool { return false }}) {
+		t.Fatalf("handed on with no conversation to take it")
+	}
+}

@@ -116,6 +116,14 @@ const webThinkingMode = "auto"
 
 // newCompletionRequest: a completion request as the claude.ai client builds it, at the
 // model's current effort.
+// liveRequest: a request for a live stream's message — a refusal for asking too often hands the
+// message to a conversation waiting in another account (kernel LiveStream.HandOn).
+func (m *Model) liveRequest(stream *kernel.LiveStream, ctx context.Context, acct, msg string) *CompletionRequest {
+	r := m.newCompletionRequest(msg)
+	r.HandOn = func() bool { return stream.HandOn(ctx, acct, msg) }
+	return r
+}
+
 func (m *Model) newCompletionRequest(prompt string) *CompletionRequest {
 	return &CompletionRequest{
 		Prompt:        prompt,
@@ -829,6 +837,22 @@ rounds:
 
 		body, err := m.client.Completion(convID, webReq)
 		if err != nil {
+			if errors.Is(err, ErrHandedOn) {
+				// its stream's message went to a conversation in another account: this one is not
+				// answered, takes its place at the end of the line and goes on with its next message
+				round--
+				if stream, ok := kernel.LiveStreamOf(childRole); ok {
+					acct := m.client.acc.orgOf(convID)
+					if msg, ok := stream.NextAs(ctx, acct); ok {
+						log.Printf("claudeweb: %s: its refused message handed on — its stream's next message", truncate(convID, 8))
+						webReq = m.liveRequest(stream, ctx, acct, msg)
+						continue rounds
+					}
+				}
+				log.Printf("claudeweb: %s: its refused message handed on, its stream has no next message — ending", truncate(convID, 8))
+				doExit(exitNormal, "")
+				return
+			}
 			if rle, ok := err.(*RateLimitError); ok {
 				// a refused attempt is not a round: the conversation has not been answered.
 				// 11/11 19:34 unit 3's conversations ended at rounds=20 tools=0, every "round"
@@ -1602,14 +1626,15 @@ rounds:
 		// three conversations each ended after one round, and a decision that came between the end
 		// of one and the fork of the next was no one's
 		if stream, ok := kernel.LiveStreamOf(childRole); ok {
-			if msg, ok := stream.NextCtx(ctx); ok {
+			acct := m.client.acc.orgOf(convID)
+			if msg, ok := stream.NextAs(ctx, acct); ok {
 				log.Printf("claudeweb: %s: round %d of %s over — its stream's next message", truncate(convID, 8), st.rounds, childRole)
 				st.consecutiveContinues = 0
 				kernel.TouchByConv(convID)
 				for _, tb := range collectedTools {
 					st.ledger.markDelivered(tb.id) // its tools ran in its sandbox: nothing of ours to send back
 				}
-				webReq = m.newCompletionRequest(msg)
+				webReq = m.liveRequest(stream, ctx, acct, msg)
 				continue rounds
 			}
 			log.Printf("claudeweb: %s: round %d of %s over, its stream has no next message — ending", truncate(convID, 8), st.rounds, childRole)

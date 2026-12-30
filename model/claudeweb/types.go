@@ -6,7 +6,10 @@ import "encoding/json"
 type CompletionRequest struct {
 	// Low: a layer's request — the game's go first for the rate window (api_window.go acquireAs); not
 	// sent to the proxy
-	Low                      bool                      `json:"-"`
+	Low bool `json:"-"`
+	// HandOn: a live stream's message, refused for asking too often — handed to a conversation waiting
+	// in another account (kernel LiveStream.HandOn), true when it was; not sent to the proxy
+	HandOn                   func() bool               `json:"-"`
 	Prompt                   string                    `json:"prompt"`
 	Timezone                 string                    `json:"timezone,omitempty"`
 	Locale                   string                    `json:"locale,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"google.golang.org/adk/v2/kernel"
 	"io"
@@ -221,6 +222,11 @@ func (c *Client) Completion(convID string, req *CompletionRequest) (io.ReadClose
 				if isProxyThrottle(errStr) {
 					if throttlesWindow(errStr) {
 						windowFor(cookie).throttled() // the window lets out no more than the proxy took (api_window.go)
+					}
+					if handedOn(errStr, req) { // a live stream's message: to another account's conversation now
+						log.Printf("claudeweb: %s: refused for asking too often — its message handed to a conversation in another account", truncate(convID, 8))
+						watch.stop()
+						return nil, ErrHandedOn
 					}
 					if waitDur := parseRetryAfter(errStr); waitDur > 0 {
 						// the account's quota is spent until then: new conversations go to another
@@ -935,4 +941,15 @@ func throttlesWindow(body string) bool {
 // past, parseRetryAfter gives 0 and the refusal would have narrowed the window again.
 func isQuotaSpent(body string) bool {
 	return strings.Contains(body, "使用次数已达上限") || strings.Contains(body, "usage count has reached")
+}
+
+// ErrHandedOn: the request was refused for asking too often and its message, a live stream's, went to
+// a conversation waiting in another account; this conversation goes back to its stream's line.
+var ErrHandedOn = errors.New("claudeweb: refused for asking too often, its message handed to a conversation in another account")
+
+// handedOn: the refusal says requests came too often and the request's message could be handed to a
+// conversation in another account (req.HandOn) — it was: 12/30 09:48:32 the next waiter's request,
+// refused, waited 2 minutes with the other account idle; the person, 12/30: 429 时立刻换账号.
+func handedOn(body string, req *CompletionRequest) bool {
+	return req != nil && req.HandOn != nil && throttlesWindow(body) && req.HandOn()
 }

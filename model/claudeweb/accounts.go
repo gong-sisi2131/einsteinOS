@@ -1023,3 +1023,10 @@ func (a *webAccounts) forNewFor(convID string) (base, org, cookie, model string)
 	}
 	return w.base, w.org, w.cookie, m
 }
+
+// orgOf: the account a conversation was started in, "" when not bound.
+func (a *webAccounts) orgOf(convID string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.conv[convID]
+}
