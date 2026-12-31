@@ -28,7 +28,6 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/adk/v2/net/fiddler"
 	"google.golang.org/adk/v2/net/nnmj"
 )
 
@@ -59,6 +58,7 @@ func main() {
 		return
 	}
 	answerBy = *by
+	keepState = !*events // every event printed: the capture followed from its first segment
 	line, evs, err := Once(flag.Arg(0), *capture, *choice, *deadline)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fddsgame:", err)
@@ -97,14 +97,14 @@ func Once(arg, capture, choice string, deadline time.Duration) (string, []nnmj.E
 			return "", nil, fmt.Errorf("no <capture>/seg*.saz in %s", repo)
 		}
 	}
-	recs, segs, err := fiddler.ReadSegments(filepath.Join(repo, capture), capture)
+	h, segs, evs, err := follow(repo, capture) // on from the state kept after the last read (kept.go)
 	if err == nil && segs == 0 {
 		err = fmt.Errorf("no seg*.saz in %s", filepath.Join(repo, capture))
 	}
 	if err != nil {
 		return "", nil, err
 	}
-	line, evs := State(capture, segs, recs, layerOf(repo, head))
+	line := nnmj.StateLine(capture, segs, h.Events, h, layerOf(repo, head))
 	age := time.Since(commitTime(repo))
 	line = fmt.Sprintf("sha=%s age=%.1fs %s", head, age.Seconds(), line)
 	// a choice is answered whether the repository is a URL (cloned here) or a checkout (pushed to its

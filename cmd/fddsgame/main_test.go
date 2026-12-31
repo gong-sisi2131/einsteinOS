@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -695,4 +696,70 @@ func TestAnAnswerSaysWhoPushedIt(t *testing.T) {
 		t.Fatalf("a conversation's: %s", b)
 	}
 	_ = work
+}
+
+// A read goes on from the state kept after the last one, and its line is the line read from the
+// capture's first segment, segment after segment; a kept state that no longer matches the segments is
+// not taken up.
+func TestAReadGoesOnFromTheStateKeptAfterTheLast(t *testing.T) {
+	defer func() { keepState = true }()
+	url, work, rest := pendingRepo(t, "")
+	capture := "fiddler-20261218-134803"
+	git := func(a ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", work, "-c", "user.name=t", "-c", "user.email=t@t"}, a...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+	}
+	strip := func(l string) string { // the commit's age moves between reads
+		var out []string
+		for _, f := range strings.Fields(l) {
+			if !strings.HasPrefix(f, "age=") {
+				out = append(out, f)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	read := func(keep bool) string {
+		t.Helper()
+		keepState = keep
+		l, _, err := Once(url, "", "", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strip(l)
+	}
+	if len(rest) < 3 {
+		t.Fatalf("too few segments after the decision: %d", len(rest))
+	}
+	dir, _, err := Checkout(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(true)
+	if _, err := os.Stat(keptPath(dir, capture)); err != nil {
+		t.Fatalf("no state kept: %v", err)
+	}
+	for _, p := range rest {
+		b, _ := os.ReadFile(p)
+		os.WriteFile(filepath.Join(work, capture, filepath.Base(p)), b, 0o644)
+		git("add", ".")
+		git("commit", "-q", "-m", "seg")
+		git("push", "-q", "origin", "HEAD:main")
+		on, whole := read(true), read(false)
+		if on != whole {
+			t.Fatalf("after %s:\n kept %s\nwhole %s", filepath.Base(p), on, whole)
+		}
+	}
+	// a kept state whose last segment's bytes are not those there now is not taken up
+	kb, _ := os.ReadFile(keptPath(dir, capture))
+	var k kept
+	json.Unmarshal(kb, &k)
+	k.Sum = "0000"
+	k.Hand.Deals = 99
+	kb, _ = json.Marshal(k)
+	os.WriteFile(keptPath(dir, capture), kb, 0o644)
+	if on, whole := read(true), read(false); on != whole || field(on, "deal") == "99" {
+		t.Fatalf("a kept state not matching taken up:\n%s\n%s", on, whole)
+	}
 }
