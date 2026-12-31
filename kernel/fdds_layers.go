@@ -64,6 +64,7 @@ var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effor
 	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} the layers; decoder={decoder}\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, {answered} of its commits answered on {answer_branch} (the remote decisions); its actions are failed when it was lost (its settlement is in its segments)\n" +
 	"played: " + FddsPlayedFields + " {played}\n" +
+	"result: {result} — this player's score change at the last hand's settlement\n" +
 	"lean: the last hand's actions as Lean, {layer_dir}/<Module>.lean — not proved, no Axle\n" +
 	"decoder here: {decoder_here} — the decoder above, on this machine, its sha256 checked\n" +
 	"kept: when this conversation ends the kernel keeps the layer when {layer_dir} holds a .lean file\n"
@@ -85,6 +86,7 @@ var fddsLayers struct {
 	// were mostly the ones shown — the plan's or the conversation's
 	results, planResults, convResults int64
 	resulted, planHands, convHands    int
+	lastResult                        string        // the last hand's result as given to the layer's conversation, "-" not known
 	lastOutcomes                      []fddsOutcome // the last hand's
 	syncWait                          time.Time     // the records not fetched: not tried again before this
 	syncFailed                        int
@@ -399,9 +401,15 @@ func fddsLayerUpdate(n int, upto, head string) {
 	// ones shown: what the plan's and the conversation's are compared by, not whether the disc was
 	// followed (12/30 07:41:45: 11 of 11 the plan's "the same", the disc the player followed); the
 	// person, 12/30: 对照加上这一局的结果（结算里的输赢分数）
+	fddsLayers.mu.Lock()
+	fddsLayers.lastResult = "-" // not known until read
+	fddsLayers.mu.Unlock()
 	if res, ok, err := fddsLayerResultFn(records, head); err != nil {
 		log.Printf("[fdds_layers] the hand %s..%s: its result not read: %v", dash7(upto), short7(head), err)
 	} else if ok {
+		fddsLayers.mu.Lock()
+		fddsLayers.lastResult = fmt.Sprintf("%+d", res)
+		fddsLayers.mu.Unlock()
 		plan, conv := fddsShownBy(handOuts)
 		log.Printf("[fdds_layers] the hand %s..%s: result %+d — %d decision(s) shown from the plan, %d from the conversation", dash7(upto), short7(head), res, plan, conv)
 		fddsLayerCountResult(res, plan, conv)
@@ -443,6 +451,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		"records_dir": records, "saz_url": url, "saz_branch": FddsSazBranch, "hand_ref": FddsSazHandRef,
 		"answer_branch": FddsSazAnswerBranch, "layer_branch": FddsLayerBranch, "decoder": FddsSazDecoder,
 		"last_from": from, "last_to": head, "deadline": FddsShadowDeadline.String(), "answered": strconv.Itoa(answered), "played": fddsOutcomesText(handOuts),
+		"result":       fddsLayerLastResult(),
 		"decoder_here": fddsLayerDecoderHere(),
 	})
 	// in the shell every prompt of the kernel's is put in (bagu.go: the person's own words, the
@@ -1052,6 +1061,19 @@ func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
 	// there, by the branch's time, the feed's 2-4 s before it; the person, 12/30: 用"推送时间"和"分支时间"
 	// 里更早的那个作为"答案到达"
 	return fddsWithBoth(fddsOutcomesIn(recs, answered, fddsArrival(answered, answeredAt, fddsFeedSentAt()))), nil
+}
+
+// fddsLayerLastResult: the last hand's result as given to the layer's conversation — this player's
+// score change at its settlement, "-" not known: what its layer is written from beside the decisions
+// (12/31 02:13 -18000000 a hand, the layer's conversation given the answers and plays alone, not
+// whether they won or lost).
+func fddsLayerLastResult() string {
+	fddsLayers.mu.Lock()
+	defer fddsLayers.mu.Unlock()
+	if fddsLayers.lastResult == "" {
+		return "-"
+	}
+	return fddsLayers.lastResult
 }
 
 // FddsAutoPlayAfter: a play this long or longer after its decision came is the game's own at its

@@ -1113,3 +1113,15 @@ func TestTheAnsweredDecisionsAsDataHaveTheirWindowAndBothAnswers(t *testing.T) {
 		t.Fatalf("the messages' played line without its fields")
 	}
 }
+
+// The layer's conversation is given the last hand's result, by .format: its score change, "-" not known.
+func TestTheLayersMessageHasTheLastHandsResult(t *testing.T) {
+	defer func() { fddsLayers.lastResult = "" }()
+	if r := fddsLayerLastResult(); r != "-" {
+		t.Fatalf("none yet: %q", r)
+	}
+	fddsLayers.lastResult = "-18000000"
+	if m := fddsFormat(FddsLayerTemplate, map[string]string{"result": fddsLayerLastResult()}); !strings.Contains(m, "result: -18000000 — this player's score change at the last hand's settlement") {
+		t.Fatalf("%s", m)
+	}
+}
