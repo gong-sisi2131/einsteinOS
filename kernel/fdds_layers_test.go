@@ -1061,6 +1061,7 @@ func TestAHandsResultIsCountedByWhoseAnswersWereShown(t *testing.T) {
 		l := &fddsLayers
 		l.mu.Lock()
 		l.results, l.planResults, l.convResults, l.resulted, l.planHands, l.convHands = 0, 0, 0, 0, 0, 0
+		l.handResults = nil
 		l.mu.Unlock()
 	}()
 	fddsPlans.planned = map[string]string{"6.74 discard": "4p"}
@@ -1075,7 +1076,7 @@ func TestAHandsResultIsCountedByWhoseAnswersWereShown(t *testing.T) {
 	}
 	fddsLayerCountResult(-7380000, plan, conv)
 	fddsLayerCountResult(1200000, 0, 4)
-	if st := fddsLayerStat(); !strings.Contains(st, "results: 2 hand(s) -6180000, the plan's shown most in 1 (-7380000), the conversation's in 1 (+1200000)") {
+	if st := fddsLayerStat(); !strings.Contains(st, "results: 2 hand(s) -6180000 (each, the newest last: -7380000 +1200000), the plan's shown most in 1 (-7380000), the conversation's in 1 (+1200000)") {
 		t.Fatalf("status: %s", st)
 	}
 }

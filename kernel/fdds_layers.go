@@ -88,6 +88,7 @@ var fddsLayers struct {
 	resulted, planHands, convHands    int
 	lastResult                        string        // the last hand's result as given to the layer's conversation, "-" not known
 	planSame, planDiffer              int           // decisions both the plan and the conversation answered: the same, differed
+	handResults                       []int64       // each hand's result, the newest last (at most fddsHandResultsKept)
 	lastOutcomes                      []fddsOutcome // the last hand's
 	syncWait                          time.Time     // the records not fetched: not tried again before this
 	syncFailed                        int
@@ -946,8 +947,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); the plan's and the conversation's own answers: %d the same, %d differed; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.planSame, l.planDiffer, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d (each, the newest last: %s), the plan's shown most in %d (%+d), the conversation's in %d (%+d); the plan's and the conversation's own answers: %d the same, %d differed; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, fddsHandResultsText(l.handResults), l.planHands, l.planResults, l.convHands, l.convResults, l.planSame, l.planDiffer, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -1210,6 +1211,24 @@ func fddsPlanAgreed(outs []fddsOutcome) (same, differ int) {
 	return same, differ
 }
 
+// fddsHandResultsKept: how many hands' results the status lists one by one.
+const fddsHandResultsKept = 12
+
+// fddsHandResultsText: the hands' results one by one, the newest last, "-" for none — a few hands'
+// total says little of how they are played, the luck of each in it: 12/30-31 -8000000, -10000000,
+// +3370800, -15370800, -18000000, the first four held back by the network, the catching up and the
+// disc gone in 3 s.
+func fddsHandResultsText(rs []int64) string {
+	if len(rs) == 0 {
+		return "-"
+	}
+	parts := make([]string, len(rs))
+	for i, r := range rs {
+		parts[i] = fmt.Sprintf("%+d", r)
+	}
+	return strings.Join(parts, " ")
+}
+
 // fddsLayerCountResult adds a hand's result to the status's, and to the plan's or the conversation's
 // by whose answers were shown most in it.
 func fddsLayerCountResult(res int64, plan, conv int) {
@@ -1218,6 +1237,10 @@ func fddsLayerCountResult(res int64, plan, conv int) {
 	defer l.mu.Unlock()
 	l.resulted++
 	l.results += res
+	l.handResults = append(l.handResults, res)
+	if len(l.handResults) > fddsHandResultsKept {
+		l.handResults = l.handResults[len(l.handResults)-fddsHandResultsKept:]
+	}
 	if plan > conv {
 		l.planHands++
 		l.planResults += res
