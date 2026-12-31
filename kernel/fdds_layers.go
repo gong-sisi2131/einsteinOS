@@ -812,11 +812,29 @@ func fddsLayerPush(dir, msg string) error {
 
 // FddsLayerHints is the line of the live conversations' first message that says what the state line's
 // hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
-var FddsLayerHints = "hints: layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layer_branch}, - until pushed; not waited for\n" +
+var FddsLayerHints = "hints: layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layers_repo} {layer_branch}, - until pushed; not waited for\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
 	"played: " + FddsPlayedFields + " {played}\n" +
 	"result: {result} — this player's score change at the last hand's settlement\n" +
-	"layers: {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
+	"layers: {layers_repo} {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
+
+// fddsRepoName: a repository's name without its credentials or scheme — github.com/<owner>/<repo> of
+// git@github.com:<owner>/<repo>.git or https://<token>@github.com/<owner>/<repo>.git; "-" for none.
+// 12/31 03:43 632203f7 looked for the layers in gong-sisi2131/einsteinOS, the decoder's repository,
+// and found none: the layers' branch was named, its repository not.
+func fddsRepoName(repo string) string {
+	r := strings.TrimSuffix(strings.TrimSpace(repo), ".git")
+	if r == "" {
+		return "-"
+	}
+	if i := strings.Index(r, "://"); i >= 0 {
+		r = r[i+3:]
+	}
+	if i := strings.LastIndex(r, "@"); i >= 0 {
+		r = r[i+1:]
+	}
+	return strings.Replace(r, ":", "/", 1)
+}
 
 // a line of {layers}: %[1]d the layer, %[2]s %[3]s the hand it was made from, %[4]s where it is
 const fddsLayersLineFmt = "  layer %[1]d: hand %[2]s..%[3]s, %[4]s\n"
@@ -888,7 +906,7 @@ func fddsLayerFields() map[string]string {
 	if FddsLayersDir != "" {
 		layers = fddsLayersList()
 	}
-	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch, "layers": layers,
+	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch, "layers": layers, "layers_repo": fddsRepoName(FddsSazRepo),
 		"hand_ref": FddsSazHandRef, "answer_branch": FddsSazAnswerBranch, "last_from": dash7(from), "last_to": dash7(to),
 		"played": fddsOutcomesText(fddsLayerLastOutcomes()), "result": fddsLayerLastResult()}
 }

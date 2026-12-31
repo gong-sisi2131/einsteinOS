@@ -172,3 +172,15 @@ func TestFddsSampleURL(t *testing.T) {
 		t.Fatalf("a decoder not on GitHub: %q", got)
 	}
 }
+
+func TestFddsRepoName(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@github.com:gong-sisi2131/dds_einsteinOS.git":                          "github.com/gong-sisi2131/dds_einsteinOS",
+		"https://x-access-token:ghp_x@github.com/gong-sisi2131/dds_einsteinOS.git": "github.com/gong-sisi2131/dds_einsteinOS",
+		"": "-",
+	} {
+		if got := fddsRepoName(in); got != want {
+			t.Errorf("%q: %q want %q", in, got, want)
+		}
+	}
+}

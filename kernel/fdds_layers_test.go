@@ -444,7 +444,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	}
 	prime := fddsSazPool.format(fddsSazPool.Prime, nil)
 	if !strings.Contains(prime, "the newest layer 0 (from every hand up to hand -)") || !strings.Contains(prime, "last: the last hand, hand -..-") ||
-		!strings.Contains(prime, "layers: layers 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n  -\n") {
+		!strings.Contains(prime, "layers: github.com/o/r layers 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n  -\n") {
 		t.Fatalf("no layers:\n%s", prime)
 	}
 	fddsLayerOne(t, dir, "")
@@ -455,7 +455,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	gitT(t, dir, "add", "1", "2")
 	gitT(t, dir, "commit", "-qm", "layer 2")
 	prime = fddsSazPool.format(fddsSazPool.Prime, nil)
-	for _, want := range []string{"layer=<n>:<place> the newest layer 2 (from every hand up to hand bbbbbbb) and its place on layers, - until pushed",
+	for _, want := range []string{"layer=<n>:<place> the newest layer 2 (from every hand up to hand bbbbbbb) and its place on github.com/o/r layers, - until pushed",
 		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers",
 		// the newest first, each where it is on the branch; one made before the layers were Lean, "-"
 		"从新的往旧的读：\n  layer 2: hand aaaaaaa..bbbbbbb, layers:.einsteinOS/theory/bbbbbbbbbb/p/01-c\n  layer 1: hand -..aaaaaaa, -\n"} {
