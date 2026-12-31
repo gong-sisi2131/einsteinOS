@@ -77,6 +77,7 @@ var fddsLayers struct {
 	unplayed     int    // answered decisions after which this player made no action
 	beforeAnswer int    // answered decisions played before their answer was on the answers branch
 	autoPlayed   int    // answered decisions played at the game's timeout (FddsAutoPlayAfter): by the game
+	closedFirst  int    // answered decisions the game went past before their answer came
 	// the hands' results (this player's score change at each settlement), all and by whose answers
 	// were mostly the ones shown — the plan's or the conversation's
 	results, planResults, convResults int64
@@ -349,7 +350,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	if outs, err := fddsLayerOutcomesFn(records, head); err != nil {
 		log.Printf("[fdds_layers] the hand %s..%s: answered against played not read: %v", dash7(upto), short7(head), err)
 	} else {
-		followed, differed, none, late, auto := 0, 0, 0, 0, 0
+		followed, differed, none, late, auto, closed := 0, 0, 0, 0, 0, 0
 		secs := func(v float64) string {
 			if v < 0 {
 				return "?"
@@ -359,6 +360,9 @@ func fddsLayerUpdate(n int, upto, head string) {
 		for _, o := range outs {
 			mark := ""
 			switch fddsPlayedHow(o) {
+			case "closed":
+				closed++
+				mark = fmt.Sprintf(" (closed %.1fs after it, before its answer)", o.ClosedS)
 			case "none":
 				none++
 				mark = " (none played after it)"
@@ -383,6 +387,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 		l.unplayed += none
 		l.beforeAnswer += late
 		l.autoPlayed += auto
+		l.closedFirst += closed
 		l.lastOutcomes = outs
 		l.mu.Unlock()
 		handOuts = outs
@@ -913,8 +918,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -982,6 +987,7 @@ type fddsOutcome struct {
 	AnswerS, PlayedS float64
 	Late             bool
 	DecidedAt        time.Time // when the decision came before the player, zero unknown
+	ClosedS          float64   // seconds from it to the game going past it (its window), -1 unknown
 	// Plan, Conv: the plan's answer and the conversation's own when both answered (fddsPlanFirst),
 	// each with its seconds from the decision; PlanFirst: the plan's came first
 	Plan, Conv   string
@@ -1041,11 +1047,15 @@ func fddsLayerOutcomes(records, head string) ([]fddsOutcome, error) {
 // 12/30 13:02: 9.81 and 9.97 played 3m at 13.9 s and 13.5 s, a tile neither answer named.
 var FddsAutoPlayAfter = 11 * time.Second
 
-// fddsPlayedHow: what a decision's play says of its answer — "none" played, "timeout" (played by the
+// fddsPlayedHow: what a decision's play says of its answer — "closed" (the game went past it before
+// its answer came: 12/31 02:12 4.35 and 4.59 claims answered pong 10.0 s and 9.7 s after them, the
+// offers gone, "none played"), "none" played, "timeout" (played by the
 // game at its timeout, FddsAutoPlayAfter, not counted the same or otherwise: the player did not
 // choose it), "same", or "differed".
 func fddsPlayedHow(o fddsOutcome) string {
 	switch {
+	case o.AnswerS >= 0 && o.ClosedS > 0 && o.AnswerS > o.ClosedS: // 0: not known (an outcome built without it)
+		return "closed"
 	case o.Played == "-":
 		return "none"
 	case o.PlayedS >= FddsAutoPlayAfter.Seconds():
@@ -1185,6 +1195,7 @@ func fddsOutcomesIn(recs []any, answered map[string]string, answeredAt map[strin
 	played := map[string]string{}
 	decidedAt := map[string]time.Time{} // when each decision came before the player
 	playedAt := map[string]time.Time{}  // when its action was played
+	closedAt := map[string]time.Time{}  // when the game went past it: the first event it was no longer pending after
 	var order []string
 	key := "" // the decision last pending: the client's own my_discard clears it before the server's discard comes
 	for _, r := range recs {
@@ -1193,8 +1204,17 @@ func fddsOutcomesIn(recs []any, answered map[string]string, answeredAt map[strin
 				key = fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
 			}
 			before := h.Acts
+			was := ""
+			if h.Pending != "" {
+				was = fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
+			}
 			h.Follow(e)
 			at := fddsEventAt(e)
+			if now := fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending); was != "" && (h.Pending == "" || now != was) && !at.IsZero() {
+				if _, ok := closedAt[was]; !ok {
+					closedAt[was] = at
+				}
+			}
 			if h.Pending != "" {
 				k := fmt.Sprintf("%d.%d %s", h.Deals, h.Seq, h.Pending)
 				if _, ok := decidedAt[k]; !ok && !at.IsZero() {
@@ -1219,7 +1239,7 @@ func fddsOutcomesIn(recs []any, answered map[string]string, answeredAt map[strin
 		return t.Sub(d).Seconds()
 	}
 	outcome := func(k, a, p string) fddsOutcome {
-		o := fddsOutcome{Key: k, Answered: a, Played: p, AnswerS: since(k, answeredAt[k]), PlayedS: since(k, playedAt[k]), DecidedAt: decidedAt[k]}
+		o := fddsOutcome{Key: k, Answered: a, Played: p, AnswerS: since(k, answeredAt[k]), PlayedS: since(k, playedAt[k]), ClosedS: since(k, closedAt[k]), DecidedAt: decidedAt[k]}
 		o.Late = p != "-" && !answeredAt[k].IsZero() && !playedAt[k].IsZero() && answeredAt[k].After(playedAt[k])
 		return o
 	}

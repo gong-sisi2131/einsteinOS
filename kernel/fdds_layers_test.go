@@ -963,7 +963,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	if len(*prompts) != 1 {
 		t.Fatalf("%d conversations", len(*prompts))
 	}
-	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 0 at the game's timeout, 1 with none played, 1 played before the answer was there") {
+	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 0 at the game's timeout, 0 closed before their answer, 1 with none played, 1 played before the answer was there") {
 		t.Fatalf("stat: %s", st)
 	}
 	enc := `played: [["1.3 discard","5p","5p",3.2,7.5],["1.11 discard","W","1p",11.2,6.5],["1.19 discard","8s","-",4.0,null]]`
@@ -1009,6 +1009,13 @@ func TestAnAnswerAfterThePlayIsSaidToHaveComeTooLate(t *testing.T) {
 	outs = fddsOutcomesIn(recs, map[string]string{"1.3 discard": "5p"}, map[string]time.Time{"1.3 discard": far})
 	if !outs[0].Late || outs[0].AnswerS <= outs[0].PlayedS {
 		t.Fatalf("an answer after the play: %+v", outs[0])
+	}
+	// the game went past the decision when it was played: its window, and the answer after it closed
+	if first[0].ClosedS < 0 || first[0].ClosedS > first[0].PlayedS+0.001 {
+		t.Fatalf("the decision's window: closed %.2f, played %.2f", first[0].ClosedS, first[0].PlayedS)
+	}
+	if got := fddsPlayedHow(outs[0]); got != "closed" {
+		t.Fatalf("an answer after the decision closed: %s", got)
 	}
 }
 
