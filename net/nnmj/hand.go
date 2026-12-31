@@ -30,6 +30,7 @@ type Hand struct {
 	// and its seat known — the hand's outcome the answers are judged by, not whether the player
 	// followed them (12/30: the person, 对照加上这一局的结果（结算里的输赢分数）)
 	Result  int64
+	Events  int    // events followed, as the state line's events=
 	mine    string // the tile this player said it discards (my_discard), until its discard is seen
 	claimed bool   // this player answered an offer (my_claim), until a meld is seen
 }
@@ -62,6 +63,7 @@ func (h *Hand) act(seat int, do string) {
 
 // Follow takes one event.
 func (h *Hand) Follow(e Event) {
+	h.Events++
 	switch e["ev"] {
 	case "deal":
 		deals := h.Deals + 1
