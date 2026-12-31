@@ -88,3 +88,14 @@ func (a *Assembler) Feed(outbound bool, f WSFrame) (op byte, msg []byte, ok bool
 	delete(a.open, outbound)
 	return p.op, p.data, true, nil
 }
+
+// Idle: no message half-assembled, in either direction — a state that can be set down and taken up
+// again with a new assembler (nnmj Table.Save).
+func (a *Assembler) Idle() bool {
+	for _, p := range a.open {
+		if p != nil {
+			return false
+		}
+	}
+	return true
+}
