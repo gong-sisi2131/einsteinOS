@@ -458,7 +458,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	for _, want := range []string{"layer=<n>:<place> the newest layer 2 (from every hand up to hand bbbbbbb) and its place on github.com/o/r layers, - until pushed",
 		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers",
 		// the newest first, each where it is on the branch; one made before the layers were Lean, "-"
-		"从新的往旧的读：\n  layer 2: hand aaaaaaa..bbbbbbb, layers:.einsteinOS/theory/bbbbbbbbbb/p/01-c\n  layer 1: hand -..aaaaaaa, -\n"} {
+		"从新的往旧的读：\n  layer 2: hand aaaaaaa..bbbbbbb, github.com/o/r layers:.einsteinOS/theory/bbbbbbbbbb/p/01-c\n  layer 1: hand -..aaaaaaa, -\n"} {
 		if !strings.Contains(prime, want) {
 			t.Fatalf("the priming message lacks %q:\n%s", want, prime)
 		}
@@ -836,7 +836,7 @@ func TestTheConversationsInTheLobbyAreToldOfALayerKept(t *testing.T) {
 		t.Fatalf("told %d times, want once", told)
 	}
 	msg := fddsFormat(FddsSazLobbyMessage, fddsLayerFields())
-	for _, want := range []string{"saz lobby layer=1", "lobby: this first message comes in the lobby", "从新的往旧的读：\n  layer 1: hand -.." + hand[:7] + ", layers:.einsteinOS/theory/" + hand[:12] + "/"} {
+	for _, want := range []string{"saz lobby layer=1", "lobby: this first message comes in the lobby", "从新的往旧的读：\n  layer 1: hand -.." + hand[:7] + ", " + fddsRepoName(repo) + " layers:.einsteinOS/theory/" + hand[:12] + "/"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("the lobby's message lacks %q:\n%s", want, msg)
 		}

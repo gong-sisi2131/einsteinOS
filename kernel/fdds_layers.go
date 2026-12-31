@@ -840,7 +840,9 @@ func fddsRepoName(repo string) string {
 const fddsLayersLineFmt = "  layer %[1]d: hand %[2]s..%[3]s, %[4]s\n"
 
 // fddsLayersList is {layers}: every layer committed, the newest first, each with the hand it was made
-// from and its place on the layers' branch ("-" for one not there: made before the layers were Lean);
+// from and its place — the repository, the layers' branch and the path, one line each (12/31 03:43
+// 66684a67 took .einsteinOS/theory/… for a path of the answers branch, found layer 9 there and
+// fetched branch after branch to find layer 14) ("-" for one not there: made before the layers were Lean);
 // "  -" with none.  Read again only when the layers' repository's HEAD moved: the fields are put in
 // each message of a hand too.
 func fddsLayersList() string {
@@ -870,8 +872,8 @@ func fddsLayersList() string {
 	var b strings.Builder
 	for i := n; i >= 1; i-- {
 		where := "-"
-		if at := show(i, "at"); at != "" {
-			where = FddsLayerBranch + ":" + at
+		if at := show(i, "at"); at != "" { // its whole place: repository, branch, path
+			where = fddsRepoName(FddsSazRepo) + " " + FddsLayerBranch + ":" + at
 		}
 		b.WriteString(fmt.Sprintf(fddsLayersLineFmt, i, dash7(show(i-1, "upto")), dash7(show(i, "upto")), where))
 	}
