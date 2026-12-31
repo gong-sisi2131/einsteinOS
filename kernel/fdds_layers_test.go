@@ -966,7 +966,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 0 at the game's timeout, 0 closed before their answer, 1 with none played, 1 played before the answer was there") {
 		t.Fatalf("stat: %s", st)
 	}
-	enc := "played: " + FddsPlayedFields + ` [["1.3 discard","5p","5p",3.2,7.5,null,"",""],["1.11 discard","W","1p",11.2,6.5,null,"",""],["1.19 discard","8s","-",4.0,null,null,"",""]]`
+	enc := "played: " + FddsPlayedFields + ` [["1.3 discard","5p","5p",3.2,7.5,null,"","",""],["1.11 discard","W","1p",11.2,6.5,null,"","",""],["1.19 discard","8s","-",4.0,null,null,"","",""]]`
 	if !strings.Contains((*prompts)[0], enc) {
 		t.Fatalf("the layer's message lacks the hand's answered and played, encoded:\n%s", (*prompts)[0])
 	}
@@ -1106,7 +1106,7 @@ func TestTheAnsweredDecisionsAsDataHaveTheirWindowAndBothAnswers(t *testing.T) {
 		{Key: "4.35 claim", Answered: "pong", Played: "-", AnswerS: 10.0, PlayedS: -1, ClosedS: 6.2},
 		{Key: "4.22 discard", Answered: "N", Played: "N", AnswerS: 0.2, PlayedS: 2.0, Plan: "N", Conv: "W"},
 	})
-	want := `[["4.35 claim","pong","-",10.0,null,6.2,"",""],["4.22 discard","N","N",0.2,2.0,null,"N","W"]]`
+	want := `[["4.35 claim","pong","-",10.0,null,6.2,"","",""],["4.22 discard","N","N",0.2,2.0,null,"N","W",""]]`
 	if got != want {
 		t.Fatalf("\n got %s\nwant %s", got, want)
 	}

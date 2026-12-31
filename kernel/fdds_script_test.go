@@ -100,3 +100,17 @@ func TestFddsNoteScriptAnswer(t *testing.T) {
 		t.Fatalf("an answer after a read told a script's: %q", s)
 	}
 }
+
+// the hand's data names the script a decision's conversation's answer came out of
+func TestFddsOutcomesCarryTheScript(t *testing.T) {
+	fddsScriptAnswers.mu.Lock()
+	if fddsScriptAnswers.by == nil {
+		fddsScriptAnswers.by = map[string]string{}
+	}
+	fddsScriptAnswers.by["9.31 discard"] = "/home/claude/decide.py"
+	fddsScriptAnswers.mu.Unlock()
+	outs := fddsWithBoth([]fddsOutcome{{Key: "9.31 discard", Answered: "9m", Played: "9m", AnswerS: 0.5, PlayedS: 7, ClosedS: -1}, {Key: "9.39 discard", Answered: "4m", Played: "4m", AnswerS: 0.3, PlayedS: 9.4, ClosedS: -1}})
+	if got, want := fddsOutcomesText(outs), `[["9.31 discard","9m","9m",0.5,7.0,null,"","","/home/claude/decide.py"],["9.39 discard","4m","4m",0.3,9.4,null,"","",""]]`; got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+}

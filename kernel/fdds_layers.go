@@ -55,7 +55,7 @@ var FddsLayerBranch = "layers"
 const RoleFddsLayer = "fdds_layer"
 
 // FddsPlayedFields names the fields of each entry of {played} (fddsOutcomesText), the data's shape.
-const FddsPlayedFields = "[decision, answer shown, played, answer s, played s, window s, the plan's, the conversation's]"
+const FddsPlayedFields = "[decision, answer shown, played, answer s, played s, window s, the plan's, the conversation's, the conversation's script]"
 
 // FddsLayerTemplate is the message of the conversation that makes the next layer; each {field} is
 // put in by .format.
@@ -88,6 +88,7 @@ var fddsLayers struct {
 	resulted, planHands, convHands    int
 	lastResult                        string        // the last hand's result as given to the layer's conversation, "-" not known
 	planSame, planDiffer              int           // decisions both the plan and the conversation answered: the same, differed
+	scripted                          int           // decisions whose conversation's answer came out of its own script (fdds_script.go)
 	handResults                       []int64       // each hand's result, the newest last (at most fddsHandResultsKept)
 	lastOutcomes                      []fddsOutcome // the last hand's
 	syncWait                          time.Time     // the records not fetched: not tried again before this
@@ -357,7 +358,7 @@ func fddsLayerUpdate(n int, upto, head string) {
 	if outs, err := fddsLayerOutcomesFn(records, head); err != nil {
 		log.Printf("[fdds_layers] the hand %s..%s: answered against played not read: %v", dash7(upto), short7(head), err)
 	} else {
-		followed, differed, none, late, auto, closed := 0, 0, 0, 0, 0, 0
+		followed, differed, none, late, auto, closed, scripted := 0, 0, 0, 0, 0, 0, 0
 		secs := func(v float64) string {
 			if v < 0 {
 				return "?"
@@ -386,9 +387,14 @@ func fddsLayerUpdate(n int, upto, head string) {
 				late++
 				mark += " — played before the answer was there"
 			}
+			if o.Script != "" {
+				scripted++
+				mark += " — the conversation's out of its own " + o.Script
+			}
 			log.Printf("[fdds_layers] %s: answered %s (%s after it), played %s (%s after it)%s%s", o.Key, o.Answered, secs(o.AnswerS), o.Played, secs(o.PlayedS), mark, fddsBothText(o, secs))
 		}
 		l.mu.Lock()
+		l.scripted += scripted
 		l.followed += followed
 		l.differed += differed
 		l.unplayed += none
@@ -916,7 +922,7 @@ func fddsOutcomesText(outs []fddsOutcome) string {
 		if closed == 0 {
 			closed = -1 // not known
 		}
-		fmt.Fprintf(&b, "[%q,%q,%q,%s,%s,%s,%q,%q]", o.Key, o.Answered, o.Played, fddsSecsText(o.AnswerS), fddsSecsText(o.PlayedS), fddsSecsText(closed), o.Plan, o.Conv)
+		fmt.Fprintf(&b, "[%q,%q,%q,%s,%s,%s,%q,%q,%q]", o.Key, o.Answered, o.Played, fddsSecsText(o.AnswerS), fddsSecsText(o.PlayedS), fddsSecsText(closed), o.Plan, o.Conv, o.Script)
 	}
 	b.WriteByte(']')
 	return b.String()
@@ -947,8 +953,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d (each, the newest last: %s), the plan's shown most in %d (%+d), the conversation's in %d (%+d); the plan's and the conversation's own answers: %d the same, %d differed; lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, fddsHandResultsText(l.handResults), l.planHands, l.planResults, l.convHands, l.convResults, l.planSame, l.planDiffer, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d (each, the newest last: %s), the plan's shown most in %d (%+d), the conversation's in %d (%+d); the plan's and the conversation's own answers: %d the same, %d differed; the conversation's out of its own scripts: %d; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, fddsHandResultsText(l.handResults), l.planHands, l.planResults, l.convHands, l.convResults, l.planSame, l.planDiffer, l.scripted, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -1022,6 +1028,9 @@ type fddsOutcome struct {
 	Plan, Conv   string
 	PlanS, ConvS float64
 	PlanFirst    bool
+	// Script: the script of its own the conversation's answer came out of ("" its own choice or
+	// none), fddsNoteScriptAnswer
+	Script string
 }
 
 // fddsLayerOutcomesFn: the answered decisions of the hand up to head and what was played at each.
@@ -1114,6 +1123,11 @@ func fddsPlayedHow(o fddsOutcome) string {
 // conversation's that came after the plan's 4p the player followed; the person, 12/30:
 // 对照里把两个答案都记下来.
 func fddsWithBoth(outs []fddsOutcome) []fddsOutcome {
+	fddsScriptAnswers.mu.Lock()
+	for i := range outs { // the conversation's answer out of its own script (fdds_script.go)
+		outs[i].Script = fddsScriptAnswers.by[outs[i].Key]
+	}
+	fddsScriptAnswers.mu.Unlock()
 	fddsPlans.mu.Lock()
 	defer fddsPlans.mu.Unlock()
 	for i := range outs {
