@@ -114,3 +114,26 @@ func TestFddsOutcomesCarryTheScript(t *testing.T) {
 		t.Fatalf("got %s\nwant %s", got, want)
 	}
 }
+
+// 12/31 03:41 66684a67's first call read the sample and it was not there: told once, counted
+func TestFddsLiveSampleNotThere(t *testing.T) {
+	old := FddsSazSamplePath
+	FddsSazSamplePath = "/root/einsteinos-fiddler/cmd/fddsgame/testdata/1215_decisions.txt"
+	defer func() { FddsSazSamplePath = old }()
+	before := FddsLiveNoSample()
+	conv := "test-live-conv-3"
+	view, _ := json.Marshal(map[string]string{"path": "/mnt/user-data/uploads/1215_decisions.txt"})
+	FddsLiveCommand(conv, "view", string(view))
+	FddsLiveToolOut(conv, "Path not found: /mnt/user-data/uploads/1215_decisions.txt")
+	FddsLiveCommand(conv, "bash_tool", bashInput("ls /mnt/user-data/uploads/1215_decisions.txt"))
+	FddsLiveToolOut(conv, `{"returncode":2,"stderr":"ls: cannot access '/mnt/user-data/uploads/1215_decisions.txt': No such file or directory"}`)
+	if got := FddsLiveNoSample() - before; got != 1 {
+		t.Fatalf("told %d times, want once", got)
+	}
+	other := "test-live-conv-4"
+	FddsLiveCommand(other, "view", string(view))
+	FddsLiveToolOut(other, "sha=TESTSHA1 capture=1215_game pending=discard")
+	if got := FddsLiveNoSample() - before; got != 1 {
+		t.Fatalf("a sample read told missing")
+	}
+}

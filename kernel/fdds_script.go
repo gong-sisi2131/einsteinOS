@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"log"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -114,12 +115,17 @@ type fddsLiveConv struct {
 	scripts []string
 	lastRan string
 	lastOut string
+	// lastNamesSample: its last call named the sample it was given (FddsSazSamplePath's name);
+	// sampleMissing: a call's result said the sample is not there, logged once
+	lastNamesSample, sampleMissing bool
 }
 
 var fddsLiveTools struct {
 	mu    sync.Mutex
 	conv  map[string]*fddsLiveConv
 	wrote int // the scripts the live conversations wrote since start
+	// noSample: the live conversations whose sandbox had not the sample uploaded to it
+	noSample int
 }
 
 // FddsLiveCommand: a live conversation's tool call, as it came (claudeweb shadowExecuteRaw) — the
@@ -137,6 +143,7 @@ func FddsLiveCommand(conv, tool, inputJSON string) {
 		fddsLiveTools.conv[conv] = c
 	}
 	c.lastRan, c.lastOut = "", ""
+	c.lastNamesSample = FddsSazSamplePath != "" && strings.Contains(inputJSON, filepath.Base(FddsSazSamplePath))
 	if tool == "bash_tool" {
 		c.lastRan = fddsScriptRan(inputJSON, c.scripts)
 	}
@@ -163,7 +170,22 @@ func FddsLiveToolOut(conv, out string) {
 	defer fddsLiveTools.mu.Unlock()
 	if c := fddsLiveTools.conv[conv]; c != nil {
 		c.lastOut = out
+		if c.lastNamesSample && !c.sampleMissing && fddsNotThereRe.MatchString(out) {
+			c.sampleMissing = true
+			fddsLiveTools.noSample++
+			log.Printf("[live fdds_saz] %s: the sample %s is not in its sandbox — its call that named it said so: %s", shortID(conv), filepath.Base(FddsSazSamplePath), fddsTail(strings.TrimSpace(out), 160))
+		}
 	}
+}
+
+// fddsNotThereRe: a tool's words for a file that is not there (bash's, ls's, cat's, the view tool's).
+var fddsNotThereRe = regexp.MustCompile(`(?i)no such file|not found|does not exist|cannot access`)
+
+// FddsLiveNoSample: how many live conversations' sandboxes had not the sample, since start.
+func FddsLiveNoSample() int {
+	fddsLiveTools.mu.Lock()
+	defer fddsLiveTools.mu.Unlock()
+	return fddsLiveTools.noSample
 }
 
 // fddsScriptAnswers: the decisions (<deal>.<seq> <kind>) whose answer from the conversation came out
