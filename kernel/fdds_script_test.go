@@ -55,3 +55,24 @@ func TestFddsOutputChose(t *testing.T) {
 		t.Fatal("a part of a word taken for the choice")
 	}
 }
+
+func TestFddsLiveCommandKeepsScriptsAndLastRun(t *testing.T) {
+	conv := "test-live-conv-1"
+	FddsLiveCommand(conv, "bash_tool", bashInput("cat > /home/claude/decide.py << 'PYEOF'\nprint('4m')\nPYEOF"))
+	FddsLiveCommand(conv, "bash_tool", bashInput("cd /home/claude && echo \"$S\" | python3 decide.py"))
+	FddsLiveToolOut(conv, "best: 4m\n")
+	fddsLiveTools.mu.Lock()
+	c := fddsLiveTools.conv[conv]
+	got := []string{c.lastRan, c.lastOut}
+	fddsLiveTools.mu.Unlock()
+	if !reflect.DeepEqual(got, []string{"/home/claude/decide.py", "best: 4m\n"}) {
+		t.Fatalf("kept %v", got)
+	}
+	FddsLiveCommand(conv, "bash_tool", bashInput("./fddsgame repo"))
+	fddsLiveTools.mu.Lock()
+	ran := fddsLiveTools.conv[conv].lastRan
+	fddsLiveTools.mu.Unlock()
+	if ran != "" {
+		t.Fatalf("a read taken for its script: %q", ran)
+	}
+}

@@ -9,9 +9,11 @@ package kernel
 
 import (
 	"encoding/json"
+	"log"
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // fddsWriteRe: a file written by a heredoc — `cat > P <<`, `cat >> P <<`, `tee P <<`, `tee -a P <<`.
@@ -104,4 +106,62 @@ func fddsOutputChose(out, choice string) bool {
 		}
 	}
 	return false
+}
+
+// fddsLiveConv is what the kernel keeps of a live conversation's tool calls: the files it wrote and
+// its last call — the script of its own that call ran ("" none) and what came out of it.
+type fddsLiveConv struct {
+	scripts []string
+	lastRan string
+	lastOut string
+}
+
+var fddsLiveTools struct {
+	mu    sync.Mutex
+	conv  map[string]*fddsLiveConv
+	wrote int // the scripts the live conversations wrote since start
+}
+
+// FddsLiveCommand: a live conversation's tool call, as it came (claudeweb shadowExecuteRaw) — the
+// files it writes kept as its scripts, the one of them it runs kept as its last call's, its output
+// not come yet.  Each script written is logged once.
+func FddsLiveCommand(conv, tool, inputJSON string) {
+	fddsLiveTools.mu.Lock()
+	defer fddsLiveTools.mu.Unlock()
+	if fddsLiveTools.conv == nil {
+		fddsLiveTools.conv = map[string]*fddsLiveConv{}
+	}
+	c := fddsLiveTools.conv[conv]
+	if c == nil {
+		c = &fddsLiveConv{}
+		fddsLiveTools.conv[conv] = c
+	}
+	c.lastRan, c.lastOut = "", ""
+	if tool == "bash_tool" {
+		c.lastRan = fddsScriptRan(inputJSON, c.scripts)
+	}
+	for _, p := range fddsScriptsWritten(tool, inputJSON) {
+		known := false
+		for _, s := range c.scripts {
+			known = known || s == p
+		}
+		if !known {
+			c.scripts = append(c.scripts, p)
+			fddsLiveTools.wrote++
+			log.Printf("[fdds_live] %s wrote %s in its sandbox", shortID(conv), p)
+		}
+	}
+	if c.lastRan != "" {
+		log.Printf("[fdds_live] %s runs %s, its own", shortID(conv), c.lastRan)
+	}
+}
+
+// FddsLiveToolOut: what a live conversation's last tool call gave back in its sandbox (the stream's
+// tool_result, claudeweb).
+func FddsLiveToolOut(conv, out string) {
+	fddsLiveTools.mu.Lock()
+	defer fddsLiveTools.mu.Unlock()
+	if c := fddsLiveTools.conv[conv]; c != nil {
+		c.lastOut = out
+	}
 }
