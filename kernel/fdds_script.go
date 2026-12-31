@@ -165,3 +165,45 @@ func FddsLiveToolOut(conv, out string) {
 		c.lastOut = out
 	}
 }
+
+// fddsScriptAnswers: the decisions (<deal>.<seq> <kind>) whose answer from the conversation came out
+// of a script of its own, by the script; and how many since start.
+var fddsScriptAnswers struct {
+	mu  sync.Mutex
+	by  map[string]string
+	all int
+}
+
+// fddsLiveScriptOf: the script of its own conv's last tool call ran, when what came out of it names
+// choice — the answer copied from a script's output, not chosen from the state line; "" otherwise.
+func fddsLiveScriptOf(conv, choice string) string {
+	fddsLiveTools.mu.Lock()
+	defer fddsLiveTools.mu.Unlock()
+	c := fddsLiveTools.conv[conv]
+	if c == nil || c.lastRan == "" || !fddsOutputChose(c.lastOut, choice) {
+		return ""
+	}
+	return c.lastRan
+}
+
+// fddsNoteScriptAnswer: the conversation's answer to a decision came out of its own script — kept by
+// the decision and logged.  12/31 the priming message said "no script of yours chooses or pushes" and
+// two conversations wrote one in the lobby; whether the hand's answers were theirs or their scripts'
+// is read here, not guessed from the answers' content and timing after the hand.
+func fddsNoteScriptAnswer(conv, sha, key, choice string) string {
+	s := fddsLiveScriptOf(conv, choice)
+	if s == "" {
+		return ""
+	}
+	fddsScriptAnswers.mu.Lock()
+	if fddsScriptAnswers.by == nil {
+		fddsScriptAnswers.by = map[string]string{}
+	}
+	if key != "" {
+		fddsScriptAnswers.by[key] = s
+	}
+	fddsScriptAnswers.all++
+	fddsScriptAnswers.mu.Unlock()
+	log.Printf("[fdds_live] %s %s (%s): %s's answer came out of its own %s, the last thing it ran", short7(sha), choice, key, shortID(conv), s)
+	return s
+}

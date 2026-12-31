@@ -467,6 +467,7 @@ func HandleEinsteinCommand(parentConv, cmd string) string {
 				if err := fddsSazAnswerSha(args[3], args[4]); err != nil {
 					return errOut(err.Error())
 				}
+				fddsNoteScriptAnswer(parentConv, args[3], key, args[4]) // out of a script of its own? (fdds_script.go)
 				planFirst := false
 				if key != "" {
 					if pc, first := fddsPlanFirstFn(key, args[4]); first {

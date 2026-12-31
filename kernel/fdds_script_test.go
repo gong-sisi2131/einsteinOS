@@ -76,3 +76,27 @@ func TestFddsLiveCommandKeepsScriptsAndLastRun(t *testing.T) {
 		t.Fatalf("a read taken for its script: %q", ran)
 	}
 }
+
+func TestFddsNoteScriptAnswer(t *testing.T) {
+	conv := "test-live-conv-2"
+	FddsLiveCommand(conv, "bash_tool", bashInput("cat > /tmp/decide.sh << 'EOF'\necho 4m\nEOF"))
+	FddsLiveCommand(conv, "bash_tool", bashInput("bash /tmp/decide.sh"))
+	FddsLiveToolOut(conv, `{"returncode":0,"stdout":"discard: 4m\n"}`)
+	if s := fddsNoteScriptAnswer(conv, "abcdef0123", "5.27 discard", "4m"); s != "/tmp/decide.sh" {
+		t.Fatalf("a script's answer not told: %q", s)
+	}
+	fddsScriptAnswers.mu.Lock()
+	by := fddsScriptAnswers.by["5.27 discard"]
+	fddsScriptAnswers.mu.Unlock()
+	if by != "/tmp/decide.sh" {
+		t.Fatalf("not kept by its decision: %q", by)
+	}
+	if s := fddsNoteScriptAnswer(conv, "abcdef0123", "5.40 discard", "3s"); s != "" {
+		t.Fatalf("an answer its script did not print told a script's: %q", s)
+	}
+	FddsLiveCommand(conv, "bash_tool", bashInput("./fddsgame repo"))
+	FddsLiveToolOut(conv, "sha=ab pending=discard hand=[4m 3s] settled=false\n")
+	if s := fddsNoteScriptAnswer(conv, "abcdef0123", "5.48 discard", "4m"); s != "" {
+		t.Fatalf("an answer after a read told a script's: %q", s)
+	}
+}
