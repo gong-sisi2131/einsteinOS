@@ -129,3 +129,80 @@ func (t *Table) frame(c conn, f *fiddler.Frame) []Event {
 	e["sid"], e["id"], e["at"] = int(f.SID), int(f.ID), f.Header("DoneRead")
 	return []Event{e}
 }
+
+// TableSave is a table set down at a segment's end, to be taken up again (RestoreTable): the
+// sessions known and whether each is the game's socket, the frames waiting for their session, and the
+// frame ids seen — no message half-assembled (Table.Save).  The decoder keeps it between reads, so
+// a read follows only the segments after the last one read: 12/31 a capture of 12000 segments was
+// followed from its first at every read, 7-10 s a read; the person, 12/31: 预热阶段已经给了充足的时间了。后续continue就可以了.
+type TableSave struct {
+	Game    []ConnGame
+	Pending []ConnFrames
+	Seen    []ConnSeen
+}
+
+// ConnGame: a session and whether it is the game's socket.
+type ConnGame struct {
+	Capture string
+	SID     int32
+	Game    bool
+}
+
+// ConnFrames: a session's frames waiting for it.
+type ConnFrames struct {
+	Capture string
+	SID     int32
+	Frames  []*fiddler.Frame
+}
+
+// ConnSeen: a session's frame ids seen.
+type ConnSeen struct {
+	Capture string
+	SID     int32
+	IDs     []int32
+}
+
+// Save sets the table down; false while a message is half-assembled (it is not set down then).
+func (t *Table) Save() (TableSave, bool) {
+	for _, a := range t.asm {
+		if a != nil && !a.Idle() {
+			return TableSave{}, false
+		}
+	}
+	var s TableSave
+	for c, g := range t.game {
+		s.Game = append(s.Game, ConnGame{c.capture, c.sid, g})
+	}
+	for c, fs := range t.pending {
+		if len(fs) > 0 {
+			s.Pending = append(s.Pending, ConnFrames{c.capture, c.sid, fs})
+		}
+	}
+	for c, ids := range t.seen {
+		cs := ConnSeen{Capture: c.capture, SID: c.sid}
+		for id := range ids {
+			cs.IDs = append(cs.IDs, id)
+		}
+		s.Seen = append(s.Seen, cs)
+	}
+	return s, true
+}
+
+// RestoreTable takes a table up again as it was set down.
+func RestoreTable(s TableSave) *Table {
+	t := NewTable()
+	for _, g := range s.Game {
+		t.game[conn{g.Capture, g.SID}] = g.Game
+	}
+	for _, p := range s.Pending {
+		t.pending[conn{p.Capture, p.SID}] = p.Frames
+	}
+	for _, cs := range s.Seen {
+		m := map[int32]bool{}
+		for _, id := range cs.IDs {
+			m[id] = true
+		}
+		t.seen[conn{cs.Capture, cs.SID}] = m
+	}
+	return t
+}

@@ -199,3 +199,33 @@ func orDash(s string) string {
 	}
 	return s
 }
+
+// HandSave is a hand set down beside its table (TableSave), its own fields and the two it keeps for
+// itself (the tile this player said it discards, an offer it answered).
+type HandSave struct {
+	Hand
+	Mine    string
+	Claimed bool
+}
+
+// Save sets the hand down.
+func (h *Hand) Save() HandSave {
+	c := *h
+	c.Tiles = map[string]int{}
+	for k, v := range h.Tiles {
+		c.Tiles[k] = v
+	}
+	c.Seen = append([]string(nil), h.Seen...)
+	c.After = append([]Act(nil), h.After...)
+	return HandSave{Hand: c, Mine: h.mine, Claimed: h.claimed}
+}
+
+// RestoreHand takes a hand up again as it was set down.
+func RestoreHand(s HandSave) *Hand {
+	h := s.Hand
+	if h.Tiles == nil {
+		h.Tiles = map[string]int{}
+	}
+	h.mine, h.claimed = s.Mine, s.Claimed
+	return &h
+}
