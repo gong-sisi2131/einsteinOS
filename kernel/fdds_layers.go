@@ -54,13 +54,16 @@ var FddsLayerBranch = "layers"
 // RoleFddsLayer: the conversation that makes the next layer — its commands run on this machine.
 const RoleFddsLayer = "fdds_layer"
 
+// FddsPlayedFields names the fields of each entry of {played} (fddsOutcomesText), the data's shape.
+const FddsPlayedFields = "[decision, answer shown, played, answer s, played s, window s, the plan's, the conversation's]"
+
 // FddsLayerTemplate is the message of the conversation that makes the next layer; each {field} is
 // put in by .format.
 var FddsLayerTemplate = "saz layer={layer} prev_layer={prev_layer} effort={effort}\n" +
 	"machine: this one, its toolchain {toolchain}; write the layer in {layer_dir}, the layers before it in {layers_dir} ({prev_dir} the newest)\n" +
 	"records: every hand from the first to now, not the last alone — {records_dir}, a clone of {saz_url}: {saz_branch} the capture's segments, {hand_ref} the commits carrying the hand, {answer_branch} each decision's choice, {layer_branch} the layers; decoder={decoder}\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, {answered} of its commits answered on {answer_branch} (the remote decisions); its actions are failed when it was lost (its settlement is in its segments)\n" +
-	"played: {played}\n" +
+	"played: " + FddsPlayedFields + " {played}\n" +
 	"lean: the last hand's actions as Lean, {layer_dir}/<Module>.lean — not proved, no Axle\n" +
 	"decoder here: {decoder_here} — the decoder above, on this machine, its sha256 checked\n" +
 	"kept: when this conversation ends the kernel keeps the layer when {layer_dir} holds a .lean file\n"
@@ -789,7 +792,7 @@ func fddsLayerPush(dir, msg string) error {
 // hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
 var FddsLayerHints = "hints: layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layer_branch}, - until pushed; not waited for\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
-	"played: {played}\n" +
+	"played: " + FddsPlayedFields + " {played}\n" +
 	"layers: {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
 
 // a line of {layers}: %[1]d the layer, %[2]s %[3]s the hand it was made from, %[4]s where it is
@@ -880,6 +883,11 @@ func fddsLayerLastOutcomes() []fddsOutcome {
 // the answers branch and to its play (null unknown): an answer after the play came too late — the data
 // put in by .format, not words about it: the person, 12/29,
 // .format 的绝不是文字prompt, 而是我刚刚给你那种编码格式 (the uno trajectories' [state, action, …]).
+// fddsOutcomesText: the answered decisions as data — each [decision, the answer shown, what was
+// played, the answer's seconds, the play's, the decision's window (FddsPlayedFields), the plan's answer
+// and the conversation's own when both answered ("" otherwise)]: 12/31 02:12 4.35 and 4.59 the
+// conversation's pong came after the offers had gone, 4.9, 4.22, 4.30 its own W after the plan's
+// shown, neither in what the conversations were given.
 func fddsOutcomesText(outs []fddsOutcome) string {
 	var b strings.Builder
 	b.WriteByte('[')
@@ -887,7 +895,11 @@ func fddsOutcomesText(outs []fddsOutcome) string {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		fmt.Fprintf(&b, "[%q,%q,%q,%s,%s]", o.Key, o.Answered, o.Played, fddsSecsText(o.AnswerS), fddsSecsText(o.PlayedS))
+		closed := o.ClosedS
+		if closed == 0 {
+			closed = -1 // not known
+		}
+		fmt.Fprintf(&b, "[%q,%q,%q,%s,%s,%s,%q,%q]", o.Key, o.Answered, o.Played, fddsSecsText(o.AnswerS), fddsSecsText(o.PlayedS), fddsSecsText(closed), o.Plan, o.Conv)
 	}
 	b.WriteByte(']')
 	return b.String()

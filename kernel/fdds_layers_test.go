@@ -966,7 +966,7 @@ func TestAHandsAnswersAndWhatWasPlayedAreCounted(t *testing.T) {
 	if st := fddsLayerStat(); !strings.Contains(st, "answered and played: 1 the same, 1 otherwise, 0 at the game's timeout, 0 closed before their answer, 1 with none played, 1 played before the answer was there") {
 		t.Fatalf("stat: %s", st)
 	}
-	enc := `played: [["1.3 discard","5p","5p",3.2,7.5],["1.11 discard","W","1p",11.2,6.5],["1.19 discard","8s","-",4.0,null]]`
+	enc := "played: " + FddsPlayedFields + ` [["1.3 discard","5p","5p",3.2,7.5,null,"",""],["1.11 discard","W","1p",11.2,6.5,null,"",""],["1.19 discard","8s","-",4.0,null,null,"",""]]`
 	if !strings.Contains((*prompts)[0], enc) {
 		t.Fatalf("the layer's message lacks the hand's answered and played, encoded:\n%s", (*prompts)[0])
 	}
@@ -1095,5 +1095,21 @@ func TestAPlayAtTheGamesTimeoutIsTheGames(t *testing.T) {
 	}
 	if got := fddsPlayedHow(fddsOutcome{Answered: "6m", Played: "6m", PlayedS: 13.1}); got != "timeout" {
 		t.Fatalf("the same tile at the timeout: %s", got)
+	}
+}
+
+// The answered decisions as data: each with its window, and the plan's and the conversation's own
+// answers when both answered; "" and null where not known.
+func TestTheAnsweredDecisionsAsDataHaveTheirWindowAndBothAnswers(t *testing.T) {
+	got := fddsOutcomesText([]fddsOutcome{
+		{Key: "4.35 claim", Answered: "pong", Played: "-", AnswerS: 10.0, PlayedS: -1, ClosedS: 6.2},
+		{Key: "4.22 discard", Answered: "N", Played: "N", AnswerS: 0.2, PlayedS: 2.0, Plan: "N", Conv: "W"},
+	})
+	want := `[["4.35 claim","pong","-",10.0,null,6.2,"",""],["4.22 discard","N","N",0.2,2.0,null,"N","W"]]`
+	if got != want {
+		t.Fatalf("\n got %s\nwant %s", got, want)
+	}
+	if !strings.Contains(FddsLayerTemplate, "played: "+FddsPlayedFields+" {played}") || !strings.Contains(FddsLayerHints, "played: "+FddsPlayedFields+" {played}") {
+		t.Fatalf("the messages' played line without its fields")
 	}
 }
