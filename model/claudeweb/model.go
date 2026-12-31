@@ -289,6 +289,27 @@ func sandboxStdout(content json.RawMessage) (string, bool) {
 	return r.Stdout, true
 }
 
+// toolResultText: a tool_result's content as text — its parts' text joined, or the string it is —
+// whatever the tool gave back, its failures too (sandboxStdout keeps a command's stdout when it
+// returned 0).
+func toolResultText(content json.RawMessage) string {
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &parts) == nil {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Text)
+		}
+		return b.String()
+	}
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text
+	}
+	return string(content)
+}
+
 // sameAsSandbox: for a read-only command whose output here is byte-for-byte the sandbox's,
 // the line that says so. 11/04 review_2's writeback (40,866 bytes) repeated reads its
 // sandbox had already shown it.
@@ -459,6 +480,9 @@ func (m *Model) shadowExecuteRaw(convID, toolName, inputJSON string) string {
 			out := kernel.HandleEinsteinCommand(convID, cmd)
 			log.Printf("[kernel-cmd] %s: %s → %s", truncate(convID, 8), truncateCmd(cmd, 100), truncate(out, 160))
 			return out
+		}
+		if r == kernel.RoleFddsLive {
+			kernel.FddsLiveCommand(convID, toolName, inputJSON) // what it writes and runs of its own (kernel/fdds_script.go)
 		}
 		fddsAnswersInCommand(convID, r, inputJSON) // an answer after `cd … &&` or in a loop is the kernel's too
 		log.Printf(sandboxNotRunHereFmt, r)
@@ -964,6 +988,9 @@ rounds:
 					}
 					if rc, ok := sandboxExit(ev.ContentBlock.Content); ok {
 						sandboxRC[ev.ContentBlock.ToolUseID] = rc
+					}
+					if childRole == kernel.RoleFddsLive { // what its call gave back (kernel/fdds_script.go)
+						kernel.FddsLiveToolOut(convID, toolResultText(ev.ContentBlock.Content))
 					}
 				}
 				if ev.ContentBlock.Type == "tool_use" {
