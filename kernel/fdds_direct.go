@@ -67,7 +67,7 @@ func fddsDirectServe(w http.ResponseWriter, r *http.Request) {
 	}
 	at := time.Now()
 	// a capture's first segment: what of it is on GitHub already, read from the mirror, so PC1 sends
-	// from the segment after it — not all of it again, one segment a round trip (12/30-31: 5000-7000
+	// from the segment after the last there — not all of it again, one segment a round trip (12/30-31: 5000-7000
 	// segments, 20-30 minutes after each restart with no answer at PC1's segment; the person, 12/31:
 	// 更烂了)
 	var mirN int
@@ -158,8 +158,8 @@ func fddsHandCopy(h *nnmj.Hand) *nnmj.Hand {
 	return &c
 }
 
-// fddsDirectMirrorFn: how many of a capture's segments are on GitHub, 1 to n with none missing, and
-// their records in order, from the mirror brought to the capture's branch now (a test's own).
+// fddsDirectMirrorFn: the greatest number of a capture's segments on GitHub, and the records of those
+// there in order, from the mirror brought to the capture's branch now (a test's own).
 var fddsDirectMirrorFn = fddsDirectMirror
 
 func fddsDirectMirror(capture string) (int, []any, error) {
@@ -180,26 +180,12 @@ func fddsDirectMirror(capture string) (int, []any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	n, most := 0, 0
-	for _, f := range strings.Split(files, "\n") {
-		base := filepath.Base(f)
-		if !strings.HasPrefix(base, "seg") || !strings.HasSuffix(base, ".saz") {
-			continue
-		}
-		k, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, "seg"), ".saz"))
-		if err != nil {
-			continue
-		}
-		n++
-		if k > most {
-			most = k
-		}
-	}
+	n, most := fddsDirectLastOnGitHub(files)
 	if n == 0 {
 		return 0, nil, nil
 	}
 	if most != n {
-		return 0, nil, fmt.Errorf("%d of its segments on GitHub, the last %d: some missing", n, most)
+		log.Printf("[fdds_direct] %s: %d of its segments on GitHub, numbered up to %d — the rest not pushed there, as the hand read on its commits", capture, n, most)
 	}
 	tmp, err := os.MkdirTemp("", "fdds-direct-")
 	if err != nil {
@@ -221,5 +207,28 @@ func fddsDirectMirror(capture string) (int, []any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return n, recs, nil
+	return most, recs, nil
+}
+
+// fddsDirectLastOnGitHub: of the files listed, how many are segments (seg<n>.saz) and the greatest
+// number among them — PC1 goes on from the one after it.  Numbers may be missing: PC1 does not push
+// every segment it seals, and the hand read on GitHub is read from those it did (12/31 01:29: 7739 of
+// a capture's segments on GitHub, numbered up to 11362, refused as "some missing", and PC1 sent all
+// 11362 again).
+func fddsDirectLastOnGitHub(files string) (n, most int) {
+	for _, f := range strings.Split(files, "\n") {
+		base := filepath.Base(f)
+		if !strings.HasPrefix(base, "seg") || !strings.HasSuffix(base, ".saz") {
+			continue
+		}
+		k, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, "seg"), ".saz"))
+		if err != nil {
+			continue
+		}
+		n++
+		if k > most {
+			most = k
+		}
+	}
+	return n, most
 }

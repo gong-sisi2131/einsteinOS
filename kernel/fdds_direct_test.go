@@ -175,3 +175,15 @@ func TestACapturesSegmentsOnGitHubAreReadFromTheMirror(t *testing.T) {
 		t.Fatalf("a capture not on GitHub: %d %v", n, err)
 	}
 }
+
+// The last of a capture's segments on GitHub is the greatest number among them, numbers missing or
+// not: PC1 does not push every segment it seals.
+func TestTheLastOfACapturesSegmentsOnGitHubIsItsGreatest(t *testing.T) {
+	files := "fiddler-x/s0000/seg000001.saz\nfiddler-x/s0000/seg000004.saz\nfiddler-x/s0113/seg011362.saz\nfiddler-x/README\n"
+	if n, most := fddsDirectLastOnGitHub(files); n != 3 || most != 11362 {
+		t.Fatalf("%d segments, the last %d", n, most)
+	}
+	if n, most := fddsDirectLastOnGitHub(""); n != 0 || most != 0 {
+		t.Fatalf("none: %d %d", n, most)
+	}
+}
