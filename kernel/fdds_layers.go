@@ -802,6 +802,7 @@ func fddsLayerPush(dir, msg string) error {
 var FddsLayerHints = "hints: layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layer_branch}, - until pushed; not waited for\n" +
 	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
 	"played: " + FddsPlayedFields + " {played}\n" +
+	"result: {result} — this player's score change at the last hand's settlement\n" +
 	"layers: {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"
 
 // a line of {layers}: %[1]d the layer, %[2]s %[3]s the hand it was made from, %[4]s where it is
@@ -876,7 +877,7 @@ func fddsLayerFields() map[string]string {
 	}
 	return map[string]string{"layer": strconv.Itoa(n), "layer_upto": dash7(upto), "layer_branch": FddsLayerBranch, "layers": layers,
 		"hand_ref": FddsSazHandRef, "answer_branch": FddsSazAnswerBranch, "last_from": dash7(from), "last_to": dash7(to),
-		"played": fddsOutcomesText(fddsLayerLastOutcomes())}
+		"played": fddsOutcomesText(fddsLayerLastOutcomes()), "result": fddsLayerLastResult()}
 }
 
 // fddsLayerLastOutcomes: the last hand over's answered decisions and what was played at each.

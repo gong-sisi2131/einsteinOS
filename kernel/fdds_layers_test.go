@@ -1124,4 +1124,7 @@ func TestTheLayersMessageHasTheLastHandsResult(t *testing.T) {
 	if m := fddsFormat(FddsLayerTemplate, map[string]string{"result": fddsLayerLastResult()}); !strings.Contains(m, "result: -18000000 — this player's score change at the last hand's settlement") {
 		t.Fatalf("%s", m)
 	}
+	if m := fddsFormat(FddsLayerHints, fddsLayerFields()); !strings.Contains(m, "result: -18000000 — this player's score change at the last hand's settlement") {
+		t.Fatalf("the live conversations' lobby lines: %s", m)
+	}
 }
