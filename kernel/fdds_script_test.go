@@ -2,6 +2,8 @@ package kernel
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -135,5 +137,38 @@ func TestFddsLiveSampleNotThere(t *testing.T) {
 	FddsLiveToolOut(other, "sha=TESTSHA1 capture=1215_game pending=discard")
 	if got := FddsLiveNoSample() - before; got != 1 {
 		t.Fatalf("a sample read told missing")
+	}
+}
+
+// the sample at its checkout's commit on the decoder's repository, when that commit is on a remote
+// branch; "-" otherwise
+func TestFddsSampleURL(t *testing.T) {
+	dir := t.TempDir()
+	origin := t.TempDir()
+	gitT(t, origin, "init", "-q", "--bare")
+	gitT(t, dir, "init", "-q")
+	gitT(t, dir, "config", "user.email", "t@t")
+	gitT(t, dir, "config", "user.name", "t")
+	if err := os.MkdirAll(filepath.Join(dir, "cmd/fddsgame/testdata"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sample := filepath.Join(dir, "cmd/fddsgame/testdata/1215_decisions.txt")
+	os.WriteFile(sample, []byte("x\n"), 0o644)
+	gitT(t, dir, "add", ".")
+	gitT(t, dir, "commit", "-qm", "s")
+	dec := "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/7583f60baf80bbc19b156f0b33a909ccf385a1bc/fddsgame"
+	if got := fddsSampleURL(sample, dec); got != "-" {
+		t.Fatalf("a commit on no remote branch: %q", got)
+	}
+	gitT(t, dir, "remote", "add", "origin", origin)
+	gitT(t, dir, "push", "-q", "origin", "HEAD:refs/heads/pc1-live-continue")
+	gitT(t, dir, "fetch", "-q", "origin")
+	head := gitT(t, dir, "rev-parse", "HEAD")
+	want := "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/" + head + "/cmd/fddsgame/testdata/1215_decisions.txt"
+	if got := fddsSampleURL(sample, dec); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if got := fddsSampleURL(sample, "/root/fddsgame"); got != "-" {
+		t.Fatalf("a decoder not on GitHub: %q", got)
 	}
 }

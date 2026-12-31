@@ -6,8 +6,11 @@ package kernel
 
 import (
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -24,7 +27,7 @@ var FddsSazPoolN = 3
 
 // FddsSazPrime is the first message of each conversation of the pool; each {field} is put in by
 // .format: the sample's name, the repository, the branches, the decoder, the deadline.
-var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadline={deadline} effort={effort}\n" +
+var FddsSazPrime = "saz prime sample=/mnt/user-data/uploads/{sample} n={n} deadline={deadline} effort={effort} sample_url={sample_url}\n" +
 	"repo={saz_url} branch={saz_branch} answer_branch={answer_branch}\n" +
 	"decoder={decoder} sha256={decoder_sha256} usage: fddsgame [-capture NAME] REPOSITORY (its state line)\n" +
 	"sample: the decisions of a game as the decoder writes them, each with what the player played\n" +
@@ -95,6 +98,38 @@ func fddsSazLobby() bool {
 	return true
 }
 
+// fddsSazSampleURL: the sample where a conversation can fetch it too, "-" when it is nowhere but here
+// (fddsSampleURL).
+var fddsSazSampleURL = "-"
+
+// fddsSampleURL: the sample file at the commit of its checkout, on the repository the decoder is
+// fetched from (decoder: https://raw.githubusercontent.com/<owner>/<repo>/<commit>/<file>) — when that
+// commit is on a remote branch, the file tracked; "-" otherwise.  12/31 03:41 66684a67's sandbox had
+// not the sample uploaded to it and it went on without one; the same bytes on GitHub, a fetch away.
+func fddsSampleURL(sample, decoder string) string {
+	const raw = "https://raw.githubusercontent.com/"
+	if !strings.HasPrefix(decoder, raw) {
+		return "-"
+	}
+	parts := strings.SplitN(strings.TrimPrefix(decoder, raw), "/", 3)
+	if len(parts) < 3 {
+		return "-"
+	}
+	dir := filepath.Dir(sample)
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	head, rel := git("rev-parse", "HEAD"), git("ls-files", "--full-name", filepath.Base(sample))
+	if head == "" || rel == "" || git("branch", "-r", "--contains", head) == "" {
+		return "-"
+	}
+	return raw + parts[0] + "/" + parts[1] + "/" + head + "/" + rel
+}
+
 // fddsSazPool is the pool, when there is one.
 var fddsSazPool *LiveStream
 
@@ -107,7 +142,7 @@ func fddsSazPoolFields(sample string) func() map[string]string {
 			url = FddsSazRepo
 		}
 		m := map[string]string{
-			"sample": sample, "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"), "last_in_time": fddsSazLastIn(),
+			"sample": sample, "sample_url": fddsSazSampleURL, "effort": os.Getenv("EINSTEINOS_FDDS_EFFORT"), "last_in_time": fddsSazLastIn(),
 			"saz_url": url, "saz_branch": FddsSazBranch, "answer_branch": FddsSazAnswerBranch,
 			"decoder": FddsSazDecoder, "decoder_sha256": FddsSazDecoderSHA256,
 		}
@@ -130,6 +165,8 @@ func FddsSazStartPool() error {
 		return fmt.Errorf("fdds_saz: the sample: %w", err)
 	}
 	name := filepath.Base(FddsSazSamplePath)
+	fddsSazSampleURL = fddsSampleURL(FddsSazSamplePath, FddsSazDecoder)
+	log.Printf("[live fdds_saz] the sample %s is uploaded to each conversation and at %s", name, fddsSazSampleURL)
 	p := &LiveStream{
 		Name: "fdds_saz", Role: RoleFddsLive, N: FddsSazPoolN,
 		Sample:   []ForkFile{{Name: name, Data: data}},
