@@ -108,8 +108,8 @@ func FddsSazContinue() (string, bool) {
 // (layer=, fdds_layers.go; - until pushed) — the answer is the conversation's -choice; put in the prompt by .format, so a conversation fetches and
 // runs it and does not write a reader: 12/18 02:53-02:58 e6a5cacc and 1b6e800b spent 26 and 11 tool
 // calls, 3 and 2 minutes, before one answer each, past its deadline
-var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/c10f6511f08e5203dfc6117e21338f2a3a73cf9b/fddsgame"
-var FddsSazDecoderSHA256 = "80d3506c60c3b2d7f01b6f638a82cde063e7b76494988ada0a6f8eba637aab7f"
+var FddsSazDecoder = "https://raw.githubusercontent.com/gong-sisi2131/einsteinOS/7583f60baf80bbc19b156f0b33a909ccf385a1bc/fddsgame"
+var FddsSazDecoderSHA256 = "14ccbdc1d38c9a83b668f90572f539d7988d25c6fc03d205320ae7acb6950f1b"
 
 // FddsSazAnswerBranch: the branch of the capture's repository the live conversation pushes its
 // answers to, one commit an answer ("<sha> <choice>"), mailed from there by the repository's Action
