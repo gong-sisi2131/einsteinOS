@@ -813,7 +813,7 @@ func fddsLayerPush(dir, msg string) error {
 // FddsLayerHints is the line of the live conversations' first message that says what the state line's
 // hints are and where the last hand is, its {fields} those of fddsLayerFields, put in by .format.
 var FddsLayerHints = "hints: layer=<n>:<place> the newest layer {layer} (from every hand up to {hand_ref} {layer_upto}) and its place on {layers_repo} {layer_branch}, - until pushed; not waited for\n" +
-	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {answer_branch} and {layer_branch}; failed when it was lost\n" +
+	"last: the last hand, {hand_ref} {last_from}..{last_to}, its actions and the hints beside them on {layers_repo} {answer_branch} and {layer_branch}; failed when it was lost\n" +
 	"played: " + FddsPlayedFields + " {played}\n" +
 	"result: {result} — this player's score change at the last hand's settlement\n" +
 	"layers: {layers_repo} {layer_branch} 上的 lean，在大厅的时候，进入游戏前，尽量从新的往旧的读：\n{layers}"

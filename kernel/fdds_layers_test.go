@@ -456,7 +456,7 @@ func TestTheLiveConversationsAreToldTheLayerAndTheLastHand(t *testing.T) {
 	gitT(t, dir, "commit", "-qm", "layer 2")
 	prime = fddsSazPool.format(fddsSazPool.Prime, nil)
 	for _, want := range []string{"layer=<n>:<place> the newest layer 2 (from every hand up to hand bbbbbbb) and its place on github.com/o/r layers, - until pushed",
-		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on answers and layers",
+		"last: the last hand, hand aaaaaaa..bbbbbbb, its actions and the hints beside them on github.com/o/r answers and layers",
 		// the newest first, each where it is on the branch; one made before the layers were Lean, "-"
 		"从新的往旧的读：\n  layer 2: hand aaaaaaa..bbbbbbb, github.com/o/r layers:.einsteinOS/theory/bbbbbbbbbb/p/01-c\n  layer 1: hand -..aaaaaaa, -\n"} {
 		if !strings.Contains(prime, want) {
