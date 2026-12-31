@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"google.golang.org/adk/v2/net/fiddler"
@@ -74,4 +75,22 @@ func TestAHandHasItsResultAtTheSettlement(t *testing.T) {
 		t.Fatalf("result %d, the seat's delta %d", h.Result, want)
 	}
 	t.Logf("seat %d result %+d of %v", h.MySeat, h.Result, d)
+}
+
+// The state line of a hand followed to a decision has its fields as the decoder prints them.
+func TestAHandsStateLine(t *testing.T) {
+	evs, _ := decodeAll(t, readTap(t))
+	h := NewHand()
+	for _, e := range evs {
+		h.Follow(e)
+		if h.Pending == "discard" {
+			break
+		}
+	}
+	l := StateLine("1215_game", 9, 40, h, "")
+	for _, want := range []string{"capture=1215_game segments=9 events=40 ", " pending=discard ", " hand=[" + h.Text() + "] ", " layer=- settled=false"} {
+		if !strings.Contains(l, want) {
+			t.Fatalf("%q not in %s", want, l)
+		}
+	}
 }

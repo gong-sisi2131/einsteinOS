@@ -170,3 +170,30 @@ func (h *Hand) Text() string {
 	sort.Strings(t)
 	return strings.Join(t, " ")
 }
+
+// StateLine is the hand as the decoder's state line — the line the conversation reads, from the
+// decoder (cmd/fddsgame) or put in a message of the kernel's, one line either way: capture, segments
+// and events read, the deal and seat, the decision pending and its seq, the tile drawn and offered,
+// the hand, the last tiles seen, the player's last action and what followed it, the newest layer's
+// place, and whether the hand is settled.  layer= is a hint beside the line, not an answer; no tile of
+// a program's own is on it (12/29 10:15-10:18 a greedy= on the line was copied as each answer; the
+// person, 12/21: 本地程序不做决策).
+func StateLine(capture string, segs, events int, h *Hand, layer string) string {
+	seen := h.Seen
+	if len(seen) > 8 {
+		seen = seen[len(seen)-8:]
+	}
+	pending := h.Pending
+	if pending == "" {
+		pending = "none"
+	}
+	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] played=%s after=%s layer=%s settled=%v",
+		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, orDash(h.Drawn), orDash(h.Offer), h.Text(), strings.Join(seen, " "), orDash(h.Played), h.AfterText(), orDash(layer), h.Settled)
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

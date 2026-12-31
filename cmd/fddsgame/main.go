@@ -210,24 +210,10 @@ func State(capture string, segs int, recs []any, layer string) (string, []nnmj.E
 	return line(capture, segs, len(evs), h, layer), evs
 }
 
-// line is the hand as the state line: what the conversation reads, whichever way the hand was
-// followed to where it is (State, Replay).  greedy= and layer= are hints beside each other — this
-// program's tile, and the line of linux1's newest layer for the commit (layer=<n>:<line>, "-" while
-// linux1 has not pushed it) — neither an answer, neither waited for.
+// line is the hand as the state line (nnmj.StateLine): what the conversation reads, whichever way
+// the hand was followed to where it is (State, Replay); the kernel puts the same line in its messages.
 func line(capture string, segs, events int, h *nnmj.Hand, layer string) string {
-	seen := h.Seen
-	if len(seen) > 8 {
-		seen = seen[len(seen)-8:]
-	}
-	pending := h.Pending
-	if pending == "" {
-		pending = "none"
-	}
-	// no greedy=: a tile of this program's on the line was the answer — 12/29 10:15-10:18 each of the
-	// hand's 26 answers taken was the line's greedy=, the conversation, with no thinking, copying it;
-	// the person, 12/21: 本地程序不做决策
-	return fmt.Sprintf("capture=%s segments=%d events=%d deal=%d seat=%d pending=%s seq=%d drawn=%s offer=%s hand=[%s] seen=[%s] played=%s after=%s layer=%s settled=%v",
-		capture, segs, events, h.Deals, h.MySeat, pending, h.Seq, dash(h.Drawn), dash(h.Offer), h.Text(), strings.Join(seen, " "), dash(h.Played), h.AfterText(), dash(layer), h.Settled)
+	return nnmj.StateLine(capture, segs, events, h, layer)
 }
 
 func dash(s string) string {
