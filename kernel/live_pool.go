@@ -33,6 +33,9 @@ type LiveStream struct {
 	Stream bool
 	// Fields are the owner's {fields} for the templates (the stream's address, its branch, …)
 	Fields func() map[string]string
+	// State: a pointer's state as {state} in its message — the line its conversation would read first
+	// with a tool call, given with the pointer instead; nil: "-"
+	State func(pointer string) string
 
 	// ForkFn starts a conversation with a prompt and files; WaitFn returns when it has ended. Nil:
 	// ForkWithRole on Role, and the kernel's wait for the pid.
@@ -227,7 +230,11 @@ func (s *LiveStream) message(p *livePointer) string {
 	if s.Message == "" {
 		return p.id
 	}
-	return s.format(s.Message, map[string]string{"round": fmt.Sprint(s.sent), "pointer": p.id, "prev": p.prev})
+	state := "-"
+	if s.State != nil {
+		state = s.State(p.id)
+	}
+	return s.format(s.Message, map[string]string{"round": fmt.Sprint(s.sent), "pointer": p.id, "prev": p.prev, "state": state})
 }
 
 // Dispatch is a new pointer of the stream: it goes to one conversation, the one that has waited

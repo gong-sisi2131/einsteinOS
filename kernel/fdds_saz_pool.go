@@ -74,7 +74,8 @@ var FddsSazPhases = "lobby: this first message comes in the lobby, no decision w
 
 // FddsSazPoolMessage is the message of each commit of the hand to the conversation it goes to.
 var FddsSazPoolMessage = "saz live round={round} deadline={deadline} effort={effort} last_in_time={last_in_time}\n" +
-	"repo={saz_url} branch={saz_branch} sha={pointer} prev={prev}\n"
+	"repo={saz_url} branch={saz_branch} sha={pointer} prev={prev}\n" +
+	"state: {state}\n"
 
 // FddsSazLobbyMessage is the message the pool's conversations waiting are sent when a layer was made
 // between hands (fddsSazLobby): the lobby's line and the layers, the newest first, by .format.
@@ -134,6 +135,7 @@ func FddsSazStartPool() error {
 		Sample:   []ForkFile{{Name: name, Data: data}},
 		Prime:    FddsSazPrime,
 		Message:  FddsSazPoolMessage,
+		State:    func(p string) string { return fddsLiveStateFn(p) }, // the commit's state line (fddsLiveState)
 		Deadline: FddsShadowDeadline,
 		Fields:   fddsSazPoolFields(name),
 		Stream:   true, // the hand read in one round, not a message per commit

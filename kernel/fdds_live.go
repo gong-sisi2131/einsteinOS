@@ -190,3 +190,36 @@ func fddsLiveKnown(sha string) (string, bool) {
 	full, err := fddsLiveGit(10*time.Second, "rev-parse", sha+"^{commit}")
 	return full, err == nil
 }
+
+// fddsLiveStateFn: the state line at a commit, as the decoder prints it (a test's own).
+var fddsLiveStateFn = fddsLiveState
+
+// fddsLiveState: the state line at sha — the decoder's line (nnmj.StateLine) of the hand read from
+// the mirror, its capture the newest of the commit's and its segments those on GitHub; "-" when it is
+// not read.  The message that hands the commit to a conversation carries it, the line it would read
+// with a tool call first: 12/31 02:10 a hand's first decision 4.0 answered 16.1 s after it, after the
+// conversation's reads, played by the game at its timeout.
+func fddsLiveState(sha string) string {
+	h, full, err := fddsLiveHand(sha)
+	if err != nil || h == nil {
+		return "-"
+	}
+	files, err := fddsLiveGit(time.Minute, "ls-tree", "-r", "--name-only", full)
+	if err != nil {
+		return "-"
+	}
+	capture := ""
+	for _, f := range strings.Split(files, "\n") {
+		if i := strings.Index(f, "/"); i > 0 && strings.HasSuffix(f, ".saz") && f[:i] > capture {
+			capture = f[:i]
+		}
+	}
+	var mine []string
+	for _, f := range strings.Split(files, "\n") {
+		if strings.HasPrefix(f, capture+"/") {
+			mine = append(mine, f)
+		}
+	}
+	n, _ := fddsDirectLastOnGitHub(strings.Join(mine, "\n"))
+	return nnmj.StateLine(capture, n, h.Events, h, "")
+}

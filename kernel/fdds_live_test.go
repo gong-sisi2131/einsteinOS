@@ -210,3 +210,19 @@ func TestTheMirrorIsNotTheLayersCheckout(t *testing.T) {
 		t.Fatalf("the mirror: %s", d)
 	}
 }
+
+// The state line at a commit is the decoder's line of the hand there, its capture the newest and its
+// segments those on GitHub.
+func TestTheStateLineAtACommitIsTheDecodersLine(t *testing.T) {
+	oldRepo, oldDir := FddsSazRepo, FddsLayersDir
+	defer func() { FddsSazRepo, FddsLayersDir = oldRepo, oldDir; fddsLive.hands, fddsLive.order = nil, nil }()
+	origin, commits := fddsTestCaptureRepo(t)
+	FddsSazRepo, FddsLayersDir = origin, filepath.Join(t.TempDir(), "layers")
+	l := fddsLiveState(commits[len(commits)-1])
+	if !strings.HasPrefix(l, "capture=fiddler-20261218-134803 segments=") || !strings.Contains(l, " settled=true") || strings.Contains(l, " events=0 ") {
+		t.Fatalf("%s", l)
+	}
+	if l := fddsLiveState("0000000000000000000000000000000000000000"); l != "-" {
+		t.Fatalf("a commit not there: %s", l)
+	}
+}

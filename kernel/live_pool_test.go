@@ -517,3 +517,15 @@ func TestARefusedRequestHandsItsPointerToAnotherAccount(t *testing.T) {
 		t.Fatalf("handed on with no conversation waiting in another account")
 	}
 }
+
+// A pointer's message carries its state, {state}, when the stream says it; "-" when it does not.
+func TestAPointersMessageCarriesItsState(t *testing.T) {
+	s := &LiveStream{Name: "bus", Role: "live_test_state", Stream: true, Message: "sha={pointer}\nstate: {state}"}
+	if m := s.message(&livePointer{id: "e9cf27e"}); m != "sha=e9cf27e\nstate: -" {
+		t.Fatalf("no state: %q", m)
+	}
+	s.State = func(p string) string { return "capture=c pending=discard seq=9 of " + p }
+	if m := s.message(&livePointer{id: "e9cf27e"}); m != "sha=e9cf27e\nstate: capture=c pending=discard seq=9 of e9cf27e" {
+		t.Fatalf("with state: %q", m)
+	}
+}
