@@ -10,11 +10,16 @@ package kernel
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +66,19 @@ func fddsDirectServe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	at := time.Now()
+	// a capture's first segment: what of it is on GitHub already, read from the mirror, so PC1 sends
+	// from the segment after it — not all of it again, one segment a round trip (12/30-31: 5000-7000
+	// segments, 20-30 minutes after each restart with no answer at PC1's segment; the person, 12/31:
+	// 更烂了)
+	var mirN int
+	var mirRecs []any
+	if seq == 1 {
+		if n, recs, err := fddsDirectMirrorFn(capture); err != nil {
+			log.Printf("[fdds_direct] %s: its segments on GitHub not read (%v) — PC1 sends them all", capture, err)
+		} else {
+			mirN, mirRecs = n, recs
+		}
+	}
 	fddsDirect.mu.Lock()
 	if fddsDirect.caps == nil {
 		fddsDirect.caps = map[string]*fddsDirectCap{}
@@ -69,6 +87,22 @@ func fddsDirectServe(w http.ResponseWriter, r *http.Request) {
 	if seq == 1 {
 		c = &fddsDirectCap{next: 1, tb: nnmj.NewTable(), h: nnmj.NewHand()}
 		fddsDirect.caps[capture] = c
+		if mirN > 1 {
+			for _, rec := range mirRecs {
+				for _, e := range c.tb.Feed(rec) {
+					c.h.Follow(e)
+				}
+			}
+			c.next = mirN + 1
+			if c.h.Pending != "" && !c.h.Settled {
+				c.key = fmt.Sprintf("%d.%d %s", c.h.Deals, c.h.Seq, c.h.Pending)
+			}
+			fddsDirect.mu.Unlock()
+			log.Printf("[fdds_direct] %s: its segments 1-%d read from GitHub (the mirror) — PC1 sends from %d", capture, mirN, mirN+1)
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprintf(w, "next=%d\n", mirN+1)
+			return
+		}
 	}
 	if c == nil || seq != c.next {
 		next := 1
@@ -122,4 +156,70 @@ func fddsHandCopy(h *nnmj.Hand) *nnmj.Hand {
 	c.Seen = append([]string(nil), h.Seen...)
 	c.After = append([]nnmj.Act(nil), h.After...)
 	return &c
+}
+
+// fddsDirectMirrorFn: how many of a capture's segments are on GitHub, 1 to n with none missing, and
+// their records in order, from the mirror brought to the capture's branch now (a test's own).
+var fddsDirectMirrorFn = fddsDirectMirror
+
+func fddsDirectMirror(capture string) (int, []any, error) {
+	if FddsSazRepo == "" || FddsLayersDir == "" {
+		return 0, nil, nil
+	}
+	fddsLive.mu.Lock()
+	err := fddsLiveFetchLocked("")
+	head := fddsLive.fetched
+	fddsLive.mu.Unlock()
+	if err != nil {
+		return 0, nil, err
+	}
+	if head == "" {
+		return 0, nil, nil
+	}
+	files, err := fddsLiveGit(time.Minute, "ls-tree", "-r", "--name-only", head, "--", capture)
+	if err != nil {
+		return 0, nil, err
+	}
+	n, most := 0, 0
+	for _, f := range strings.Split(files, "\n") {
+		base := filepath.Base(f)
+		if !strings.HasPrefix(base, "seg") || !strings.HasSuffix(base, ".saz") {
+			continue
+		}
+		k, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(base, "seg"), ".saz"))
+		if err != nil {
+			continue
+		}
+		n++
+		if k > most {
+			most = k
+		}
+	}
+	if n == 0 {
+		return 0, nil, nil
+	}
+	if most != n {
+		return 0, nil, fmt.Errorf("%d of its segments on GitHub, the last %d: some missing", n, most)
+	}
+	tmp, err := os.MkdirTemp("", "fdds-direct-")
+	if err != nil {
+		return 0, nil, err
+	}
+	defer os.RemoveAll(tmp)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	tar, err := exec.CommandContext(ctx, "git", "-C", fddsLiveDir(), "archive", "--format=tar", head, "--", capture).Output()
+	if err != nil {
+		return 0, nil, fmt.Errorf("git archive: %v", err)
+	}
+	x := exec.CommandContext(ctx, "tar", "-x", "-C", tmp)
+	x.Stdin = bytes.NewReader(tar)
+	if out, err := x.CombinedOutput(); err != nil {
+		return 0, nil, fmt.Errorf("tar: %s", fddsTail(string(out), 120))
+	}
+	recs, _, err := fiddler.ReadSegments(filepath.Join(tmp, capture), capture)
+	if err != nil {
+		return 0, nil, err
+	}
+	return n, recs, nil
 }
