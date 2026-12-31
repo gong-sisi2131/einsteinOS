@@ -1128,3 +1128,13 @@ func TestTheLayersMessageHasTheLastHandsResult(t *testing.T) {
 		t.Fatalf("the live conversations' lobby lines: %s", m)
 	}
 }
+
+// Of the decisions both the plan and the conversation answered, how many were the same.
+func TestThePlansAndTheConversationsAnswersAreCountedTheSameOrDiffered(t *testing.T) {
+	same, differ := fddsPlanAgreed([]fddsOutcome{
+		{Key: "4.9 discard", Plan: "3p", Conv: "W"}, {Key: "4.14 discard", Plan: "E"}, {Key: "4.66 discard", Plan: "2p", Conv: "1p"}, {Key: "4.38 discard", Plan: "W", Conv: "W"},
+	})
+	if same != 1 || differ != 2 {
+		t.Fatalf("same %d, differed %d", same, differ)
+	}
+}

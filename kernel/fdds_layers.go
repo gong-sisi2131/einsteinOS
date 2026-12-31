@@ -87,6 +87,7 @@ var fddsLayers struct {
 	results, planResults, convResults int64
 	resulted, planHands, convHands    int
 	lastResult                        string        // the last hand's result as given to the layer's conversation, "-" not known
+	planSame, planDiffer              int           // decisions both the plan and the conversation answered: the same, differed
 	lastOutcomes                      []fddsOutcome // the last hand's
 	syncWait                          time.Time     // the records not fetched: not tried again before this
 	syncFailed                        int
@@ -411,7 +412,12 @@ func fddsLayerUpdate(n int, upto, head string) {
 		fddsLayers.lastResult = fmt.Sprintf("%+d", res)
 		fddsLayers.mu.Unlock()
 		plan, conv := fddsShownBy(handOuts)
-		log.Printf("[fdds_layers] the hand %s..%s: result %+d — %d decision(s) shown from the plan, %d from the conversation", dash7(upto), short7(head), res, plan, conv)
+		same, differ := fddsPlanAgreed(handOuts)
+		log.Printf("[fdds_layers] the hand %s..%s: result %+d — %d decision(s) shown from the plan, %d from the conversation; where both answered, %d the same, %d differed", dash7(upto), short7(head), res, plan, conv, same, differ)
+		fddsLayers.mu.Lock()
+		fddsLayers.planSame += same
+		fddsLayers.planDiffer += differ
+		fddsLayers.mu.Unlock()
 		fddsLayerCountResult(res, plan, conv)
 	}
 	// layer 1 is the base, from the records as they are; a layer after it is made from what the remote
@@ -940,8 +946,8 @@ func fddsLayerStat() string {
 	l := &fddsLayers
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); lines pushed %d, passed over %d, last %.2fs",
-		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.pushed, l.passed, l.lastTook.Seconds())
+	line := fmt.Sprintf("layers: newest %d (up to %s), %d made, %d not kept, %d hands with no remote decision and %d broken off (no settlement in their segments) since start, making: %v; answered and played: %d the same, %d otherwise, %d at the game's timeout, %d closed before their answer, %d with none played, %d played before the answer was there; results: %d hand(s) %+d, the plan's shown most in %d (%+d), the conversation's in %d (%+d); the plan's and the conversation's own answers: %d the same, %d differed; lines pushed %d, passed over %d, last %.2fs",
+		n, dash7(upto), l.made, l.failed, l.skipped, l.brokenOff, l.updating, l.followed, l.differed, l.autoPlayed, l.closedFirst, l.unplayed, l.beforeAnswer, l.resulted, l.results, l.planHands, l.planResults, l.convHands, l.convResults, l.planSame, l.planDiffer, l.pushed, l.passed, l.lastTook.Seconds())
 	if l.lastErr != "" {
 		line += ", last error " + fddsTail(l.lastErr, 120)
 	}
@@ -1185,6 +1191,23 @@ func fddsShownBy(outs []fddsOutcome) (plan, conv int) {
 		}
 	}
 	return plan, conv
+}
+
+// fddsPlanAgreed: of a hand's decisions both the plan and the conversation answered, how many the
+// same and how many differed — the plan written before the tile was drawn, the conversation's own
+// after: 12/31 02:10-02:12 4.9, 4.22, 4.30 its own W against the plan's 3p, N, 4p.
+func fddsPlanAgreed(outs []fddsOutcome) (same, differ int) {
+	for _, o := range outs {
+		if o.Plan == "" || o.Conv == "" {
+			continue
+		}
+		if o.Plan == o.Conv {
+			same++
+		} else {
+			differ++
+		}
+	}
+	return same, differ
 }
 
 // fddsLayerCountResult adds a hand's result to the status's, and to the plan's or the conversation's
